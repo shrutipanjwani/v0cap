@@ -1,16 +1,48 @@
+export type { ExecutionReplayReport, MissingReplayBook, ReplayMarketRules, ReplayOrder, ReplayPolicy, ReplaySetup } from './execution-replay.ts';
+
 export type MarketBar = { time: number; close: number };
+export type BookLevel = [price: number, quantity: number];
 
 export type Observation = {
   id: string;
   capturedAt: number;
-  book: { slot: number; mid: number; source: string; receivedAt: number; asks: [number, number][] };
-  perp: { bars: MarketBar[]; source: string };
-  spot: { bars: MarketBar[]; name: string; source: string; endpoint: string };
+  book: { slot: number; mid: number; source: string; receivedAt: number; asks: BookLevel[]; bids?: BookLevel[] };
+  perp: { bars: MarketBar[]; source: string; receivedAt?: number };
+  spot: { bars: MarketBar[]; name: string; source: string; endpoint: string; receivedAt?: number };
 };
 
 export type Setup = { notional: number; capBps: number; confirmationBps: number };
 export type ComparisonRequest = { observationId: string; setup: Setup };
 export type Verdict = 'eligible' | 'depth' | 'spot' | 'stale';
+export type OrderVariant = 'baseline' | 'challenger';
+export type OrderReviewRequest = ComparisonRequest & { variant: OrderVariant };
+export type OrderSimulationRequest = OrderReviewRequest & { reviewId: string; authority: string };
+
+export type OrderReview = {
+  id: string;
+  source: 'recorded' | 'live';
+  symbol: 'SOL-PERP';
+  side: 'buy';
+  bookSlot: number;
+  bookCapturedAt: number;
+  rulesCapturedAt: number;
+  sizeSol: string;
+  sizeBaseLots: string;
+  minimumFillSol: string;
+  capUsdc: string;
+  capTicks: string;
+  maxNotionalUsdc: string;
+  estimatedTakerFeeUsdc: string;
+  expiresAt: number | null;
+};
+
+export type OrderSimulation = {
+  authority: string;
+  signerPublicKey: string;
+  transaction: string;
+  networkFeeLamports: string;
+  simulationSlot: string;
+};
 
 export type Decision = {
   limitPrice: number;
@@ -22,3 +54,5 @@ export type Decision = {
   baseline: Verdict;
   challenger: Verdict;
 };
+
+export type ComparisonResult = Decision & { evidenceId: string; evaluator: 'sol-entry-v1' };

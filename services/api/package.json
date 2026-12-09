@@ -12,11 +12,12 @@
     "verify:phoenix": "node --experimental-strip-types src/local/phoenix-order.ts"
   },
   "dependencies": {
+    "@ellipsis-labs/rise": "0.14.1",
     "@market-reps/arena-contract": "*",
+    "@solana/kit": "8.6.0",
     "fastify": "^5.0.0"
   },
   "devDependencies": {
-    "@ellipsis-labs/rise": "0.14.1",
     "@types/node": "^22.0.0",
     "litesvm": "1.6.3",
     "typescript": "^5.9.3"

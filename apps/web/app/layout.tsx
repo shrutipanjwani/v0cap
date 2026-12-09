@@ -6,7 +6,7 @@ import '@fontsource-variable/dm-sans';
 import './market-reps.css';
 
 export const metadata: Metadata = {
-  title: 'Market Reps | Make your agent earn the trade',
+  title: 'Market Reps | Review a trading setup',
   description: 'Try your SOL perp setup against the real Phoenix book before you trade.',
 };
 

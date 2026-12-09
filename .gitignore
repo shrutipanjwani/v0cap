@@ -3,6 +3,7 @@
 node_modules/
 .next/
 dist/
+.market-reps/
 *.tsbuildinfo
 /apps/web/next-env.d.ts
 .DS_Store

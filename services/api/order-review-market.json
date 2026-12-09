@@ -1,0 +1,11 @@
+{
+  "symbol": "SOL",
+  "marketStatus": "active",
+  "marketPubkey": "71Si24E4uc3oCaPbPZTozC1ptSNNqygjjebxSmErSsC2",
+  "tickSize": 100,
+  "baseLotsDecimals": 2,
+  "takerFee": 0.00035,
+  "isolatedOnly": false,
+  "capturedAt": 1796825907590,
+  "source": "https://perp-api.phoenix.trade/v1/view/exchange/market/SOL"
+}
