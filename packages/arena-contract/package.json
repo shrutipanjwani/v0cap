@@ -1,0 +1,7 @@
+{
+  "name": "@market-reps/arena-contract",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": { ".": { "types": "./index.ts" } }
+}

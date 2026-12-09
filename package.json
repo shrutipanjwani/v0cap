@@ -1,0 +1,14 @@
+{
+  "name": "market-reps",
+  "private": true,
+  "workspaces": ["apps/web", "services/api", "packages/arena-contract"],
+  "engines": { "node": ">=22.18.0" },
+  "scripts": {
+    "dev": "npm run dev --workspace @market-reps/web",
+    "dev:api": "npm run dev --workspace @market-reps/api",
+    "build": "npm run build --workspaces --if-present",
+    "start": "npm run start --workspace @market-reps/web",
+    "start:api": "npm run start --workspace @market-reps/api",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}
