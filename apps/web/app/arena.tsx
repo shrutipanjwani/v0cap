@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { OrderReviewRequest, OrderVariant } from '@market-reps/arena-contract';
 import MarketChart from './market-chart';
 import ExecutionReplay from './execution-replay';
+import StrategyArena from './strategy-arena';
 import OrderReviewDialog from './order-review-dialog';
 import { getObservation, runComparison, type Decision, type Mode, type Observation, type Setup, type Verdict } from './arena-api';
 
@@ -77,26 +78,6 @@ function Evidence({ comparison }: { comparison: Comparison | null }) {
         </div>
       )}
     </details>
-  );
-}
-
-function TradeReceipt({ comparison }: { comparison: Comparison | null }) {
-  const { decision, appliedSetup, observation, mode } = comparison ?? {};
-  return (
-    <div className="receipt-stage">
-      <div className="receipt-sheet" aria-label="Paper trade receipt">
-        <div className="receipt-top"><span>Trade receipt</span><span>{mode === 'live' ? 'Fresh snapshot' : 'Recorded sample'}</span></div>
-        <div className="receipt-market"><strong>SOL-PERP</strong><span>Phoenix / Solana</span></div>
-        <div className="receipt-notional"><span>Target size</span><strong>{appliedSetup ? dollars.format(appliedSetup.notional).replace(/\.00$/, '') : '…'}</strong></div>
-        <dl className="receipt-results">
-          <div><dt>Immediate entry</dt><dd>{decision ? decision.baseline === 'eligible' ? 'Eligible' : 'Wait' : '…'}</dd></div>
-          <div><dt>Spot confirmation</dt><dd>{decision ? decision.challenger === 'eligible' ? 'Eligible' : 'Wait' : '…'}</dd></div>
-        </dl>
-        <p className="receipt-note">{decision && appliedSetup && decision.challenger === 'spot'
-          ? `Spot moved ${bps(decision.spotBps)}. Your rule asks for ${bps(appliedSetup.confirmationBps)}.`
-          : observation ? `Phoenix book slot ${observation.book.slot.toLocaleString('en-US')}` : 'Loading market evidence…'}</p>
-      </div>
-    </div>
   );
 }
 
@@ -203,25 +184,28 @@ export default function Arena() {
     <>
       <header className="header" id="top">
         <div className="shell header-content">
-          <a className="brand" href="#top"><span className="brand-mark" aria-hidden="true"><i /><i /></span>Market Reps</a>
-          <nav aria-label="Workspace"><a className="nav-action" href="#arena">Open Arena <span aria-hidden="true">↗</span></a></nav>
+          <a className="brand" href="#top"><span className="brand-mark" aria-hidden="true"><i /><i /></span>v0cap.trade</a>
+          <nav aria-label="Workspace"><a className="nav-action" href="#strategy-arena">Open Strategy Lab <span aria-hidden="true">↗</span></a></nav>
         </div>
       </header>
       <main className="shell">
         <section className="intro" aria-labelledby="headline">
           <div className="hero-copy">
-            <h1 id="headline">See what your setup <em>would do.</em></h1>
-            <p>Try one SOL perp entry on Phoenix. See what the order book could fill and why the same entry might wait for stronger spot activity.</p>
+            <h1 id="headline">From <span className="hero-version">v0</span> replay <em>to real capital.</em></h1>
+            <p>Test a perp thesis on real Phoenix market data. Keep the last version, change one rule, and see what the revision actually did.</p>
             <div className="hero-actions">
-              <a className="hero-cta" href="#arena">Try the example <span aria-hidden="true">↗</span></a>
-              <a className="hero-replay-link" href="#execution-replay">Compare execution <span aria-hidden="true">↓</span></a>
+              <a className="hero-cta" href="#strategy-arena">Open Strategy Lab <span aria-hidden="true">↗</span></a>
+              <a className="hero-replay-link" href="#example-strategy-lab" onClick={() => {
+                const example = document.getElementById('example-strategy-lab');
+                if (example instanceof HTMLDetailsElement) example.open = true;
+              }}>Explore a recorded replay <span aria-hidden="true">↓</span></a>
             </div>
           </div>
-          <TradeReceipt comparison={comparison} />
         </section>
+        <StrategyArena />
         <section id="arena" aria-labelledby="arena-heading">
           <div className="arena-heading">
-            <div><h2 id="arena-heading">{mode === 'replay' ? 'Your first market rep' : 'Check the live market'}</h2><p>Same size and order book. Only one setup requires spot confirmation.</p></div>
+            <div><h2 id="arena-heading">{mode === 'replay' ? 'Quick entry check' : 'Check the live market'}</h2><p>Same size and order book. Only one setup requires spot confirmation.</p></div>
             <div className="mode-control" aria-label="Market data mode">
               <button id="replay" type="button" disabled={busy} aria-pressed={mode === 'replay'} onClick={() => selectMode('replay')}>Recorded example</button>
               <button id="live" type="button" disabled={busy} aria-pressed={mode === 'live'} onClick={() => selectMode('live')}>Check live</button>

@@ -26,7 +26,7 @@ export type ReplayOrder = {
   status: 'filled' | 'partial' | 'no-depth' | MissingReplayBook;
   notionalUsd: number;
   feeUsd: number;
-  observedBook: { sequence: number; slot: number; slotIndex: number; offsetMs: number; ageMs: number } | null;
+  observedBook: { sequence: number; slot: number; slotIndex: number | null; offsetMs: number; ageMs: number } | null;
 };
 
 export type ReplayPolicy = {

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "momentumWindowMs": 4000,
+  "momentumBps": 2,
+  "flowWindowMs": 20000,
+  "minPerpUsd": 1000,
+  "minBuyShare": 0.6,
+  "holdMs": 10000,
+  "notionalUsd": 25000,
+  "capBps": 8,
+  "latencyMs": 250
+}

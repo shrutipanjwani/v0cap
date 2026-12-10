@@ -6,8 +6,8 @@ import '@fontsource-variable/dm-sans';
 import './market-reps.css';
 
 export const metadata: Metadata = {
-  title: 'Market Reps | Review a trading setup',
-  description: 'Try your SOL perp setup against the real Phoenix book before you trade.',
+  title: 'v0cap.trade | From v0 replay to real capital',
+  description: 'Draft and compare perp strategy revisions using recorded Phoenix order books and fills.',
 };
 
 export const viewport: Viewport = { themeColor: '#f7f3e9' };

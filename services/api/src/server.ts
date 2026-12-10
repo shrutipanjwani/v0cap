@@ -2,16 +2,21 @@ import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
-import type { ComparisonRequest, ComparisonResult, ExecutionReplayReport, Observation, OrderReviewRequest, OrderSimulationRequest } from '@market-reps/arena-contract';
+import type { ComparisonRequest, ComparisonResult, ExecutionReplayReport, ForwardTrialSummary, Observation, OrderReviewRequest, OrderSimulationRequest, PerpForwardSummary, StrategyReplayReport } from '@market-reps/arena-contract';
 import { compare } from './decision.ts';
 import { openEvidenceStore } from './evidence.ts';
 import { defaultReplaySetup, readRecordedReplayRules, replayFills } from './fill-replay.ts';
 import { observeMarket, prepareObservation } from './market.ts';
 import { OrderReviewError, reviewOrder } from './order-review.ts';
 import { simulateOrder } from './order-transaction.ts';
+import { registerStrategyLab } from './strategy-lab.ts';
+import { registerTheses } from './thesis.ts';
 
 const recorded = prepareObservation(JSON.parse(await readFile(new URL('../replay.json', import.meta.url), 'utf8')));
 const executionTape = new URL('../fixtures/sol-perp-execution.ndjson', import.meta.url);
+const strategyExample: StrategyReplayReport = JSON.parse(await readFile(new URL('../fixtures/sol-flow-example.json', import.meta.url), 'utf8'));
+const forwardExample: ForwardTrialSummary[] = JSON.parse(await readFile(new URL('../fixtures/sol-forward-example.json', import.meta.url), 'utf8'));
+const perpForwardExample: PerpForwardSummary = JSON.parse(await readFile(new URL('../fixtures/sol-perp-forward-example.json', import.meta.url), 'utf8'));
 const dailyLiveCaptures = Number(process.env.MARKET_REPS_DAILY_LIVE_CAPTURES || 120);
 if (!Number.isSafeInteger(dailyLiveCaptures) || dailyLiveCaptures < 1) {
   throw new Error('MARKET_REPS_DAILY_LIVE_CAPTURES must be a positive integer.');
@@ -74,6 +79,11 @@ app.addHook('onClose', async () => evidence.close());
 
 app.get('/api/health', async () => ({ status: 'ok' }));
 app.get('/replay.json', async () => recorded);
+app.get('/api/strategy-example', async () => strategyExample);
+app.get('/api/forward-example', async () => forwardExample);
+app.get('/api/perp-forward-example', async () => perpForwardExample);
+await registerStrategyLab(app);
+await registerTheses(app, evidence);
 app.get<{ Querystring: { notional?: string } }>('/api/execution-replay', {
   schema: { querystring: { type: 'object', additionalProperties: false, properties: {
     notional: { type: 'string', maxLength: 17, pattern: '^[0-9]+(\\.[0-9]{1,6})?$' },

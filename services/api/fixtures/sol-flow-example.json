@@ -1,0 +1,87 @@
+{
+  "protocol": "paired-sol-trial-v1",
+  "spec": {
+    "version": 1,
+    "momentumWindowMs": 4000,
+    "momentumBps": 2,
+    "flowWindowMs": 20000,
+    "minPoolUsd": 1000,
+    "minBuyShare": 0.6,
+    "holdMs": 10000,
+    "notionalUsd": 25000,
+    "capBps": 8,
+    "latencyMs": 250
+  },
+  "evidenceSha256": "82021fc1c726e66ebd5050e3a0036c0f8d235e5a2d10fd3a053db1aee9cb83f5",
+  "market": "SOL-PERP",
+  "durationMs": 64002,
+  "bookCount": 100,
+  "spotPollCount": 8,
+  "opportunity": {
+    "at": 1796849841841,
+    "momentumBps": 3.2344141667340502,
+    "spot": [
+      {
+        "pool": "3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv",
+        "receivedAt": 1796849836631,
+        "lastTradeAt": 1796849691000,
+        "status": "stale-trades",
+        "tradeCount": null,
+        "buyShare": null,
+        "volumeUsd": null
+      },
+      {
+        "pool": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+        "receivedAt": 1796849836509,
+        "lastTradeAt": 1796849701000,
+        "status": "stale-trades",
+        "tradeCount": null,
+        "buyShare": null,
+        "volumeUsd": null
+      }
+    ]
+  },
+  "qualification": "insufficient-evidence",
+  "runs": [
+    {
+      "variant": "momentum",
+      "commitment": "ac741ffc2c3327028eb93cf62812bb3b8e1dc667caf9898789c5bcc71a81d725",
+      "entry": {
+        "decisionAt": 1796849841841,
+        "arrivalAt": 1796849842091,
+        "slot": 479539142,
+        "bookAgeMs": 250,
+        "requestedSol": 404.17,
+        "filledSol": 404.17,
+        "notionalUsd": 25004.8651,
+        "feeUsd": 8.751703,
+        "limitUsd": 61.9
+      },
+      "exit": {
+        "decisionAt": 1796849852091,
+        "arrivalAt": 1796849852341,
+        "slot": 479539189,
+        "bookAgeMs": 468,
+        "requestedSol": 404.17,
+        "filledSol": 404.17,
+        "notionalUsd": 25009.0607,
+        "feeUsd": 8.753172,
+        "limitUsd": 61.85
+      },
+      "positionSol": 0,
+      "netPnlUsd": -13.309275,
+      "result": "closed",
+      "reason": "The paper position closed under the agreed exit rule."
+    },
+    {
+      "variant": "momentum-spot-flow",
+      "commitment": "154d37d98d10c2cd73ba5a131db17a38fe1d6c90d3dbabf2c888652b8107090b",
+      "entry": null,
+      "exit": null,
+      "positionSol": 0,
+      "netPnlUsd": null,
+      "result": "waiting",
+      "reason": "Momentum triggered. The recorded spot feeds could not verify buy flow at that time."
+    }
+  ]
+}

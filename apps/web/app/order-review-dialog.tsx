@@ -145,7 +145,7 @@ export default function OrderReviewDialog({ input, onClose }: { input: OrderRevi
             : prepared ? <>
               <p className="order-status">Simulation passed at slot {prepared.simulationSlot} for <code>{prepared.authority}</code>.</p>
               <button className="primary" type="button" onClick={approve} disabled={busy}>{busy ? 'Waiting for wallet…' : 'Sign order'} <span aria-hidden="true">↗</span></button>
-              <p className="order-note">Market Reps verifies your signature in this browser. Submission is disabled.</p>
+              <p className="order-note">v0cap.trade verifies your signature in this browser. Submission is disabled.</p>
             </> : <>
               <p className="order-note">Check the exact transaction with a wallet that has a funded Phoenix account.</p>
               {wallets.length ? wallets.map(candidate => <button key={candidate.name} className="primary" type="button" onClick={() => checkWallet(candidate)} disabled={busy}>

@@ -1,0 +1,581 @@
+{
+  "protocol": "paired-sol-perp-v1",
+  "market": "SOL-PERP",
+  "evidenceSha256": "291f04f6611481d15ed940228ff52facf0a9790fd8f846d837048b89d5d5965b",
+  "lockedBeforeCapture": true,
+  "startedAt": 1796890365375,
+  "windowMs": 30000,
+  "phoenix": {
+    "websocketBooks": 604,
+    "snapshotBooks": 262,
+    "p95GapMs": 1077,
+    "intervalsOver1s": 80
+  },
+  "qualification": "insufficient-evidence",
+  "comparison": {
+    "comparableTrials": 7,
+    "momentumPnlUsd": -220.608391,
+    "perpFlowPnlUsd": -23.088258
+  },
+  "context": {
+    "status": "available",
+    "source": "CoinGecko",
+    "receivedAt": 1796890366081,
+    "venues": [
+      {
+        "exchange": "Binance (Futures)",
+        "price": 60.53,
+        "fundingRate": 0.01,
+        "basis": 0.07651468208093028,
+        "openInterestUsd": 582227229.51,
+        "lastTradeAt": 1796889949000
+      },
+      {
+        "exchange": "Gate (Futures)",
+        "price": 60.54,
+        "fundingRate": -0.00148,
+        "basis": 0.0429326287978802,
+        "openInterestUsd": 215081962.79,
+        "lastTradeAt": 1796889947000
+      },
+      {
+        "exchange": "Toobit Futures",
+        "price": 60.55,
+        "fundingRate": 0.01,
+        "basis": 0.031239392438500792,
+        "openInterestUsd": 192964574.54,
+        "lastTradeAt": 1796889949000
+      },
+      {
+        "exchange": "CoinUp.io (Futures)",
+        "price": 60.54,
+        "fundingRate": 0.01,
+        "basis": 0.03302509907529066,
+        "openInterestUsd": 168791431.87,
+        "lastTradeAt": 1796889950000
+      },
+      {
+        "exchange": "OKX (Futures)",
+        "price": 60.54,
+        "fundingRate": 0.01,
+        "basis": 0.03302509907529066,
+        "openInterestUsd": 150544111.71,
+        "lastTradeAt": 1796889947000
+      },
+      {
+        "exchange": "CoinW (Futures)",
+        "price": 60.65,
+        "fundingRate": 0.01,
+        "basis": 0.09889566507333965,
+        "openInterestUsd": 141825594.83,
+        "lastTradeAt": 1796888438000
+      },
+      {
+        "exchange": "WhiteBIT Futures",
+        "price": 60.51,
+        "fundingRate": -0.020853,
+        "basis": 0.11564513464397866,
+        "openInterestUsd": 139064659.22,
+        "lastTradeAt": 1796889949000
+      },
+      {
+        "exchange": "Bybit (Futures)",
+        "price": 60.54,
+        "fundingRate": 0.01,
+        "basis": 0.0643989431968203,
+        "openInterestUsd": 138649821.17,
+        "lastTradeAt": 1796889950000
+      }
+    ]
+  },
+  "flow": {
+    "successfulPolls": 148,
+    "unavailablePolls": 35,
+    "recoveredTriggers": 1
+  },
+  "trials": [
+    {
+      "startAt": 1796890385375,
+      "endAt": 1796890415375,
+      "outcome": "no-signal",
+      "opportunity": null,
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "The momentum trigger never fired on a usable book in this trial."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "The momentum trigger never fired on a usable book in this trial."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890415375,
+      "endAt": 1796890445375,
+      "outcome": "no-signal",
+      "opportunity": null,
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "The momentum trigger never fired on a usable book in this trial."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "The momentum trigger never fired on a usable book in this trial."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890445375,
+      "endAt": 1796890475375,
+      "outcome": "comparable",
+      "opportunity": {
+        "at": 1796890449737,
+        "momentumBps": 3.320328712542542,
+        "flow": {
+          "status": "usable",
+          "receivedAt": 1796890446160,
+          "tradeCount": 6,
+          "volumeUsd": 1011.2617,
+          "buyShare": 0.029779630732578916,
+          "keptAfterFailedRefresh": true
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -60.418248,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "filtered",
+          "netPnlUsd": null,
+          "reason": "Phoenix taker buying fell below the locked volume or buy-share rule."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890475375,
+      "endAt": 1796890505375,
+      "outcome": "comparable",
+      "opportunity": {
+        "at": 1796890475725,
+        "momentumBps": 3.3225350942769336,
+        "flow": {
+          "status": "usable",
+          "receivedAt": 1796890474347,
+          "tradeCount": 8,
+          "volumeUsd": 1385.7834999999998,
+          "buyShare": 0.046930851752817096
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -31.061665,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "filtered",
+          "netPnlUsd": null,
+          "reason": "Phoenix taker buying fell below the locked volume or buy-share rule."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890505375,
+      "endAt": 1796890535375,
+      "outcome": "comparable",
+      "opportunity": {
+        "at": 1796890507223,
+        "momentumBps": 3.321431536992444,
+        "flow": {
+          "status": "usable",
+          "receivedAt": 1796890505503,
+          "tradeCount": 7,
+          "volumeUsd": 1170.6818,
+          "buyShare": 0.05144438053107171
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -26.665258,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "filtered",
+          "netPnlUsd": null,
+          "reason": "Phoenix taker buying fell below the locked volume or buy-share rule."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890535375,
+      "endAt": 1796890565375,
+      "outcome": "insufficient-evidence",
+      "opportunity": {
+        "at": 1796890544716,
+        "momentumBps": 4.985459077690071,
+        "flow": {
+          "receivedAt": 1796890539059,
+          "tradeCount": null,
+          "volumeUsd": null,
+          "buyShare": null,
+          "status": "unavailable"
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -10.641382,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "A current Phoenix fill page did not cover the signal window."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890565375,
+      "endAt": 1796890595375,
+      "outcome": "comparable",
+      "opportunity": {
+        "at": 1796890565806,
+        "momentumBps": 3.3181252592285357,
+        "flow": {
+          "status": "usable",
+          "receivedAt": 1796890565277,
+          "tradeCount": 2,
+          "volumeUsd": 60.239999999999995,
+          "buyShare": 1
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -14.799613,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "filtered",
+          "netPnlUsd": null,
+          "reason": "Phoenix taker buying fell below the locked volume or buy-share rule."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890595375,
+      "endAt": 1796890625375,
+      "outcome": "comparable",
+      "opportunity": {
+        "at": 1796890597262,
+        "momentumBps": 3.3170246289078698,
+        "flow": {
+          "status": "usable",
+          "receivedAt": 1796890597030,
+          "tradeCount": 2,
+          "volumeUsd": 60.3,
+          "buyShare": 1
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -38.503926,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "filtered",
+          "netPnlUsd": null,
+          "reason": "Phoenix taker buying fell below the locked volume or buy-share rule."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890625375,
+      "endAt": 1796890655375,
+      "outcome": "comparable",
+      "opportunity": {
+        "at": 1796890631231,
+        "momentumBps": 3.316474587513473,
+        "flow": {
+          "status": "usable",
+          "receivedAt": 1796890630402,
+          "tradeCount": 2,
+          "volumeUsd": 31.9696,
+          "buyShare": 0.9433962264150944
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -26.071423,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "filtered",
+          "netPnlUsd": null,
+          "reason": "Phoenix taker buying fell below the locked volume or buy-share rule."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890655375,
+      "endAt": 1796890685375,
+      "outcome": "comparable",
+      "opportunity": {
+        "at": 1796890655757,
+        "momentumBps": 3.317574852782616,
+        "flow": {
+          "status": "usable",
+          "receivedAt": 1796890654149,
+          "tradeCount": 4,
+          "volumeUsd": 4787.1266,
+          "buyShare": 1
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -23.088258,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "closed",
+          "netPnlUsd": -23.088258,
+          "reason": "The paper position closed under the agreed exit rule."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890685375,
+      "endAt": 1796890715375,
+      "outcome": "insufficient-evidence",
+      "opportunity": {
+        "at": 1796890685875,
+        "momentumBps": 3.315375051802735,
+        "flow": {
+          "receivedAt": 1796890672234,
+          "tradeCount": null,
+          "volumeUsd": null,
+          "buyShare": null,
+          "status": "unavailable"
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -26.06731,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "A current Phoenix fill page did not cover the signal window."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890715375,
+      "endAt": 1796890745375,
+      "outcome": "insufficient-evidence",
+      "opportunity": {
+        "at": 1796890720222,
+        "momentumBps": 3.3137271145721146,
+        "flow": {
+          "receivedAt": 1796890706312,
+          "tradeCount": null,
+          "volumeUsd": null,
+          "buyShare": null,
+          "status": "unavailable"
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -34.918839,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "A current Phoenix fill page did not cover the signal window."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890745375,
+      "endAt": 1796890775375,
+      "outcome": "no-signal",
+      "opportunity": null,
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "The momentum trigger never fired on a usable book in this trial."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "The momentum trigger never fired on a usable book in this trial."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890775375,
+      "endAt": 1796890805375,
+      "outcome": "no-signal",
+      "opportunity": null,
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "The momentum trigger never fired on a usable book in this trial."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "The momentum trigger never fired on a usable book in this trial."
+        }
+      ]
+    },
+    {
+      "startAt": 1796890805375,
+      "endAt": 1796890835375,
+      "outcome": "insufficient-evidence",
+      "opportunity": {
+        "at": 1796890811224,
+        "momentumBps": 3.3192266201974943,
+        "flow": {
+          "receivedAt": 1796890806455,
+          "tradeCount": null,
+          "volumeUsd": null,
+          "buyShare": null,
+          "status": "unavailable"
+        }
+      },
+      "runs": [
+        {
+          "variant": "momentum",
+          "result": "closed",
+          "netPnlUsd": -29.454386,
+          "reason": "The paper position closed under the agreed exit rule."
+        },
+        {
+          "variant": "momentum-perp-flow",
+          "result": "waiting",
+          "netPnlUsd": null,
+          "reason": "A current Phoenix fill page did not cover the signal window."
+        }
+      ]
+    }
+  ],
+  "cohort": {
+    "protocol": "cohort-sol-perp-v1",
+    "cohortCommitment": "6934ff69adcf1cec72e0733e5e62f11581a326a2b970d51c84f7921b3c0313e2",
+    "comparableTrials": 7,
+    "triggeredTrials": 11,
+    "standings": [
+      {
+        "candidate": {
+          "name": "Broad buy flow",
+          "confirmation": {
+            "kind": "perp-flow",
+            "minUsd": 500,
+            "minBuyShare": 0.55
+          }
+        },
+        "netPnlUsd": -23.088258,
+        "closedTrades": 1,
+        "stayedFlat": 6
+      },
+      {
+        "candidate": {
+          "name": "Perp trade flow",
+          "confirmation": {
+            "kind": "perp-flow",
+            "minUsd": 1000,
+            "minBuyShare": 0.6
+          }
+        },
+        "netPnlUsd": -23.088258,
+        "closedTrades": 1,
+        "stayedFlat": 6
+      },
+      {
+        "candidate": {
+          "name": "Concentrated buying",
+          "confirmation": {
+            "kind": "perp-flow",
+            "minUsd": 250,
+            "minBuyShare": 0.7
+          }
+        },
+        "netPnlUsd": -23.088258,
+        "closedTrades": 1,
+        "stayedFlat": 6
+      },
+      {
+        "candidate": {
+          "name": "High-volume buying",
+          "confirmation": {
+            "kind": "perp-flow",
+            "minUsd": 3000,
+            "minBuyShare": 0.6
+          }
+        },
+        "netPnlUsd": -23.088258,
+        "closedTrades": 1,
+        "stayedFlat": 6
+      },
+      {
+        "candidate": {
+          "name": "Momentum",
+          "confirmation": {
+            "kind": "momentum"
+          }
+        },
+        "netPnlUsd": -220.608391,
+        "closedTrades": 7,
+        "stayedFlat": 0
+      }
+    ],
+    "qualification": "insufficient-evidence"
+  }
+}

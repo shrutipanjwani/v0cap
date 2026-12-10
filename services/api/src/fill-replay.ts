@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { BPS_DENOMINATOR, QUOTE_LOTS_PER_USD, baseUnitsToBaseLotsWithMarketParams, feeRateToMicro, usdToQuoteLots } from '@ellipsis-labs/rise';
-import type { BookLevel, ExecutionReplayReport, MissingReplayBook, ReplayMarketRules, ReplayPolicy, ReplaySetup } from '@market-reps/arena-contract';
+import { QUOTE_LOTS_PER_USD, feeRateToMicro, usdToQuoteLots } from '@ellipsis-labs/rise';
+import type { ExecutionReplayReport, MissingReplayBook, ReplayMarketRules, ReplayPolicy, ReplaySetup } from '@market-reps/arena-contract';
 import { readBookTape } from './book-tape.ts';
-import type { BookSnapshot, TapeEvent } from './book-tape.ts';
+import type { TapeEvent } from './book-tape.ts';
+import { cappedPrice, fillDisplayedDepth, midpoint, quoteUsd, visibleDepth } from './displayed-fill.ts';
 
 export const defaultReplaySetup = {
   side: 'buy', notionalUsd: 200_000, capBps: 3, slices: 6, intervalMs: 8_000, latencyMs: 250, maxBookAgeMs: 1_000,
@@ -32,38 +33,12 @@ type Policy = {
   available: Map<bigint, bigint>;
 };
 
-const quoteUsd = (atoms: bigint) => Number(atoms) / Number(QUOTE_LOTS_PER_USD);
-const roundUp = (numerator: bigint, denominator: bigint) => (numerator + denominator - 1n) / denominator;
-
-function midpoint(book: BookSnapshot) {
-  if (book.bids.length && book.asks.length) return (usdToQuoteLots(book.bids[0][0]) + usdToQuoteLots(book.asks[0][0])) / 2n;
-}
-
-function visibleDepth(levels: BookLevel[], cap: bigint, tick: bigint, side: ReplaySetup['side'], rules: ReplayMarketRules) {
-  const depth = new Map<bigint, bigint>();
-  for (const [price, amount] of levels) {
-    const quote = usdToQuoteLots(price);
-    if (side === 'buy' ? quote > cap : quote < cap) break;
-    if (quote % tick !== 0n) throw new Error('A replay price does not align with the saved Phoenix tick size.');
-    depth.set(quote, baseUnitsToBaseLotsWithMarketParams(amount, rules));
-  }
-  return depth;
-}
-
 function replayAttempt(policy: Policy, order: Policy['orders'][number], coverage: Coverage, scale: bigint, feeRate: bigint): Attempt {
   if ('missing' in coverage) return { ...order, status: coverage.missing, filled: 0n, turnover: 0n, fee: 0n };
 
-  let remaining = order.requested;
-  let turnover = 0n;
-  for (const [price, available] of policy.available) {
-    if (remaining === 0n) break;
-    const used = remaining < available ? remaining : available;
-    policy.available.set(price, available - used);
-    remaining -= used;
-    turnover += used * price / scale;
-  }
+  const { remaining, ...fill } = fillDisplayedDepth(policy.available, order.requested, scale, feeRate);
   const status = remaining === 0n ? 'filled' : remaining === order.requested ? 'no-depth' : 'partial';
-  return { ...order, filled: order.requested - remaining, turnover, fee: roundUp(turnover * feeRate, QUOTE_LOTS_PER_USD), status, book: coverage.book };
+  return { ...order, ...fill, status, book: coverage.book };
 }
 
 export async function replayFills(path: string, setup: ReplaySetup, rules: ReplayMarketRules): Promise<ExecutionReplayReport> {
@@ -153,11 +128,8 @@ export async function replayFills(path: string, setup: ReplaySetup, rules: Repla
       const target = usdToQuoteLots(setup.notionalUsd) * scale / mid;
       const sliceCount = BigInt(setup.slices);
       if (target < sliceCount) throw new RangeError('This order size cannot cover one Phoenix lot per slice.');
-      const limit = mid * (BPS_DENOMINATOR + direction * BigInt(setup.capBps));
-      const tickDenominator = tick * BPS_DENOMINATOR;
-      const capTicks = setup.side === 'buy' ? limit / tickDenominator : roundUp(limit, tickDenominator);
       const firstArrivalMs = record.offsetMs + setup.latencyMs;
-      decision = { book: record, mid, cap: capTicks * tick, target, horizonMs: firstArrivalMs + (setup.slices - 1) * setup.intervalMs };
+      decision = { book: record, mid, cap: cappedPrice(mid, setup.capBps, tick, setup.side), target, horizonMs: firstArrivalMs + (setup.slices - 1) * setup.intervalMs };
       policies.push(
         { name: 'immediate', orders: [{ arrivalMs: firstArrivalMs, requested: target }], attempts: [], available: new Map() },
         { name: 'sliced', orders: Array.from({ length: setup.slices }, (_, index) => ({

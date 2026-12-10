@@ -10,8 +10,15 @@
     "start": "npm run start --workspace @market-reps/web",
     "start:api": "npm run start --workspace @market-reps/api",
     "capture:tape": "node services/api/src/capture-tape.ts",
+    "capture:strategy": "npm run capture:strategy --workspace @market-reps/api --",
+    "capture:forward": "npm run capture:forward --workspace @market-reps/api --",
+    "capture:perp": "npm run capture:perp --workspace @market-reps/api --",
+    "capture:shared": "npm run capture:forward --workspace @market-reps/api -- --continuous",
+    "probe:spot-stream": "npm run probe:spot-stream --workspace @market-reps/api --",
+    "probe:native-spot": "node --env-file-if-exists=.env services/api/src/probe-native-spot.ts",
     "inspect:tape": "node services/api/src/capture-tape.ts --inspect",
     "replay:fills": "node services/api/src/replay-fills.ts",
+    "replay:strategy": "node services/api/src/replay-strategy.ts",
     "typecheck": "npm run typecheck --workspaces --if-present"
   }
 }

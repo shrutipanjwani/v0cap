@@ -1,0 +1,904 @@
+{
+  "protocol": "strategy-lab-replay-v1",
+  "tapeId": "1181464579ca1fee6ed4adb22011a550decf29695079c1720bfb5aa6fecc13a7",
+  "commitment": "25b4f6e0aaa82d83efba304877e782ea36078587ea205df45f1e44d92367e9cc",
+  "lockedAt": 1796895246028,
+  "market": "SOL-PERP",
+  "startedAt": 1796891797169,
+  "windowMs": 30000,
+  "bookMaxAgeMs": 1000,
+  "comparableWindows": 7,
+  "context": {
+    "status": "available",
+    "source": "CoinGecko",
+    "receivedAt": 1796891797932,
+    "venues": [
+      {
+        "exchange": "Binance (Futures)",
+        "price": 60.1,
+        "fundingRate": 0.01,
+        "basis": 0.04386169328010557,
+        "openInterestUsd": 582371606.29,
+        "lastTradeAt": 1796891448000
+      },
+      {
+        "exchange": "Gate (Futures)",
+        "price": 60.1,
+        "fundingRate": 0.00825,
+        "basis": 0.06320691949435098,
+        "openInterestUsd": 213222489.26,
+        "lastTradeAt": 1796891445000
+      },
+      {
+        "exchange": "Toobit Futures",
+        "price": 60.1,
+        "fundingRate": 0.01,
+        "basis": 0.03776388888889548,
+        "openInterestUsd": 193326524.5,
+        "lastTradeAt": 1796891446000
+      },
+      {
+        "exchange": "CoinUp.io (Futures)",
+        "price": 60.1,
+        "fundingRate": 0.01,
+        "basis": 0.0499001996008003,
+        "openInterestUsd": 168744855.18,
+        "lastTradeAt": 1796891446000
+      },
+      {
+        "exchange": "OKX (Futures)",
+        "price": 60.09,
+        "fundingRate": 0.01,
+        "basis": 0.0998170021627055,
+        "openInterestUsd": 148862819.27,
+        "lastTradeAt": 1796891445000
+      },
+      {
+        "exchange": "CoinW (Futures)",
+        "price": 60.18,
+        "fundingRate": 0.01,
+        "basis": 0.11627906976744233,
+        "openInterestUsd": 142432309.7,
+        "lastTradeAt": 1796890843000
+      },
+      {
+        "exchange": "WhiteBIT Futures",
+        "price": 60.09,
+        "fundingRate": -0.021095,
+        "basis": 0.03327233405423911,
+        "openInterestUsd": 138764969.48,
+        "lastTradeAt": 1796891445000
+      },
+      {
+        "exchange": "Bybit (Futures)",
+        "price": 60.09,
+        "fundingRate": 0.01,
+        "basis": 0.06820828481118603,
+        "openInterestUsd": 138261757.66,
+        "lastTradeAt": 1796891448000
+      }
+    ]
+  },
+  "windows": [
+    {
+      "startAt": 1796891817169,
+      "comparable": true,
+      "observations": 8,
+      "decisions": [
+        {
+          "kind": "momentum",
+          "result": "flat",
+          "reason": "No entry on 8 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "rebound",
+          "result": "flat",
+          "reason": "No entry on 8 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "breakout",
+          "result": "flat",
+          "reason": "No entry on 8 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "imbalance",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -25.339944,
+          "feesUsd": 17.504744000000002,
+          "entry": {
+            "decisionAt": 1796891818923,
+            "arrivalAt": 1796891819173,
+            "slot": 479734785,
+            "bookAgeMs": 250,
+            "requestedSol": 415.86,
+            "filledSol": 415.86,
+            "notionalUsd": 25010.6937,
+            "feeUsd": 8.753743,
+            "limitUsd": 60.16
+          },
+          "exit": {
+            "decisionAt": 1796891829173,
+            "arrivalAt": 1796891829423,
+            "slot": 479734833,
+            "bookAgeMs": 569,
+            "requestedSol": 415.86,
+            "filledSol": 415.86,
+            "notionalUsd": 25002.8585,
+            "feeUsd": 8.751001,
+            "limitUsd": 60.09
+          }
+        },
+        {
+          "kind": "flow",
+          "result": "flat",
+          "reason": "No entry on 8 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        }
+      ]
+    },
+    {
+      "startAt": 1796891847169,
+      "comparable": true,
+      "observations": 21,
+      "decisions": [
+        {
+          "kind": "momentum",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -39.363858,
+          "feesUsd": 17.495658,
+          "entry": {
+            "decisionAt": 1796891864762,
+            "arrivalAt": 1796891865012,
+            "slot": 479735001,
+            "bookAgeMs": 250,
+            "requestedSol": 416.21,
+            "filledSol": 416.21,
+            "notionalUsd": 25004.7296,
+            "feeUsd": 8.751656,
+            "limitUsd": 60.11
+          },
+          "exit": {
+            "decisionAt": 1796891875012,
+            "arrivalAt": 1796891875262,
+            "slot": 479735047,
+            "bookAgeMs": 395,
+            "requestedSol": 416.21,
+            "filledSol": 416.21,
+            "notionalUsd": 24982.8614,
+            "feeUsd": 8.744002,
+            "limitUsd": 60
+          }
+        },
+        {
+          "kind": "rebound",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -26.888312,
+          "feesUsd": 17.500112,
+          "entry": {
+            "decisionAt": 1796891861888,
+            "arrivalAt": 1796891862138,
+            "slot": 479734986,
+            "bookAgeMs": 250,
+            "requestedSol": 416.42,
+            "filledSol": 416.42,
+            "notionalUsd": 25004.8538,
+            "feeUsd": 8.751699,
+            "limitUsd": 60.08
+          },
+          "exit": {
+            "decisionAt": 1796891872138,
+            "arrivalAt": 1796891872388,
+            "slot": 479735034,
+            "bookAgeMs": 13,
+            "requestedSol": 416.42,
+            "filledSol": 416.42,
+            "notionalUsd": 24995.4656,
+            "feeUsd": 8.748413,
+            "limitUsd": 60
+          }
+        },
+        {
+          "kind": "breakout",
+          "result": "flat",
+          "reason": "No entry on 21 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "imbalance",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -21.37937,
+          "feesUsd": 17.50207,
+          "entry": {
+            "decisionAt": 1796891860660,
+            "arrivalAt": 1796891860910,
+            "slot": 479734981,
+            "bookAgeMs": 63,
+            "requestedSol": 416.49,
+            "filledSol": 416.49,
+            "notionalUsd": 25004.8943,
+            "feeUsd": 8.751714,
+            "limitUsd": 60.07
+          },
+          "exit": {
+            "decisionAt": 1796891870910,
+            "arrivalAt": 1796891871160,
+            "slot": 479735025,
+            "bookAgeMs": 819,
+            "requestedSol": 416.49,
+            "filledSol": 416.49,
+            "notionalUsd": 25001.017,
+            "feeUsd": 8.750356,
+            "limitUsd": 60.01
+          }
+        },
+        {
+          "kind": "flow",
+          "result": "flat",
+          "reason": "No entry on 21 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        }
+      ]
+    },
+    {
+      "startAt": 1796891877169,
+      "comparable": false,
+      "observations": 22,
+      "decisions": [
+        {
+          "kind": "momentum",
+          "result": "flat",
+          "reason": "No entry on 22 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "rebound",
+          "result": "flat",
+          "reason": "No entry on 22 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "breakout",
+          "result": "flat",
+          "reason": "No entry on 22 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "imbalance",
+          "result": "flat",
+          "reason": "No entry on 22 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "flow",
+          "result": "flat",
+          "reason": "No entry on 22 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        }
+      ]
+    },
+    {
+      "startAt": 1796891907169,
+      "comparable": true,
+      "observations": 20,
+      "decisions": [
+        {
+          "kind": "momentum",
+          "result": "flat",
+          "reason": "No entry on 20 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "rebound",
+          "result": "flat",
+          "reason": "No entry on 20 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "breakout",
+          "result": "flat",
+          "reason": "No entry on 20 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "imbalance",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -36.102334,
+          "feesUsd": 17.501234,
+          "entry": {
+            "decisionAt": 1796891907345,
+            "arrivalAt": 1796891907595,
+            "slot": 479735203,
+            "bookAgeMs": 234,
+            "requestedSol": 416.42,
+            "filledSol": 416.42,
+            "notionalUsd": 25011.0622,
+            "feeUsd": 8.753872,
+            "limitUsd": 60.08
+          },
+          "exit": {
+            "decisionAt": 1796891917595,
+            "arrivalAt": 1796891917845,
+            "slot": 479735248,
+            "bookAgeMs": 489,
+            "requestedSol": 416.42,
+            "filledSol": 416.42,
+            "notionalUsd": 24992.4611,
+            "feeUsd": 8.747362,
+            "limitUsd": 59.99
+          }
+        },
+        {
+          "kind": "flow",
+          "result": "flat",
+          "reason": "No entry on 20 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        }
+      ]
+    },
+    {
+      "startAt": 1796891937169,
+      "comparable": true,
+      "observations": 12,
+      "decisions": [
+        {
+          "kind": "momentum",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -35.204087,
+          "feesUsd": 17.497087,
+          "entry": {
+            "decisionAt": 1796891944846,
+            "arrivalAt": 1796891945096,
+            "slot": 479735380,
+            "bookAgeMs": 250,
+            "requestedSol": 416.14,
+            "filledSol": 416.14,
+            "notionalUsd": 25004.6901,
+            "feeUsd": 8.751642,
+            "limitUsd": 60.12
+          },
+          "exit": {
+            "decisionAt": 1796891955096,
+            "arrivalAt": 1796891955346,
+            "slot": 479735425,
+            "bookAgeMs": 762,
+            "requestedSol": 416.14,
+            "filledSol": 416.14,
+            "notionalUsd": 24986.9831,
+            "feeUsd": 8.745445,
+            "limitUsd": 60.02
+          }
+        },
+        {
+          "kind": "rebound",
+          "result": "flat",
+          "reason": "No entry on 12 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "breakout",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -39.164732,
+          "feesUsd": 17.495531999999997,
+          "entry": {
+            "decisionAt": 1796891948405,
+            "arrivalAt": 1796891948655,
+            "slot": 479735396,
+            "bookAgeMs": 250,
+            "requestedSol": 416.07,
+            "filledSol": 416.07,
+            "notionalUsd": 25004.4495,
+            "feeUsd": 8.751558,
+            "limitUsd": 60.13
+          },
+          "exit": {
+            "decisionAt": 1796891958655,
+            "arrivalAt": 1796891958905,
+            "slot": 479735442,
+            "bookAgeMs": 665,
+            "requestedSol": 416.07,
+            "filledSol": 416.07,
+            "notionalUsd": 24982.7803,
+            "feeUsd": 8.743974,
+            "limitUsd": 60.02
+          }
+        },
+        {
+          "kind": "imbalance",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -28.929887,
+          "feesUsd": 17.503687,
+          "entry": {
+            "decisionAt": 1796891952347,
+            "arrivalAt": 1796891952597,
+            "slot": 479735414,
+            "bookAgeMs": 250,
+            "requestedSol": 416.28,
+            "filledSol": 416.28,
+            "notionalUsd": 25010.9777,
+            "feeUsd": 8.753843,
+            "limitUsd": 60.1
+          },
+          "exit": {
+            "decisionAt": 1796891962597,
+            "arrivalAt": 1796891962847,
+            "slot": 479735461,
+            "bookAgeMs": 498,
+            "requestedSol": 416.28,
+            "filledSol": 416.28,
+            "notionalUsd": 24999.5515,
+            "feeUsd": 8.749844,
+            "limitUsd": 60.03
+          }
+        },
+        {
+          "kind": "flow",
+          "result": "flat",
+          "reason": "No entry on 12 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        }
+      ]
+    },
+    {
+      "startAt": 1796891967169,
+      "comparable": true,
+      "observations": 18,
+      "decisions": [
+        {
+          "kind": "momentum",
+          "result": "flat",
+          "reason": "No entry on 18 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "rebound",
+          "result": "flat",
+          "reason": "No entry on 18 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "breakout",
+          "result": "flat",
+          "reason": "No entry on 18 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "imbalance",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -29.888034,
+          "feesUsd": 17.499034,
+          "entry": {
+            "decisionAt": 1796891984585,
+            "arrivalAt": 1796891984835,
+            "slot": 479735567,
+            "bookAgeMs": 8,
+            "requestedSol": 416.35,
+            "filledSol": 416.35,
+            "notionalUsd": 25004.8135,
+            "feeUsd": 8.751685,
+            "limitUsd": 60.09
+          },
+          "exit": {
+            "decisionAt": 1796891994835,
+            "arrivalAt": 1796891995085,
+            "slot": 479735612,
+            "bookAgeMs": 217,
+            "requestedSol": 416.35,
+            "filledSol": 416.35,
+            "notionalUsd": 24992.4245,
+            "feeUsd": 8.747349,
+            "limitUsd": 60
+          }
+        },
+        {
+          "kind": "flow",
+          "result": "flat",
+          "reason": "No entry on 18 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        }
+      ]
+    },
+    {
+      "startAt": 1796891997169,
+      "comparable": true,
+      "observations": 9,
+      "decisions": [
+        {
+          "kind": "momentum",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -39.173191,
+          "feesUsd": 17.495590999999997,
+          "entry": {
+            "decisionAt": 1796892003454,
+            "arrivalAt": 1796892003704,
+            "slot": 479735652,
+            "bookAgeMs": 250,
+            "requestedSol": 416.21,
+            "filledSol": 416.21,
+            "notionalUsd": 25004.5393,
+            "feeUsd": 8.751589,
+            "limitUsd": 60.11
+          },
+          "exit": {
+            "decisionAt": 1796892013704,
+            "arrivalAt": 1796892013954,
+            "slot": 479735699,
+            "bookAgeMs": 455,
+            "requestedSol": 416.21,
+            "filledSol": 416.21,
+            "notionalUsd": 24982.8617,
+            "feeUsd": 8.744002,
+            "limitUsd": 60
+          }
+        },
+        {
+          "kind": "rebound",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -30.857562,
+          "feesUsd": 17.498562,
+          "entry": {
+            "decisionAt": 1796892007984,
+            "arrivalAt": 1796892008234,
+            "slot": 479735673,
+            "bookAgeMs": 250,
+            "requestedSol": 416.35,
+            "filledSol": 416.35,
+            "notionalUsd": 25004.6235,
+            "feeUsd": 8.751619,
+            "limitUsd": 60.09
+          },
+          "exit": {
+            "decisionAt": 1796892018234,
+            "arrivalAt": 1796892018484,
+            "slot": 479735722,
+            "bookAgeMs": 126,
+            "requestedSol": 416.35,
+            "filledSol": 416.35,
+            "notionalUsd": 24991.2645,
+            "feeUsd": 8.746943,
+            "limitUsd": 60
+          }
+        },
+        {
+          "kind": "breakout",
+          "result": "flat",
+          "reason": "No entry on 9 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "imbalance",
+          "result": "flat",
+          "reason": "No entry on 9 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "flow",
+          "result": "flat",
+          "reason": "No entry on 9 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        }
+      ]
+    },
+    {
+      "startAt": 1796892027169,
+      "comparable": true,
+      "observations": 15,
+      "decisions": [
+        {
+          "kind": "momentum",
+          "result": "flat",
+          "reason": "No entry on 15 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "rebound",
+          "result": "flat",
+          "reason": "No entry on 15 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "breakout",
+          "result": "flat",
+          "reason": "No entry on 15 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "imbalance",
+          "result": "closed",
+          "reason": "The paper position closed under the agreed exit rule.",
+          "netPnlUsd": -40.074243,
+          "feesUsd": 17.499843,
+          "entry": {
+            "decisionAt": 1796892036846,
+            "arrivalAt": 1796892037096,
+            "slot": 479735806,
+            "bookAgeMs": 250,
+            "requestedSol": 416.42,
+            "filledSol": 416.42,
+            "notionalUsd": 25011.0619,
+            "feeUsd": 8.753872,
+            "limitUsd": 60.08
+          },
+          "exit": {
+            "decisionAt": 1796892047096,
+            "arrivalAt": 1796892047346,
+            "slot": 479735853,
+            "bookAgeMs": 472,
+            "requestedSol": 416.42,
+            "filledSol": 416.42,
+            "notionalUsd": 24988.4875,
+            "feeUsd": 8.745971,
+            "limitUsd": 59.99
+          }
+        },
+        {
+          "kind": "flow",
+          "result": "flat",
+          "reason": "No entry on 15 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        }
+      ]
+    },
+    {
+      "startAt": 1796892057169,
+      "comparable": false,
+      "observations": 19,
+      "decisions": [
+        {
+          "kind": "momentum",
+          "result": "flat",
+          "reason": "No entry on 19 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "rebound",
+          "result": "flat",
+          "reason": "No entry on 19 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "breakout",
+          "result": "flat",
+          "reason": "No entry on 19 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "imbalance",
+          "result": "flat",
+          "reason": "No entry on 19 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        },
+        {
+          "kind": "flow",
+          "result": "flat",
+          "reason": "No entry on 19 shared observations.",
+          "netPnlUsd": null,
+          "feesUsd": 0,
+          "entry": null,
+          "exit": null
+        }
+      ]
+    }
+  ],
+  "series": [
+    {
+      "draft": {
+        "kind": "momentum",
+        "threshold": 2
+      },
+      "cumulativeUsd": [
+        0,
+        -39.363858,
+        -39.363858,
+        -39.363858,
+        -74.56794500000001,
+        -74.56794500000001,
+        -113.74113600000001,
+        -113.74113600000001,
+        -113.74113600000001
+      ],
+      "netPnlUsd": -113.74113600000001,
+      "drawdownUsd": 113.74113600000001,
+      "feesUsd": 52.488336,
+      "closed": 3,
+      "flat": 4
+    },
+    {
+      "draft": {
+        "kind": "rebound",
+        "threshold": 2
+      },
+      "cumulativeUsd": [
+        0,
+        -26.888312,
+        -26.888312,
+        -26.888312,
+        -26.888312,
+        -26.888312,
+        -57.745874,
+        -57.745874,
+        -57.745874
+      ],
+      "netPnlUsd": -57.745874,
+      "drawdownUsd": 57.745874,
+      "feesUsd": 34.998674,
+      "closed": 2,
+      "flat": 5
+    },
+    {
+      "draft": {
+        "kind": "breakout",
+        "threshold": 0.5
+      },
+      "cumulativeUsd": [
+        0,
+        0,
+        0,
+        0,
+        -39.164732,
+        -39.164732,
+        -39.164732,
+        -39.164732,
+        -39.164732
+      ],
+      "netPnlUsd": -39.164732,
+      "drawdownUsd": 39.164732,
+      "feesUsd": 17.495531999999997,
+      "closed": 1,
+      "flat": 6
+    },
+    {
+      "draft": {
+        "kind": "imbalance",
+        "threshold": 65
+      },
+      "cumulativeUsd": [
+        -25.339944,
+        -46.719314,
+        -46.719314,
+        -82.821648,
+        -111.75153499999999,
+        -141.639569,
+        -141.639569,
+        -181.713812,
+        -181.713812
+      ],
+      "netPnlUsd": -181.713812,
+      "drawdownUsd": 181.713812,
+      "feesUsd": 105.01061200000001,
+      "closed": 6,
+      "flat": 1
+    },
+    {
+      "draft": {
+        "kind": "flow",
+        "threshold": 60
+      },
+      "cumulativeUsd": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "netPnlUsd": 0,
+      "drawdownUsd": 0,
+      "feesUsd": 0,
+      "closed": 0,
+      "flat": 7
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+[
+  { "name": "Momentum", "confirmation": { "kind": "momentum" } },
+  { "name": "Broad buy flow", "confirmation": { "kind": "perp-flow", "minUsd": 500, "minBuyShare": 0.55 } },
+  { "name": "Perp trade flow", "confirmation": { "kind": "perp-flow", "minUsd": 1000, "minBuyShare": 0.6 } },
+  { "name": "Concentrated buying", "confirmation": { "kind": "perp-flow", "minUsd": 250, "minBuyShare": 0.7 } },
+  { "name": "High-volume buying", "confirmation": { "kind": "perp-flow", "minUsd": 3000, "minBuyShare": 0.6 } }
+]

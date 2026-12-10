@@ -1,4 +1,8 @@
 export type { ExecutionReplayReport, MissingReplayBook, ReplayMarketRules, ReplayOrder, ReplayPolicy, ReplaySetup } from './execution-replay.ts';
+export { describeLabRule, labRulePayload, labSignals, remainingLabExposure, starterLabKinds, summarizeLabExecution } from './strategy-lab.ts';
+export type { CapitalReadiness, DevnetSettlementLeg, DevnetSettlementReceipt, LabDecision, LabDraft, LabKind, LabReport, PrivacyRingsStatus, ReadinessCheck, Thesis, ThesisVariant, ThesisTrial } from './strategy-lab.ts';
+export type { DevnetReleaseReview, DevnetReleaseTerms, PhoenixDevnetDestination } from './strategy-lab.ts';
+export type { CrossVenuePerpContext, ForwardTrialReport, ForwardTrialSummary, PerpCohortCandidate, PerpCohortReport, PerpCohortSummary, PerpFlowEvidence, PerpForwardReport, PerpForwardSummary, PerpStrategySpec, SpotFlowEvidence, StrategyFill, StrategyReplayReport, StrategyRun, StrategySpec } from './strategy-replay.ts';
 
 export type MarketBar = { time: number; close: number };
 export type BookLevel = [price: number, quantity: number];

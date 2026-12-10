@@ -62,7 +62,7 @@ function ReplayOrderDetails({ order, index, report }: { order: ReplayOrder; inde
         <dl>
           <div><dt>Estimated fill</dt><dd>{accounting.format(order.notionalUsd)}</dd></div>
           <div><dt>Estimated taker fee</dt><dd>{accounting.format(order.feeUsd)}</dd></div>
-          <div><dt>Phoenix book</dt><dd>{observedBook ? `Slot ${observedBook.slot} · update ${observedBook.slotIndex} · ${observedBook.ageMs}ms old` : 'Unavailable at arrival'}</dd></div>
+          <div><dt>Phoenix book</dt><dd>{observedBook ? `Slot ${observedBook.slot} · ${observedBook.slotIndex === null ? 'snapshot' : `update ${observedBook.slotIndex}`} · ${observedBook.ageMs}ms old` : 'Unavailable at arrival'}</dd></div>
         </dl>
       </div>
     </details>

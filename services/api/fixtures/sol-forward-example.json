@@ -1,0 +1,540 @@
+[
+  {
+    "protocol": "paired-sol-forward-v1",
+    "market": "SOL-PERP",
+    "evidenceSha256": "4b4a3a78c104a32e9582941485551ff25ad201166b63990f33d4e977db5b8850",
+    "lockedBeforeCapture": true,
+    "startedAt": 1796885205144,
+    "windowMs": 30000,
+    "phoenix": {
+      "websocketBooks": 140,
+      "snapshotBooks": 0,
+      "p95GapMs": 1575,
+      "intervalsOver1s": 45
+    },
+    "spot": {
+      "received": 86,
+      "verified": 13,
+      "availableBeforeStreamEnd": 13
+    },
+    "qualification": "insufficient-evidence",
+    "comparison": {
+      "comparableTrials": 0,
+      "momentumPnlUsd": null,
+      "spotFlowPnlUsd": null
+    },
+    "trials": [
+      {
+        "startAt": 1796885225144,
+        "endAt": 1796885255144,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "window-uncovered",
+          "window-uncovered"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "closed",
+            "netPnlUsd": -26.547465,
+            "reason": "The paper position closed under the agreed exit rule."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. The recorded spot feeds could not verify buy flow at that time."
+          }
+        ]
+      },
+      {
+        "startAt": 1796885255144,
+        "endAt": 1796885285144,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      },
+      {
+        "startAt": 1796885285144,
+        "endAt": 1796885315144,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "stale-trades",
+          "stale-trades"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "incomplete",
+            "netPnlUsd": null,
+            "reason": "The exit lacked a fresh Phoenix book."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. The recorded spot feeds could not verify buy flow at that time."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "protocol": "paired-sol-forward-v1",
+    "market": "SOL-PERP",
+    "evidenceSha256": "8dd7d77d0db721a9fdf1a711a0b1939634b3bcb1df7f6e1f74e1e07afc969fb3",
+    "lockedBeforeCapture": true,
+    "startedAt": 1796885395989,
+    "windowMs": 30000,
+    "phoenix": {
+      "websocketBooks": 156,
+      "snapshotBooks": 0,
+      "p95GapMs": 2094,
+      "intervalsOver1s": 53
+    },
+    "spot": {
+      "received": 126,
+      "verified": 31,
+      "availableBeforeStreamEnd": 31
+    },
+    "qualification": "insufficient-evidence",
+    "comparison": {
+      "comparableTrials": 0,
+      "momentumPnlUsd": null,
+      "spotFlowPnlUsd": null
+    },
+    "trials": [
+      {
+        "startAt": 1796885415989,
+        "endAt": 1796885445989,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      },
+      {
+        "startAt": 1796885445989,
+        "endAt": 1796885475989,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      },
+      {
+        "startAt": 1796885475989,
+        "endAt": 1796885505989,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      },
+      {
+        "startAt": 1796885505989,
+        "endAt": 1796885535989,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "protocol": "paired-sol-forward-v1",
+    "market": "SOL-PERP",
+    "evidenceSha256": "c3f57fe4e435f1360d52263b019f40c38eb262421e880322b842d488e6995f7a",
+    "lockedBeforeCapture": true,
+    "startedAt": 1796886159095,
+    "windowMs": 30000,
+    "phoenix": {
+      "websocketBooks": 321,
+      "snapshotBooks": 0,
+      "p95GapMs": 1998,
+      "intervalsOver1s": 91
+    },
+    "spot": {
+      "received": 152,
+      "verified": 152,
+      "availableBeforeStreamEnd": 152
+    },
+    "qualification": "insufficient-evidence",
+    "comparison": {
+      "comparableTrials": 0,
+      "momentumPnlUsd": null,
+      "spotFlowPnlUsd": null
+    },
+    "trials": [
+      {
+        "startAt": 1796886179095,
+        "endAt": 1796886209095,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "verification-incomplete",
+          "usable"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "incomplete",
+            "netPnlUsd": null,
+            "reason": "The exit lacked a fresh Phoenix book."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. The recorded spot feeds could not verify buy flow at that time."
+          }
+        ]
+      },
+      {
+        "startAt": 1796886209095,
+        "endAt": 1796886239095,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "usable",
+          "usable"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "incomplete",
+            "netPnlUsd": null,
+            "reason": "The exit lacked a fresh Phoenix book."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "filtered",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. Spot buying fell below the strategy rule across the selected pools."
+          }
+        ]
+      },
+      {
+        "startAt": 1796886239095,
+        "endAt": 1796886269095,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      },
+      {
+        "startAt": 1796886269095,
+        "endAt": 1796886299095,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "stale-trades",
+          "usable"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "closed",
+            "netPnlUsd": -27.303141,
+            "reason": "The paper position closed under the agreed exit rule."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. The recorded spot feeds could not verify buy flow at that time."
+          }
+        ]
+      },
+      {
+        "startAt": 1796886299095,
+        "endAt": 1796886329095,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "verification-incomplete",
+          "verification-incomplete"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "closed",
+            "netPnlUsd": -53.460797,
+            "reason": "The paper position closed under the agreed exit rule."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. The recorded spot feeds could not verify buy flow at that time."
+          }
+        ]
+      },
+      {
+        "startAt": 1796886329095,
+        "endAt": 1796886359095,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "usable",
+          "usable"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "incomplete",
+            "netPnlUsd": null,
+            "reason": "The exit lacked a fresh Phoenix book."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "filtered",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. Spot buying fell below the strategy rule across the selected pools."
+          }
+        ]
+      },
+      {
+        "startAt": 1796886359095,
+        "endAt": 1796886389095,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      },
+      {
+        "startAt": 1796886389095,
+        "endAt": 1796886419095,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "protocol": "paired-sol-forward-v1",
+    "market": "SOL-PERP",
+    "evidenceSha256": "828ca65eedc273308f1a283d3dc3c4f17589d861e66b347e00471a5b5fe1e916",
+    "lockedBeforeCapture": true,
+    "startedAt": 1796887009703,
+    "windowMs": 30000,
+    "phoenix": {
+      "websocketBooks": 203,
+      "snapshotBooks": 145,
+      "p95GapMs": 993,
+      "intervalsOver1s": 15
+    },
+    "spot": {
+      "received": 137,
+      "verified": 23,
+      "availableBeforeStreamEnd": 23
+    },
+    "qualification": "insufficient-evidence",
+    "comparison": {
+      "comparableTrials": 0,
+      "momentumPnlUsd": null,
+      "spotFlowPnlUsd": null
+    },
+    "trials": [
+      {
+        "startAt": 1796887029703,
+        "endAt": 1796887059703,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      },
+      {
+        "startAt": 1796887059703,
+        "endAt": 1796887089703,
+        "outcome": "no-signal",
+        "spotStatuses": [],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "The momentum trigger never fired on a usable book in this trial."
+          }
+        ]
+      },
+      {
+        "startAt": 1796887089703,
+        "endAt": 1796887119703,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "stale-trades",
+          "stale-trades"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "closed",
+            "netPnlUsd": -25.235349,
+            "reason": "The paper position closed under the agreed exit rule."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. The recorded spot feeds could not verify buy flow at that time."
+          }
+        ]
+      },
+      {
+        "startAt": 1796887119703,
+        "endAt": 1796887149703,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "stale-trades",
+          "stale-trades"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "closed",
+            "netPnlUsd": -34.814803,
+            "reason": "The paper position closed under the agreed exit rule."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. The recorded spot feeds could not verify buy flow at that time."
+          }
+        ]
+      },
+      {
+        "startAt": 1796887149703,
+        "endAt": 1796887179703,
+        "outcome": "insufficient-evidence",
+        "spotStatuses": [
+          "verification-incomplete",
+          "verification-incomplete"
+        ],
+        "runs": [
+          {
+            "variant": "momentum",
+            "result": "closed",
+            "netPnlUsd": -29.344254,
+            "reason": "The paper position closed under the agreed exit rule."
+          },
+          {
+            "variant": "momentum-spot-flow",
+            "result": "waiting",
+            "netPnlUsd": null,
+            "reason": "Momentum triggered. The recorded spot feeds could not verify buy flow at that time."
+          }
+        ]
+      }
+    ]
+  }
+]
