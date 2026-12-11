@@ -5,11 +5,12 @@ import { openEvidenceStore } from './evidence.ts';
 import { createPerpForwardLock } from './forward-protocol.ts';
 import { createPerpCohortLock } from './perp-cohort.ts';
 import { capturePerpContext } from './perp-context.ts';
+import { capturePhoenixBasis, phoenixBasisFile } from './phoenix-basis.ts';
 import { capturePhoenixTape } from './phoenix-capture.ts';
 import { capturePhoenixFlow } from './phoenix-flow.ts';
 
 export async function recordPerp(folder: string, spec: PerpStrategySpec, duration: number, signal: AbortSignal,
-  evidence: ReturnType<typeof openEvidenceStore>, candidates?: PerpCohortCandidate[]) {
+  evidence: ReturnType<typeof openEvidenceStore>, candidates?: PerpCohortCandidate[], includeCoinGecko = true) {
   const now = Date.now();
   mkdirSync(dirname(folder), { recursive: true });
   mkdirSync(folder, { mode: 0o700 });
@@ -19,7 +20,7 @@ export async function recordPerp(folder: string, spec: PerpStrategySpec, duratio
     const cohort = createPerpCohortLock(candidates, lock.commitment, lock.lockedAt);
     writeFileSync(join(folder, 'cohort-lock.json'), JSON.stringify(cohort) + '\n', { flag: 'wx', mode: 0o600, flush: true });
   }
-  const configured = process.env.COINGECKO_ANALYST_API_KEY || process.env.COINGECKO_PRO_API_KEY;
+  const configured = includeCoinGecko ? process.env.COINGECKO_ANALYST_API_KEY || process.env.COINGECKO_PRO_API_KEY : undefined;
   const limit = Number(process.env.MARKET_REPS_DAILY_LIVE_CAPTURES || 120);
   const credits = configured && Number.isSafeInteger(limit) && limit >= 1 && !evidence.reserveLiveCapture(now, 15_000, limit) ? 1 : 0;
   const results = await Promise.allSettled([
@@ -29,10 +30,12 @@ export async function recordPerp(folder: string, spec: PerpStrategySpec, duratio
       writeFileSync(join(folder, 'perp-context.json'), JSON.stringify(context) + '\n', { flag: 'wx', mode: 0o600, flush: true });
       return context;
     }),
+    capturePhoenixBasis(join(folder, phoenixBasisFile), duration * 1_000, signal),
   ] as const);
-  const [book, fills, context] = results;
+  const [book, fills, context, basis] = results;
   if (book.status === 'rejected') throw book.reason;
   if (fills.status === 'rejected') throw fills.reason;
   if (context.status === 'rejected') throw context.reason;
-  return { folder, ...fills.value, context: context.value.status, reservedCredits: credits };
+  if (basis.status === 'rejected') throw basis.reason;
+  return { folder, ...fills.value, context: context.value.status, reservedCredits: credits, basisFrames: basis.value };
 }

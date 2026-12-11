@@ -59,7 +59,7 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
     <section className="thesis-progress capital-readiness" aria-labelledby="capital-heading">
       <div className="capital-header">
         <div><h3 id="capital-heading">Capital Readiness</h3>
-          {readiness && <p>{usd.format(readiness.notionalUsd)} locked entry target · {readiness.completedSessions} matching {readiness.completedSessions === 1 ? 'session' : 'sessions'} · {readiness.comparableWindows}/{readiness.windows} comparable windows</p>}
+          {readiness && <p>{usd.format(readiness.notionalUsd)} locked entry target · {readiness.completedSessions} funding-reconciled {readiness.completedSessions === 1 ? 'session' : 'sessions'} · {readiness.comparableWindows}/{readiness.windows} comparable windows</p>}
         </div>
         <span className="thesis-lock-badge">Funding locked</span>
       </div>
@@ -68,23 +68,24 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
       {readiness && !readiness.variants.length && <p>Lock a forward trial to begin the qualification record.</p>}
       {changedRules && <p>These checks apply to the frozen rules. Revised proposals need their own forward evidence.</p>}
       {!!readiness?.variants.length && <>
-        <p>Paper qualification uses matching forward sessions only. Realized P&amp;L includes modeled taker fees. Phoenix funding still needs verification.</p>
+        <p>Paper qualification uses the same funding-reconciled ledgers as Private rounds, including modeled taker fees and actual Phoenix funding.</p>
+        {!!readiness.awaitingFunding && <p>{readiness.awaitingFunding} locked {readiness.awaitingFunding === 1 ? 'round awaits' : 'rounds await'} funding reconciliation.</p>}
         <div className="capital-variants">
-          {readiness.variants.map(variant => (
+          {readiness.variants.map(variant => {
+            const open = variant.checks.filter(check => !check.passed);
+            return (
             <article className="capital-variant" key={variant.ruleFingerprint}>
               <h4>{variant.name}</h4>
-              <p>{variant.status === 'paper-qualified' ? 'Paper qualified' : 'Building evidence'} · {variant.checks.filter(check => check.passed).length}/{variant.checks.length} checks passed</p>
-              <table>
-                <thead><tr><th>Check</th><th>Observed</th><th>Required</th><th>Status</th></tr></thead>
-                <tbody>{variant.checks.map(check => <tr key={check.id} data-passed={check.passed}>
-                  <th scope="row">{check.label}</th>
-                  <td>{check.observed === null ? 'Pending' : amount(check.observed, check.unit)}</td>
-                  <td>{target(check)}</td>
-                  <td>{check.passed ? 'Pass' : 'Open'}</td>
-                </tr>)}</tbody>
-              </table>
+              <p>{variant.status === 'paper-qualified' ? 'Paper qualified' : 'Building evidence'} · {variant.checks.length - open.length}/{variant.checks.length} checks passed</p>
+              {open.length > 0 && <div className="open-capital-checks">
+                <h5>Open paper checks</h5><CheckTable checks={open} />
+              </div>}
+              {variant.checks.length > open.length && <details className="capital-passed-checks">
+                <summary>Passed checks</summary><CheckTable checks={variant.checks.filter(check => check.passed)} />
+              </details>}
             </article>
-          ))}
+            );
+          })}
         </div>
         {readiness.sessions.length > 0 && <details className="evidence strategy-evidence capital-evidence">
           <summary>Forward sessions and evidence ID <span aria-hidden="true">+</span></summary>
@@ -93,9 +94,14 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
             <time dateTime={new Date(session.lockedAt).toISOString()}>{new Date(session.lockedAt).toLocaleString()}</time>
             {' · '}{session.comparableWindows}/{session.windows} comparable windows<br />
             Lock <code>{session.commitment}</code><br />Tape <code>{session.tapeId}</code>
+            {session.fundedEvidenceId && <><br />Funding evidence <code>{session.fundedEvidenceId}</code></>}
           </li>)}</ul>
         </details>}
       </>}
+      {!!readiness?.fundingBlockers.length && <div className="capital-ring">
+        <h4>Live funding requirements</h4>
+        <ul>{readiness.fundingBlockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul>
+      </div>}
       <div className="capital-ring">
         <h4>Privacy Rings</h4>
         <ol>
@@ -119,4 +125,15 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
       </div>
     </section>
   );
+}
+
+function CheckTable({ checks }: { checks: ReadinessCheck[] }) {
+  return <table>
+    <thead><tr><th>Check</th><th>Observed</th><th>Required</th></tr></thead>
+    <tbody>{checks.map(check => <tr key={check.id} data-passed={check.passed}>
+      <th scope="row">{check.label}</th>
+      <td>{check.observed === null ? 'Pending' : amount(check.observed, check.unit)}</td>
+      <td>{target(check)}</td>
+    </tr>)}</tbody>
+  </table>;
 }

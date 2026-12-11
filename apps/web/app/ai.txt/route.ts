@@ -14,12 +14,19 @@ Return a link to /#arena so the trader can inspect or rerun the sample. Treat an
 
 ## Work on a saved thesis
 
-Ask the trader to open /#saved-thesis, save their thesis and target order size, and use Connect Claude Code to install the local v0cap MCP connection.
-If the tools are available, use get_phoenix_features with symbol SOL-PERP and window recorded to read the evidence and supported rule families.
-Use submit_variant once per rule family with name and rules_json containing kind and threshold.
-After submitting two to five distinct rule families, run run_paired_replay to compare them on the same recorded tape.
+Ask the trader to open /#saved-thesis, save their thesis and target order size, and use Connect agent to copy the scoped MCP connection command for Claude Code or Codex.
+When the trader says they selected a skip or asks why this entry skipped, use get_selected_evidence first. Explain the recorded reason and conditions and include the returned Arena link.
+Use get_phoenix_features with symbol SOL-PERP and window recorded to read the evidence, supported base rules, and metric catalog.
+Use inspect_phoenix_metrics to check coverage and sampled quantiles for the metrics that test the trader's thesis.
+Realized volatility uses fresh one-second Phoenix midpoint samples.
+Mark-to-index basis uses the Phoenix mark and its oracle index from the same market-stats update, and may be unavailable on older tapes.
+Use get_thesis to find a completed round ID and pass it as roundId to the feature, metric inspection, or paired replay tool when researching that tape.
+Keep the next forward round independent of any tape used to choose rules.
+Use submit_variant with a name, a plain-language hypothesis, and rules_json containing kind and threshold.
+For a challenger, add a stable variantId and optional conditions using supported metric IDs, thresholds, comparison operators, and lookbacks.
+After submitting a baseline and one to four challengers, run run_paired_replay to compare them on the same recorded tape.
 Use get_thesis to read the latest proposals and forward trial status.
-Summarize the number of comparable windows, realized paper P&L after modeled taker fees, and which variants stayed flat.
+Summarize comparable windows, realized paper P&L after modeled taker fees, skips, entry fill rates, and leftover exit exposure.
 The browser shows proposals and replay results as the server saves them.
 The owner locks the reviewed rules for a fresh paper trial in the browser.
 Treat the results as evidence about the sampled windows.

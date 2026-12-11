@@ -3,15 +3,19 @@ import { readFile } from 'node:fs/promises';
 import { measurePerpFlow, normalizePhoenixFill } from './phoenix-flow.ts';
 import type { PhoenixPrint } from './phoenix-flow.ts';
 
-type Frame = { receivedAt: number } & ({ kind: 'ready' | 'pulse' | 'gap' | 'end' } | { kind: 'fills'; fills: PhoenixPrint[] });
+export type PhoenixLiveFillFrame = { receivedAt: number } & ({ kind: 'ready' | 'pulse' | 'gap' | 'end' } | { kind: 'fills'; fills: PhoenixPrint[] });
+type Frame = PhoenixLiveFillFrame;
 const format = 'phoenix-sol-live-fills-v1';
 const maxIdleMs = 5_000;
 
-export function recordLiveFills(path: string) {
+export function recordLiveFills(path: string, onFrame?: (frame: Frame) => void) {
   const file = openSync(path, 'wx', 0o600);
   appendFileSync(file, JSON.stringify({ kind: 'header', format }) + '\n');
   let ready = false;
-  const write = (frame: Frame) => appendFileSync(file, JSON.stringify(frame) + '\n');
+  const write = (frame: Frame) => {
+    appendFileSync(file, JSON.stringify(frame) + '\n');
+    onFrame?.(frame);
+  };
   return {
     frame(message: Record<string, unknown>, receivedAt: number) {
       const subscription = message.subscription as { channel?: string; marketSymbol?: string } | undefined;
@@ -100,5 +104,5 @@ export async function loadPhoenixLiveFills(path: string) {
     if (!seenPrint || activeFrom === undefined || activeFrom > from || at - lastPulse > maxIdleMs) return;
     return { ...measurePerpFlow(fills, from, lastPulse, at), source: 'phoenix-websocket' as const };
   }
-  return { raw, flowAt };
+  return { raw, flowAt, frames, endAt };
 }

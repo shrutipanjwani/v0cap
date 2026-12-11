@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { feeRateToMicro, usdToQuoteLots } from '@ellipsis-labs/rise';
+import { crossVenueBasisMetric, labMetrics, labVariantRef } from '@market-reps/arena-contract';
 import type { CrossVenuePerpContext, ForwardTrialReport, PerpForwardReport, PerpStrategySpec, SpotFlowEvidence, StrategyFill, StrategyReplayReport, StrategyRun, StrategySpec } from '@market-reps/arena-contract';
-import type { LabDecision, LabDraft, LabReport } from '@market-reps/arena-contract';
+import type { DecisionTrace, LabDecision, LabDraft, LabMetricQuery, LabReport, ReplayMarketRules, SignalReading } from '@market-reps/arena-contract';
 import { readBookTape } from './book-tape.ts';
 import type { TapeEvent, TapeHeader } from './book-tape.ts';
 import { cappedPrice, fillDisplayedDepth, midpoint, quoteUsd, visibleDepth } from './displayed-fill.ts';
@@ -11,14 +12,27 @@ import { maxReplayNotionalUsd, readRecordedReplayRules } from './fill-replay.ts'
 import { createForwardLock, createPerpForwardLock } from './forward-protocol.ts';
 import { loadForwardSpot } from './forward-spot-evidence.ts';
 import { perpFlowGate } from './perp-cohort.ts';
+import { loadPhoenixBasis, phoenixBasisFile } from './phoenix-basis.ts';
 import { loadPhoenixFlow } from './phoenix-flow.ts';
 import { loadPhoenixLiveFills } from './phoenix-live-fills.ts';
 import { spotPools } from './spot-trades.ts';
 import type { SpotPoll, SpotTapeEnd, SpotTapeHeader } from './spot-trades.ts';
+import type { MarketStrategy, OrderIntent, OrderSide } from './strategy-runtime.ts';
 
 type Book = Extract<TapeEvent, { kind: 'book' }>;
 type TrialSpot = Extract<SpotPoll, { status: 'ok' }>;
 type CommonSpec = Omit<StrategySpec, 'minPoolUsd'>;
+export type SimulatedMatch = Pick<StrategyFill, 'decisionAt' | 'arrivalAt' | 'bookAgeMs' | 'slot'> & {
+  bookSequence: number;
+  requestedBaseLots: bigint;
+  filledBaseLots: bigint;
+  notionalQuoteLots: bigint;
+  feeQuoteLots: bigint;
+  limitPriceQuoteLotsPerSol: bigint;
+};
+type MatchObserver = (leg: 'entry' | 'exit', match: SimulatedMatch) => void;
+type OrderEvidence = NonNullable<DecisionTrace['order']>;
+type DecisionObserver = (windowAt: number, variant: number, traces: DecisionTrace[]) => void;
 type Gate = { result: 'waiting' | 'filtered'; reason: string };
 type Challenger<Opportunity> = {
   variant: Exclude<StrategyRun['variant'], 'momentum'>;
@@ -27,6 +41,15 @@ type Challenger<Opportunity> = {
 };
 
 const bounded = (value: unknown, min: number, max: number) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+
+function decisionBook({ receivedAt, slot, sequence, bids, asks }: Book) {
+  return { receivedAt, slot, sequence, bids, asks };
+}
+
+function thresholdCheck(name: string, unit: SignalReading['unit'], source: string, observed: number,
+  operator: SignalReading['operator'], threshold: number): SignalReading {
+  return { name, unit, source, observed, operator, threshold, passed: operator === 'gte' ? observed >= threshold : observed <= threshold };
+}
 
 function latestAt<T>(items: readonly T[], at: number, timestamp: (item: T) => number) {
   let start = 0;
@@ -125,7 +148,7 @@ function spotChallenger(spec: StrategySpec, getSpot: (at: number) => SpotFlowEvi
   } };
 }
 
-async function createTrialEvaluator(folder: string, externalRaw: string) {
+async function createTrialEvaluator(folder: string, externalRaw: string, pinnedRules?: ReplayMarketRules) {
   const hash = createHash('sha256').update(externalRaw);
   const books: Book[] = [];
   const gaps: { after: number; until?: number }[] = [];
@@ -148,7 +171,7 @@ async function createTrialEvaluator(folder: string, externalRaw: string) {
   }
   if (!header || !books.length || !endOffset) throw new Error('No complete Phoenix book recording is available.');
   const startedAt = header.startedAt;
-  const rules = await readRecordedReplayRules();
+  const rules = pinnedRules ?? await readRecordedReplayRules();
   if (rules.symbol !== header.symbol || rules.capturedAt > startedAt) throw new Error('Market rules do not predate the Phoenix tape.');
   hash.update(JSON.stringify(rules));
 
@@ -162,38 +185,69 @@ async function createTrialEvaluator(folder: string, externalRaw: string) {
     if (book && offset - book.offsetMs <= freshBookMs) return book;
   };
 
-  function match(spec: CommonSpec, side: 'buy' | 'sell', decision: Book, decisionOffset: number, quantity: bigint) {
+  function takerOrder(spec: CommonSpec, side: OrderSide, decision: Book, baseLots: bigint): OrderIntent | undefined {
     const mid = midpoint(decision);
+    if (mid === undefined) return;
+    return { policy: 'ioc', side, baseLots, limitPriceQuoteLotsPerSol: cappedPrice(mid, spec.capBps, tick, side) };
+  }
+
+  function match(spec: CommonSpec, side: OrderSide, decision: Book, decisionOffset: number, quantity: bigint, onMatch?: MatchObserver,
+    onOrder?: (order: OrderEvidence) => void) {
+    const intent = takerOrder(spec, side, decision, quantity);
     const arrivalOffset = decisionOffset + spec.latencyMs;
     const book = spec.latencyMs === 0 ? decision : bookAt(arrivalOffset);
-    if (!book || mid === undefined) return;
-    const cap = cappedPrice(mid, spec.capBps, tick, side);
-    const depth = visibleDepth(side === 'buy' ? book.asks : book.bids, cap, tick, side, rules);
-    const fill = fillDisplayedDepth(depth, quantity, scale, feeRate);
+    if (!book || !intent) return;
+    const { limitPriceQuoteLotsPerSol: cap, baseLots } = intent;
+    const depth = visibleDepth(intent.side === 'buy' ? book.asks : book.bids, cap, tick, intent.side, rules);
+    const initialDepth = onOrder && new Map(depth);
+    const fill = fillDisplayedDepth(depth, baseLots, scale, feeRate);
     const summary: StrategyFill = {
       decisionAt: startedAt + decisionOffset, arrivalAt: startedAt + arrivalOffset, slot: book.slot, bookAgeMs: arrivalOffset - book.offsetMs,
       requestedSol: Number(quantity) / Number(scale), filledSol: Number(fill.filled) / Number(scale),
       notionalUsd: quoteUsd(fill.turnover), feeUsd: quoteUsd(fill.fee), limitUsd: quoteUsd(cap),
     };
+    onMatch?.(side === 'buy' ? 'entry' : 'exit', {
+      decisionAt: summary.decisionAt, arrivalAt: summary.arrivalAt, slot: book.slot, bookAgeMs: summary.bookAgeMs, bookSequence: book.sequence,
+      requestedBaseLots: quantity, filledBaseLots: fill.filled, notionalQuoteLots: fill.turnover, feeQuoteLots: fill.fee,
+      limitPriceQuoteLotsPerSol: cap,
+    });
+    if (onOrder && initialDepth) {
+      const consumed = Array.from(initialDepth).flatMap(([price, lots]): OrderEvidence['consumed'] => {
+        const used = lots - depth.get(price)!;
+        return used > 0n ? [[quoteUsd(price), Number(used) / Number(scale)]] : [];
+      });
+      onOrder({ side, fill: summary, book: decisionBook(book), consumed });
+    }
     return { ...fill, summary };
   }
 
-  function executeLong(spec: CommonSpec, qualifyingBook: Book): Omit<StrategyRun, 'variant' | 'commitment'> {
+  function executeLong(spec: CommonSpec, qualifyingBook: Book, onMatch?: MatchObserver,
+    onOrder?: (order: OrderEvidence) => void): Omit<StrategyRun, 'variant' | 'commitment'> {
     const initial = { entry: null, exit: null, positionSol: 0, netPnlUsd: null };
     const mid = midpoint(qualifyingBook);
     if (!mid) return { ...initial, result: 'incomplete', reason: 'The entry benchmark is unavailable.' };
     const quantity = usdToQuoteLots(spec.notionalUsd) * scale / mid;
     if (quantity === 0n) return { ...initial, result: 'unfilled', reason: 'The target size is below one Phoenix lot.' };
-    const entry = match(spec, 'buy', qualifyingBook, qualifyingBook.offsetMs, quantity);
+    const entry = match(spec, 'buy', qualifyingBook, qualifyingBook.offsetMs, quantity, onMatch, onOrder);
     if (!entry) return { ...initial, result: 'incomplete', reason: 'The entry arrived without a fresh Phoenix book.' };
     if (entry.filled === 0n) return { ...initial, result: 'unfilled', entry: entry.summary, reason: 'The entry found no liquidity inside its price cap.' };
     const exitAt = qualifyingBook.offsetMs + spec.latencyMs + spec.holdMs;
     const exitBook = bookAt(exitAt);
-    const exit = exitBook && match(spec, 'sell', exitBook, exitAt, entry.filled);
+    const exit = exitBook && match(spec, 'sell', exitBook, exitAt, entry.filled, onMatch, onOrder);
     const positionSol = Number(entry.filled - (exit?.filled ?? 0n)) / Number(scale);
     const ledger = { ...initial, entry: entry.summary, exit: exit?.summary ?? null, positionSol };
     if (!exit || positionSol > 0) return { ...ledger, result: 'incomplete', reason: exit ? 'The exit left residual exposure at the price cap.' : 'The exit lacked a fresh Phoenix book.' };
     return { ...ledger, result: 'closed', reason: 'The paper position closed under the agreed exit rule.', netPnlUsd: quoteUsd(exit.turnover - entry.turnover - entry.fee - exit.fee) };
+  }
+
+  function entryDepthPercent(spec: CommonSpec, book: Book) {
+    const mid = midpoint(book);
+    const target = usdToQuoteLots(spec.notionalUsd);
+    if (!mid || target <= 0n) return;
+    const cap = cappedPrice(mid, spec.capBps, tick, 'buy');
+    let notional = 0n;
+    for (const [price, volume] of visibleDepth(book.asks, cap, tick, 'buy', rules)) notional += price * volume / scale;
+    return Number(notional) / Number(target) * 100;
   }
 
   function evaluateWindow<Opportunity>(
@@ -238,7 +292,7 @@ async function createTrialEvaluator(folder: string, externalRaw: string) {
     p95GapMs: arrivals.at(Math.ceil(arrivals.length * 0.95) - 1) ?? null,
     intervalsOver1s: arrivals.filter(gap => gap > 1_000).length,
   };
-  return { startedAt, endOffset, bookCount: books.length, coverage, evidenceSha256: hash.digest('hex'), evaluateWindow, books, bookAt, executeLong };
+  return { startedAt, endOffset, bookCount: books.length, coverage, evidenceSha256: hash.digest('hex'), evaluateWindow, books, bookAt, executeLong, match, scale, entryDepthPercent };
 }
 
 export async function evaluateStrategy(folder: string, spec: StrategySpec): Promise<StrategyReplayReport> {
@@ -312,17 +366,19 @@ function replayWindows<Opportunity>(phoenix: Awaited<ReturnType<typeof createTri
   };
 }
 
-async function loadPerpSources(folder: string) {
-  const [fills, contextRaw, live] = await Promise.all([
+async function loadPerpSources(folder: string, pinnedRules?: ReplayMarketRules) {
+  const [fills, contextRaw, live, basis] = await Promise.all([
     loadPhoenixFlow(join(folder, 'phoenix-fills.ndjson')), readFile(join(folder, 'perp-context.json'), 'utf8'),
     loadPhoenixLiveFills(join(folder, 'phoenix-live-fills.ndjson')),
+    loadPhoenixBasis(join(folder, phoenixBasisFile)),
   ]);
-  const phoenix = await createTrialEvaluator(folder, JSON.stringify(live ? [fills.raw, contextRaw, live.raw] : [fills.raw, contextRaw]));
+  const inputs = [fills.raw, contextRaw, ...(live ? [live.raw] : []), ...(basis ? [basis.raw] : [])];
+  const phoenix = await createTrialEvaluator(folder, JSON.stringify(inputs), pinnedRules);
   const flowAt = (at: number, windowMs: number) => {
     const primary = fills.flowAt(at, windowMs);
     return primary.status === 'usable' ? primary : live?.flowAt(at, windowMs) ?? primary;
   };
-  return { fills, contextRaw, phoenix, flowAt };
+  return { fills, contextRaw, phoenix, flowAt, basis };
 }
 
 export async function evaluatePerpForward(folder: string, spec: PerpStrategySpec): Promise<PerpForwardReport> {
@@ -359,8 +415,8 @@ export async function evaluatePerpForward(folder: string, spec: PerpStrategySpec
   };
 }
 
-export async function loadStrategyLab(folder: string, spec: PerpStrategySpec) {
-  const { fills, contextRaw, phoenix, flowAt } = await loadPerpSources(folder);
+export async function loadStrategyLab(folder: string, spec: PerpStrategySpec, pinnedRules?: ReplayMarketRules) {
+  const { fills, contextRaw, phoenix, flowAt, basis } = await loadPerpSources(folder, pinnedRules);
   const context = JSON.parse(contextRaw) as CrossVenuePerpContext;
   const tapeId = phoenix.evidenceSha256;
   const startedAt = Math.max(fills.startAt, phoenix.startedAt);
@@ -373,17 +429,43 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec) {
     return mid === undefined || mid <= 0n ? undefined : Number(mid);
   }
 
-  function entrySignal(draft: LabDraft, book: Book): boolean | undefined {
+  function realizedVolatility(book: Book, lookbackMs: number) {
+    let previous = observedMid(phoenix.bookAt(book.offsetMs - lookbackMs));
+    if (!previous) return;
+    let variance = 0;
+    for (let offset = book.offsetMs - lookbackMs + 1_000; offset <= book.offsetMs; offset += 1_000) {
+      const current = observedMid(offset === book.offsetMs ? book : phoenix.bookAt(offset));
+      if (!current) return;
+      variance += Math.log(current / previous) ** 2;
+      previous = current;
+    }
+    return Math.sqrt(variance) * 10_000;
+  }
+
+  const flowCache = new Map<string, ReturnType<typeof flowAt>>();
+  function recordedFlow(book: Book, windowMs: number) {
+    const key = book.offsetMs + ':' + windowMs;
+    const cached = flowCache.get(key);
+    if (cached) return cached;
+    const flow = flowAt(phoenix.startedAt + book.offsetMs, windowMs);
+    flowCache.set(key, flow);
+    return flow;
+  }
+
+  function baseChecks(draft: LabDraft, book: Book): SignalReading[] | undefined {
     const current = observedMid(book);
     if (!current) return;
     const offset = book.offsetMs;
+    const price = (name: string, value: number, operator: SignalReading['operator'], threshold: number) =>
+      thresholdCheck(name, 'bps', 'Phoenix book', value, operator, threshold);
     if (draft.kind === 'flow' || draft.kind === 'momentum-flow') {
-      const flow = flowAt(phoenix.startedAt + offset, 20_000);
+      const flow = recordedFlow(book, 20_000);
       if (flow.status !== 'usable') return;
-      const buys = (flow.volumeUsd ?? 0) >= 1_000 && (flow.buyShare ?? 0) * 100 >= draft.threshold;
-      if (draft.kind === 'flow') return buys;
+      const checks = [thresholdCheck('20s taker volume', 'USD', 'Phoenix fills', flow.volumeUsd ?? 0, 'gte', 1_000),
+        thresholdCheck('20s taker buy share', '%', 'Phoenix fills', (flow.buyShare ?? 0) * 100, 'gte', draft.threshold)];
+      if (draft.kind === 'flow') return checks;
       const before = observedMid(phoenix.bookAt(offset - 4_000));
-      return before ? buys && bps(current, before) >= 2 : undefined;
+      return before ? [price('4s midpoint return', bps(current, before), 'gte', 2), ...checks] : undefined;
     }
     if (draft.kind === 'imbalance') {
       const bid = book.bids[0]?.[0];
@@ -392,7 +474,8 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec) {
       const bidDepth = book.bids.slice(0, 5).reduce((sum, [, size]) => sum + size, 0);
       const askDepth = book.asks.slice(0, 5).reduce((sum, [, size]) => sum + size, 0);
       if (!bidDepth || !askDepth) return;
-      return bidDepth / (bidDepth + askDepth) * 100 >= draft.threshold && bps(ask, bid) <= 8;
+      return [thresholdCheck('Bid share of top-five depth', '%', 'Phoenix book', bidDepth / (bidDepth + askDepth) * 100, 'gte', draft.threshold),
+        price('Spread from best bid', bps(ask, bid), 'lte', 8)];
     }
     if (draft.kind === 'breakout') {
       const initial = observedMid(phoenix.bookAt(offset - 8_000));
@@ -400,39 +483,130 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec) {
       const previous = phoenix.books.filter(item => item.offsetMs >= offset - 8_000 && item.offsetMs < offset);
       if ([2_000, 4_000, 6_000].some(ago => observedMid(phoenix.bookAt(offset - ago)) === undefined)) return;
       const high = previous.reduce((max, item) => Math.max(max, observedMid(item) ?? 0), initial);
-      return bps(current, high) >= draft.threshold;
+      return [price('Change above 8s high', bps(current, high), 'gte', draft.threshold)];
     }
     if (draft.kind === 'rebound') {
       const before = observedMid(phoenix.bookAt(offset - 5_000));
       const trough = observedMid(phoenix.bookAt(offset - 1_000));
       if (!before || !trough) return;
-      return bps(trough, before) <= -draft.threshold && bps(current, trough) >= 0.5;
+      return [price('4s pullback', bps(trough, before), 'lte', -draft.threshold), price('1s rebound', bps(current, trough), 'gte', 0.5)];
     }
     const before = observedMid(phoenix.bookAt(offset - 4_000));
-    return before ? bps(current, before) >= draft.threshold : undefined;
+    return before ? [price('4s midpoint return', bps(current, before), 'gte', draft.threshold)] : undefined;
   }
 
-  function decide(draft: LabDraft, index: number, observations: { book: Book; signals: (boolean | undefined)[] }[]): LabDecision {
-    for (const { book, signals } of observations) {
-      if (!signals[index]) continue;
-      const result = phoenix.executeLong(spec, book);
-      return { kind: draft.kind, result: result.result === 'closed' ? 'closed' : 'unscored', reason: result.reason,
-        netPnlUsd: result.netPnlUsd, feesUsd: (result.entry?.feeUsd ?? 0) + (result.exit?.feeUsd ?? 0), entry: result.entry, exit: result.exit,
-        remainingExposureSol: result.positionSol };
+  function crossVenueBasis(at: number) {
+    const maxAgeMs = 900_000;
+    if (context.status !== 'available' || context.receivedAt > at || at - context.receivedAt > maxAgeMs) return;
+    const venues = new Map<string, number>();
+    for (const venue of context.venues) {
+      if (venue.lastTradeAt <= context.receivedAt && at - venue.lastTradeAt <= maxAgeMs &&
+        venue.basis !== null && Number.isFinite(venue.basis)) venues.set(venue.exchange, venue.basis);
     }
-    return { kind: draft.kind, result: observations.length ? 'flat' : 'unscored', reason: observations.length
-      ? `No entry on ${observations.length} shared observations.` : 'No observation met the coverage requirements for every selected rule.',
-      netPnlUsd: null, feesUsd: 0, entry: null, exit: null };
+    if (venues.size < 3) return;
+    const values = [...venues.values()];
+    return (Math.max(...values) - Math.min(...values)) * 100;
   }
 
-  function evaluate(drafts: LabDraft[], commitment: string, lockedAt: number): LabReport {
+  function metricValue(book: Book, query: LabMetricQuery): number | undefined {
+    const bid = book.bids[0]?.[0];
+    const ask = book.asks[0]?.[0];
+    switch (query.metric) {
+      case crossVenueBasisMetric: return crossVenueBasis(phoenix.startedAt + book.offsetMs);
+      case 'realized_volatility_bps': return realizedVolatility(book, query.lookbackMs ?? 20_000);
+      case 'mark_to_index_basis_bps': {
+        const pair = basis?.at(book.receivedAt);
+        return pair && bps(pair.mark, pair.index);
+      }
+      case 'spread_bps': return bid && ask ? (ask - bid) / ((bid + ask) / 2) * 10_000 : undefined;
+      case 'mid_return_bps': {
+        const current = observedMid(book);
+        const prior = observedMid(phoenix.bookAt(book.offsetMs - (query.lookbackMs ?? 4_000)));
+        return current && prior ? bps(current, prior) : undefined;
+      }
+      case 'bid_depth_share_pct': {
+        const bids = book.bids.slice(0, 5).reduce((sum, [, size]) => sum + size, 0);
+        const asks = book.asks.slice(0, 5).reduce((sum, [, size]) => sum + size, 0);
+        return bids && asks ? bids / (bids + asks) * 100 : undefined;
+      }
+      case 'entry_depth_to_target_pct': return phoenix.entryDepthPercent(spec, book);
+      case 'taker_buy_share_pct':
+      case 'taker_volume_usd': {
+        const flow = recordedFlow(book, query.lookbackMs ?? 20_000);
+        if (flow.status !== 'usable') return;
+        if (query.metric === 'taker_volume_usd') return flow.volumeUsd ?? undefined;
+        if (flow.volumeUsd && flow.buyShare !== null) return flow.buyShare * 100;
+        return undefined;
+      }
+    }
+  }
+
+  function entrySignal(draft: LabDraft, book: Book) {
+    const readings = baseChecks(draft, book);
+    if (!readings) return { passes: undefined };
+    const base = readings.every(check => check.passed);
+    if (!draft.conditions?.length) return { passes: base, readings };
+    const conditions: NonNullable<LabDecision['conditionEvidence']>['conditions'] = [];
+    for (const rule of draft.conditions) {
+      const observed = metricValue(book, rule);
+      if (observed === undefined || !Number.isFinite(observed)) return { passes: undefined };
+      const metric = labMetrics[rule.metric];
+      const name = metric.name + (rule.lookbackMs ? ` (${rule.lookbackMs / 1000}s)` : '');
+      const reading = thresholdCheck(name, metric.unit, metric.source, observed, rule.operator, rule.threshold);
+      conditions.push({ ...rule, observed, passed: reading.passed });
+      readings.push(reading);
+    }
+    const passes = conditions.every(rule => rule.passed);
+    return { passes: base && passes, blocked: base && !passes, readings,
+      evidence: { observedAt: phoenix.startedAt + book.offsetMs, conditions } };
+  }
+
+  const entryStrategy: MarketStrategy<Book, LabDraft, ReturnType<typeof entrySignal>> = {
+    decide: (book, draft) => entrySignal(draft, book),
+  };
+
+  function decide(draft: LabDraft, index: number, observations: { book: Book; signals: ReturnType<typeof entrySignal>[] }[], onMatch?: MatchObserver,
+    onDecision?: (traces: DecisionTrace[]) => void): LabDecision {
+    const identity = { kind: draft.kind, ...(draft.variantId && { variantId: draft.variantId }) };
+    let firstBlocked: LabDecision['conditionEvidence'];
+    let skipped: DecisionTrace | undefined;
+    let firstRuleBlock: DecisionTrace | undefined;
+    for (const { book, signals } of observations) {
+      const signal = signals[index];
+      if (signal.blocked) firstBlocked ??= signal.evidence;
+      const trace = onDecision && signal.readings && { at: phoenix.startedAt + book.offsetMs, book: decisionBook(book), signals: signal.readings };
+      if (trace) {
+        skipped ??= trace;
+        if (signal.blocked) firstRuleBlock ??= trace;
+      }
+      if (!signal.passes) continue;
+      const orders: DecisionTrace[] = [];
+      const result = phoenix.executeLong(spec, book, onMatch, trace ? order => orders.push({ ...trace, order }) : undefined);
+      if (trace) onDecision?.(orders.length ? orders : [trace]);
+      return { ...identity, result: result.result === 'closed' ? 'closed' : 'unscored', reason: result.reason,
+        netPnlUsd: result.netPnlUsd, feesUsd: (result.entry?.feeUsd ?? 0) + (result.exit?.feeUsd ?? 0), entry: result.entry, exit: result.exit,
+        remainingExposureSol: result.positionSol, ...(signal.evidence && { conditionEvidence: signal.evidence }) };
+    }
+    const reason = firstBlocked ? 'Added conditions blocked the base entry signal.' : observations.length
+      ? `No entry on ${observations.length} shared observations.` : 'No observation met the coverage requirements for every selected rule.';
+    const trace = firstRuleBlock ?? skipped;
+    if (trace) onDecision?.([trace]);
+    return { ...identity, result: observations.length ? 'flat' : 'unscored', reason,
+      netPnlUsd: null, feesUsd: 0, entry: null, exit: null, ...(firstBlocked && { conditionEvidence: firstBlocked }) };
+  }
+
+  function evaluate(drafts: LabDraft[], commitment: string, lockedAt: number,
+    onMatch?: (windowStartedAt: number, reference: string, leg: 'entry' | 'exit', match: SimulatedMatch) => void,
+    onDecision?: DecisionObserver): LabReport {
     const windows: LabReport['windows'] = [];
     for (let startAt = startedAt + 20_000; startAt + windowMs <= endedAt; startAt += windowMs) {
       const endAt = startAt + windowMs - spec.holdMs - 2 * spec.latencyMs;
       const books = phoenix.books.filter(book => phoenix.startedAt + book.offsetMs >= startAt && phoenix.startedAt + book.offsetMs < endAt);
-      const observations = books.map(book => ({ book, signals: drafts.map(draft => entrySignal(draft, book)) }))
-        .filter(row => row.signals.every(signal => signal !== undefined));
-      const decisions = drafts.map((draft, index) => decide(draft, index, observations));
+      const observations = books.map(book => ({ book, signals: drafts.map(draft => entryStrategy.decide(book, draft)) }))
+        .filter(row => row.signals.every(signal => signal.passes !== undefined));
+      const decisions = drafts.map((draft, index) => decide(draft, index, observations,
+        onMatch && ((leg, match) => onMatch(startAt, labVariantRef(draft), leg, match)),
+        onDecision && (traces => onDecision(startAt, index, traces))));
       const comparable = decisions.some(decision => decision.result === 'closed') && decisions.every(decision => decision.result !== 'unscored');
       windows.push({ startAt, comparable, observations: observations.length, decisions });
     }
@@ -467,7 +641,57 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec) {
       bidDepth: book.bids.slice(0, 5).reduce((sum, [, size]) => sum + size, 0),
       askDepth: book.asks.slice(0, 5).reduce((sum, [, size]) => sum + size, 0),
     }));
-    return { market: 'SOL-PERP', tapeId, from: startedAt, to: endedAt, books, flow: flowAt(endedAt, 20_000), context };
+    return { market: 'SOL-PERP', tapeId, from: startedAt, to: endedAt, books, flow: flowAt(endedAt, 20_000), context,
+      marketStatsFrames: basis?.frames ?? 0 };
   }
-  return { tapeId, evaluate, features };
+  function inspectMetrics(queries: LabMetricQuery[]) {
+    const eligible = phoenix.books.filter(book => phoenix.startedAt + book.offsetMs >= startedAt + 20_000 &&
+      phoenix.startedAt + book.offsetMs <= endedAt);
+    const stride = Math.max(1, Math.ceil(eligible.length / 128));
+    const sample = eligible.filter((_book, index) => index % stride === 0);
+    return { market: 'SOL-PERP', tapeId, notionalUsd: spec.notionalUsd, capBps: spec.capBps, from: startedAt, to: endedAt,
+      sampledObservations: sample.length, metrics: queries.map(query => {
+        const values = sample.map(book => metricValue(book, query)).filter((value): value is number =>
+          value !== undefined && Number.isFinite(value)).sort((left, right) => left - right);
+        const percentile = (p: number) => values.length ? values[Math.floor((values.length - 1) * p)] : null;
+        return { ...query, usableObservations: values.length, p10: percentile(0.1), median: percentile(0.5), p90: percentile(0.9) };
+      }) };
+  }
+
+  function continuous(drafts: LabDraft[], selected: string) {
+    const firstAt = startedAt + 20_000;
+    const entryTimes: number[] = [];
+    const observations = new Map<number, { coveredObservations: number; ruleSkips: number; blockedCondition?: LabDecision['conditionEvidence'] }>();
+    for (const [index, book] of phoenix.books.entries()) {
+      const at = phoenix.startedAt + book.offsetMs;
+      if (at < firstAt || at > endedAt || phoenix.books[index + 1]?.offsetMs === book.offsetMs) continue;
+      const signals = drafts.map(draft => ({ reference: labVariantRef(draft), ...entryStrategy.decide(book, draft) }));
+      if (signals.some(signal => signal.passes === undefined)) continue;
+      const active = signals.find(signal => signal.reference === selected);
+      const startAt = firstAt + Math.floor((at - firstAt) / windowMs) * windowMs;
+      const window = observations.get(startAt) ?? { coveredObservations: 0, ruleSkips: 0 };
+      window.coveredObservations++;
+      if (active?.passes) entryTimes.push(at);
+      if (active?.blocked) {
+        window.ruleSkips++;
+        window.blockedCondition ??= active.evidence;
+      }
+      observations.set(startAt, window);
+    }
+    const matchOrder = (side: 'buy' | 'sell', decisionAt: number, quantity?: bigint) => {
+      const offset = decisionAt - phoenix.startedAt;
+      const book = phoenix.bookAt(offset);
+      const mid = book && midpoint(book);
+      if (!book || !mid || decisionAt + spec.latencyMs > endedAt) return;
+      const requested = quantity ?? usdToQuoteLots(spec.notionalUsd) * phoenix.scale / mid;
+      if (requested === 0n) return;
+      let output: SimulatedMatch | undefined;
+      phoenix.match(spec, side, book, offset, requested, (_leg, matched) => { output = matched; });
+      return output;
+    };
+    return { firstAt, endedAt, windowMs, entryTimes, observations, matchOrder };
+  }
+  return { tapeId, endedAt, captureStartedAt: Math.min(fills.startAt, phoenix.startedAt, basis?.startedAt ?? Infinity), evaluate, features, inspectMetrics, continuous };
 }
+
+export type ContinuousMarketReplay = ReturnType<Awaited<ReturnType<typeof loadStrategyLab>>['continuous']>;

@@ -184,7 +184,7 @@ export default function Arena() {
     <>
       <header className="header" id="top">
         <div className="shell header-content">
-          <a className="brand" href="#top"><span className="brand-mark" aria-hidden="true"><i /><i /></span>v0cap.trade</a>
+          <a className="brand" href="#top">v0cap</a>
           <nav aria-label="Workspace"><a className="nav-action" href="#strategy-arena">Open Strategy Lab <span aria-hidden="true">↗</span></a></nav>
         </div>
       </header>

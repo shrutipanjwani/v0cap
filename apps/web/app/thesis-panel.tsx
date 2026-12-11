@@ -1,19 +1,28 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { describeLabRule, labRulePayload, labSignals, remainingLabExposure, starterLabKinds, summarizeLabExecution } from '@market-reps/arena-contract';
-import type { LabKind, LabReport, Thesis, ThesisTrial, ThesisVariant } from '@market-reps/arena-contract';
+import { describeLabRule, labMetrics, labRulePayload, labSignals, labVariantRef, remainingLabExposure, starterLabKinds, summarizeLabExecution } from '@market-reps/arena-contract';
+import type { LabReport, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import CapitalReadinessPanel from './capital-readiness';
-import StrategyLabChart, { labColors } from './strategy-lab-chart';
+import FundedRoundEvidence, { formatFundedExposure, fundedEntryFill, fundedPnl } from './funded-round-evidence';
+import ResearchStart from './research-start';
+import StrategyLabChart, { labSeriesColor } from './strategy-lab-chart';
+import './research-start.css';
 
 type Connection = { id: string; token: string; seen: number };
+type PinnedSkip = { evidence: SelectedSkip; url: string; expiresAt: number };
+type SkipControls = { roundId?: string; pinned?: SelectedSkip; busy: boolean; pin: (selection: SkipSelection) => void };
 const key = 'v0cap.thesis.v1';
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const qty = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const fillPercent = (fraction: number) => fraction > 0 && fraction < 0.001 ? '<0.1%' : fraction > 0.999 && fraction < 1 ? '>99.9%' : percent.format(fraction);
+const metricAmount = (value: number, unit: 'bps' | '%' | 'USD') =>
+  unit === 'USD' ? usd.format(value) : `${qty.format(value)}${unit === '%' ? '%' : ' bps'}`;
 const localTime = (time: number) => new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 const endpoint = (id: string) => '/api/theses/' + encodeURIComponent(id);
+const agentPrompt = 'Read my SOL-PERP thesis and the Phoenix metric catalog. Inspect coverage for metrics that could test my thesis. Propose a baseline and up to four distinct challengers, each with a named hypothesis and explicit rules. Run one paired replay at my saved size. Explain net modeled P&L, skips, entry fill rates, and leftover exposure in plain language. Leave the forward lock for me to review in Arena.';
+const skipPrompt = 'Why did this entry skip? Use my selected Arena evidence.';
 
 async function request<T>(path: string, token?: string, body?: unknown, signal?: AbortSignal, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
   const response = await fetch(path, {
@@ -54,13 +63,14 @@ function LockedRules({ trial }: { trial: ThesisTrial }) {
   const shortHash = (hash: string) => `sha256: ${hash.slice(0, 8)}…${hash.slice(-4)}`;
   return (
     <div className="thesis-locks">
-      {trial.variants.map(({ name, draft, ruleFingerprint, rulePayload }) => (
-        <details className="thesis-lock" key={draft.kind}>
+      {trial.variants.map(({ name, draft, hypothesis, ruleFingerprint, rulePayload }) => (
+        <details className="thesis-lock" key={labVariantRef(draft)}>
           <summary>
             <strong>{name}</strong>
             <span className="thesis-lock-meta"><span className="thesis-lock-badge">Locked</span><time dateTime={dateTime}>{lockedAt}</time>
               {ruleFingerprint && <code title={ruleFingerprint}>{shortHash(ruleFingerprint)}</code>}</span>
           </summary>
+          {hypothesis && <p>{hypothesis}</p>}
           <p>{describeLabRule(draft)}</p>
           {ruleFingerprint && <dl>
             <div><dt>Rule fingerprint</dt><dd><code>{ruleFingerprint}</code></dd></div>
@@ -74,12 +84,38 @@ function LockedRules({ trial }: { trial: ThesisTrial }) {
   );
 }
 
-function Evidence({ report, variants }: { report: LabReport; variants: ThesisVariant[] }) {
-  const [kind, setKind] = useState<LabKind>(variants[0].draft.kind);
+function SkipConditions({ evidence }: { evidence: NonNullable<SelectedSkip['conditionEvidence']> }) {
+  return <ul aria-label="Observed entry conditions" title={localTime(evidence.observedAt)}>
+    {evidence.conditions.map(({ metric, lookbackMs, operator, threshold, observed, passed }) => {
+      const { name, unit } = labMetrics[metric];
+      return <li key={metric + ':' + lookbackMs + ':' + operator}>
+        {name}{lookbackMs && ` (${lookbackMs / 1_000}s)`} · {metricAmount(observed, unit)} · {passed ? 'Met' : 'Missed'} {operator === 'gte' ? '≥' : '≤'} {metricAmount(threshold, unit)}
+      </li>;
+    })}
+  </ul>;
+}
+
+function SkipReceipt({ evidence }: { evidence: SelectedSkip }) {
+  return <section className="thesis-window" id="selected-skip" aria-labelledby="selected-skip-title">
+    <h3 id="selected-skip-title">{evidence.variant.name} · Skipped entry</h3>
+    <p>{localTime(evidence.window.startAt)} · {evidence.market} · {evidence.window.observations} shared observations</p>
+    <p>{evidence.reason}</p>
+    {evidence.conditionEvidence && <SkipConditions evidence={evidence.conditionEvidence} />}
+    <p>{evidence.variant.rule}</p>
+    <details><summary>Replay evidence</summary>
+      <p>Tape <code>{evidence.tapeId}</code></p>
+      <p>Commitment <code>{evidence.commitment}</code></p>
+      {evidence.variant.ruleFingerprint && <p>Rule fingerprint <code>{evidence.variant.ruleFingerprint}</code></p>}
+    </details>
+  </section>;
+}
+
+function Evidence({ report, variants, skip }: { report: LabReport; variants: ThesisTrial['variants']; skip: SkipControls }) {
+  const [selected, setSelected] = useState(() => labVariantRef(variants[0].draft));
   const [index, setIndex] = useState(() => Math.max(0, report.windows.findIndex(window => window.comparable)));
   const active = report.windows[index];
-  const decision = active?.decisions.find(row => row.kind === kind);
-  const name = variants.find(variant => variant.draft.kind === kind)?.name;
+  const decision = active?.decisions.find(row => labVariantRef(row) === selected);
+  const selectedVariant = variants.find(variant => labVariantRef(variant.draft) === selected);
   const residual = decision ? remainingLabExposure(decision) : 0;
 
   return (
@@ -87,15 +123,16 @@ function Evidence({ report, variants }: { report: LabReport; variants: ThesisVar
       <div className="lab-meta"><strong>{report.comparableWindows} of {report.windows.length} windows comparable</strong><span>1s book cutoff · Phoenix SOL-PERP</span></div>
       <p className="thesis-note">P&amp;L and trade counts use comparable windows. P&amp;L includes modeled taker fees and excludes funding.</p>
       <div className="thesis-series">
-        {report.series.map(series => {
+        {report.series.map((series, position) => {
           const { draft } = series;
-          const fills = summarizeLabExecution(report, draft.kind);
+          const reference = labVariantRef(draft);
+          const fills = summarizeLabExecution(report, reference);
           const ratio = fills.requestedSol > 0 ? fills.filledSol / fills.requestedSol : null;
-          return <button type="button" className="thesis-choice" key={draft.kind} aria-pressed={kind === draft.kind}
-            onClick={() => setKind(draft.kind)} style={{ borderLeftColor: labColors[draft.kind] }}>
-            <strong>{variants.find(variant => variant.draft.kind === draft.kind)?.name}</strong>
-            <span>{series.netPnlUsd === null ? 'No paired P&L' : usd.format(series.netPnlUsd)}</span>
-            {report.comparableWindows > 0 && <small>{series.closed} closed · {series.flat} stayed flat{series.drawdownUsd === null ? '' : ` · ${usd.format(series.drawdownUsd)} realized drawdown`}</small>}
+          return <button type="button" className="thesis-choice" key={reference} aria-pressed={selected === reference}
+            onClick={() => setSelected(reference)} style={{ borderLeftColor: labSeriesColor(report, position) }}>
+            <strong>{variants.find(variant => labVariantRef(variant.draft) === reference)?.name}</strong>
+            <span>{series.netPnlUsd === null ? 'No paired P&L' : series.closed === 0 ? 'No closed trades' : usd.format(series.netPnlUsd)}</span>
+            {report.comparableWindows > 0 && <small>{series.closed} closed · {series.flat} stayed flat{series.closed === 0 || series.drawdownUsd === null ? '' : ` · ${usd.format(series.drawdownUsd)} realized drawdown`}</small>}
             <span className="thesis-fill-metric">{ratio === null ? 'No priced entries' : `${fillPercent(ratio)} of entry size filled`}</span>
             {ratio !== null && <small>{qty.format(fills.filledSol)} / {qty.format(fills.requestedSol)} SOL{ratio < 1 && ` · ${fillPercent(1 - ratio)} unfilled at the price cap`}</small>}
             {ratio !== null && <small>{fills.partialEntries} partial {fills.partialEntries === 1 ? 'entry' : 'entries'} · {fills.noLiquidityEntries} zero fills</small>}
@@ -104,7 +141,7 @@ function Evidence({ report, variants }: { report: LabReport; variants: ThesisVar
         })}
       </div>
       <p className="thesis-note">Fill rates use all entries with fresh book evidence, including windows outside paired P&amp;L. Leftover exposure measures the simulated position still open after its scheduled exit.</p>
-      {report.comparableWindows > 0 && <StrategyLabChart report={report} selected={kind} index={index} onIndex={setIndex} />}
+      {report.comparableWindows > 0 && <StrategyLabChart report={report} selected={selected} index={index} onIndex={setIndex} />}
       {active && decision && <>
         <label className="thesis-field">Inspect window
           <select value={index} onChange={event => setIndex(Number(event.target.value))}>
@@ -112,8 +149,15 @@ function Evidence({ report, variants }: { report: LabReport; variants: ThesisVar
           </select>
         </label>
         <div className="thesis-window">
-          <strong>{name} · {decision.result === 'flat' ? 'Skipped entry' : decision.result === 'closed' ? 'Position closed' : 'Unscored'}</strong>
+          <strong>{selectedVariant?.name} · {decision.result === 'flat' ? 'Skipped entry' : decision.result === 'closed' ? 'Position closed' : 'Unscored'}</strong>
           <p>{decision.reason}</p>
+          {decision.conditionEvidence && <SkipConditions evidence={decision.conditionEvidence} />}
+          {decision.result === 'flat' && <button className="button" type="button" disabled={skip.busy}
+            onClick={() => skip.pin({ commitment: report.commitment, windowStartAt: active.startAt, variantRef: selected,
+              ...(skip.roundId && { roundId: skip.roundId }) })}>
+            {skip.pinned?.commitment === report.commitment && skip.pinned.window.startAt === active.startAt &&
+              skip.pinned.variant.reference === selected ? 'Selected for agent' : 'Ask why'}
+          </button>}
           {(['entry', 'exit'] as const).map(side => {
             const fill = decision[side];
             if (!fill) return null;
@@ -130,7 +174,8 @@ function Evidence({ report, variants }: { report: LabReport; variants: ThesisVar
       <details className="evidence strategy-evidence">
         <summary>Evidence and locked rules <span aria-hidden="true">+</span></summary>
         <div className="thesis-rules">
-          {variants.map(variant => <p key={variant.draft.kind}><strong>{variant.name}</strong> · {describeLabRule(variant.draft)}</p>)}
+          {variants.map(variant => <p key={labVariantRef(variant.draft)}><strong>{variant.name}</strong> · {describeLabRule(variant.draft)}
+            {variant.ruleFingerprint && <><br />SHA-256 <code>{variant.ruleFingerprint}</code></>}</p>)}
           <p>CoinGecko perp context · {report.context.status === 'available' ? 'Shared snapshot captured' : 'Unavailable for this run'}</p>
           <p>Tape <code>{report.tapeId}</code></p>
           <p>Lock <code>{report.commitment}</code></p>
@@ -140,19 +185,75 @@ function Evidence({ report, variants }: { report: LabReport; variants: ThesisVar
   );
 }
 
+function RoundChanges({ round, baseline, reviewedId, funded, baselineFunded }: {
+  round: NonNullable<PrivateRounds['round']>; baseline: NonNullable<PrivateRounds['baseline']>; reviewedId?: string;
+  funded?: PrivateRounds['funded']; baselineFunded?: PrivateRounds['baselineFunded'];
+}) {
+  const sameExecution = JSON.stringify(round.execution) === JSON.stringify(baseline.execution);
+  const removed = baseline.variants.filter(prior => !round.variants.some(variant => labVariantRef(variant.draft) === labVariantRef(prior.draft)));
+  const fundingComparable = !!funded && !!baselineFunded;
+  return <div className="round-changes">
+    <h4>What changed</h4>
+    <p>{baseline.id === reviewedId ? 'Compared with your last reviewed round' : 'Compared with the previous round'} · {localTime(baseline.lockedAt)}</p>
+    <p>Recorded tape windows · {baseline.report.windows.length} → {round.report.windows.length}</p>
+    {funded && !baselineFunded && <p>Reconcile funding on the earlier round to compare after-cost results.</p>}
+    {!funded && baselineFunded && <p>Reconcile funding on this round to compare after-cost results.</p>}
+    {!sameExecution && <p>Execution settings changed. Order size went from {usd.format(baseline.execution.notionalUsd)} to {usd.format(round.execution.notionalUsd)}.</p>}
+    <ul>
+      {round.variants.map(variant => {
+        const reference = labVariantRef(variant.draft);
+        const prior = baseline.variants.find(item => labVariantRef(item.draft) === reference);
+        const previous = baseline.report.series.find(item => labVariantRef(item.draft) === reference);
+        const current = round.report.series.find(item => labVariantRef(item.draft) === reference);
+        const earlierFunded = baselineFunded?.variants.find(item => item.ruleFingerprint === variant.ruleFingerprint);
+        const laterFunded = funded?.variants.find(item => item.ruleFingerprint === variant.ruleFingerprint);
+        const fill = (report: LabReport) => {
+          const totals = summarizeLabExecution(report, reference);
+          return totals.requestedSol ? fillPercent(totals.filledSol / totals.requestedSol) : 'No priced entries';
+        };
+        const pnl = (value: number | null) => value === null ? 'Unavailable' : usd.format(value);
+        return <li key={reference}>
+          <strong>{variant.name}</strong>
+          {!prior ? <span>Added in this round.</span> : prior.ruleFingerprint !== variant.ruleFingerprint
+            ? <span>Rule revised. {describeLabRule(prior.draft)} → {describeLabRule(variant.draft)}</span>
+            : sameExecution && earlierFunded && laterFunded && baselineFunded && funded ? <>
+              <span>Realized after fees and funding {fundedPnl(baselineFunded, earlierFunded)} → {fundedPnl(funded, laterFunded)}</span>
+              <span>Entry filled {fundedEntryFill(earlierFunded)} → {fundedEntryFill(laterFunded)}</span>
+              <span>Entry signals skipped by execution limits {earlierFunded.windows.reduce((sum, window) => sum + window.skippedEntrySignals, 0)} → {laterFunded.windows.reduce((sum, window) => sum + window.skippedEntrySignals, 0)}</span>
+              <span>Ending exposure {formatFundedExposure(baselineFunded, earlierFunded.endingPositionBaseLots)} → {formatFundedExposure(funded, laterFunded.endingPositionBaseLots)}</span>
+              <span>Incomplete exits {earlierFunded.failedExits} → {laterFunded.failedExits}</span>
+            </> : sameExecution && !fundingComparable && !funded && !baselineFunded && previous && current && <>
+              <span>P&amp;L {pnl(previous.netPnlUsd)} → {pnl(current.netPnlUsd)}</span>
+              <span>Entry filled {fill(baseline.report)} → {fill(round.report)}</span>
+              <span>Rule skips in comparable windows {previous.flat} → {current.flat}</span>
+              <span>Windows with leftover exposure {summarizeLabExecution(baseline.report, reference).residualWindows} → {summarizeLabExecution(round.report, reference).residualWindows}</span>
+            </>}
+          {prior && prior.name !== variant.name && <span>Previously named {prior.name}.</span>}
+        </li>;
+      })}
+      {removed.map(variant => <li key={labVariantRef(variant.draft)}><strong>{variant.name}</strong><span>Removed in this round.</span></li>)}
+    </ul>
+  </div>;
+}
+
 export default function ThesisPanel() {
   const [connection, setConnection] = useState<Connection>();
   const [thesis, setThesis] = useState<Thesis>();
   const [seen, setSeen] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [live, setLive] = useState(false);
-  const [title, setTitle] = useState('');
-  const [size, setSize] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [duration, setDuration] = useState(180);
   const [agent, setAgent] = useState<{ token: string; expiresAt: number }>();
-  const [copied, setCopied] = useState(false);
+  const [agentClient, setAgentClient] = useState<'claude' | 'codex'>('claude');
+  const [pinnedSkip, setPinnedSkip] = useState<PinnedSkip>();
+  const [linkedSkip, setLinkedSkip] = useState<SelectedSkip>();
+  const [linkedSkipStatus, setLinkedSkipStatus] = useState('');
+  const [copied, setCopied] = useState<'command' | 'prompt' | 'question'>();
+  const [rounds, setRounds] = useState<PrivateRounds>();
+  const [selectedRound, setSelectedRound] = useState('');
+  const [roundError, setRoundError] = useState('');
 
   useEffect(() => {
     try {
@@ -169,10 +270,35 @@ export default function ThesisPanel() {
   }, []);
 
   useEffect(() => {
+    if (!loaded) return;
+    const id = new URL(window.location.href).searchParams.get('skip');
+    if (!id || !/^[a-f0-9]{64}$/.test(id)) return;
+    if (!connection) {
+      setLinkedSkipStatus('Open this evidence link in the browser where you saved the thesis.');
+      return;
+    }
+    const controller = new AbortController();
+    setLinkedSkipStatus('Loading saved evidence…');
+    request<SelectedSkip>(endpoint(connection.id) + '/selected-evidence/' + id, connection.token, undefined, controller.signal)
+      .then(value => {
+        if (controller.signal.aborted) return;
+        setLinkedSkip(value);
+        setLinkedSkipStatus('');
+      })
+      .catch(cause => {
+        if (!controller.signal.aborted) setLinkedSkipStatus(cause instanceof Error ? cause.message : 'This evidence is unavailable.');
+      });
+    return () => controller.abort();
+  }, [connection, loaded]);
+
+  useEffect(() => {
     if (!connection) return;
     const { id, token } = connection;
     const controller = new AbortController();
     const { signal } = controller;
+    request<PinnedSkip>(endpoint(id) + '/selected-evidence', token, undefined, signal)
+      .then(value => { if (!signal.aborted) setPinnedSkip(current => current ?? value); })
+      .catch(() => {});
     let version = 0;
     let retry: ReturnType<typeof setTimeout>;
     async function follow() {
@@ -201,12 +327,58 @@ export default function ThesisPanel() {
     return () => { controller.abort(); clearTimeout(retry); };
   }, [connection]);
 
+  const thesisVersion = thesis?.version;
+  useEffect(() => {
+    if (!connection || thesisVersion === undefined) return;
+    const controller = new AbortController();
+    const query = selectedRound ? '?round=' + encodeURIComponent(selectedRound) : '';
+    request<PrivateRounds>(endpoint(connection.id) + '/rounds' + query, connection.token, undefined, controller.signal)
+      .then(value => {
+        if (controller.signal.aborted) return;
+        setRounds(value);
+        setRoundError('');
+      })
+      .catch(cause => {
+        if (!controller.signal.aborted) setRoundError(cause instanceof Error ? cause.message : 'Private rounds could not load.');
+      });
+    return () => controller.abort();
+  }, [connection, selectedRound, thesisVersion]);
+
+  useEffect(() => {
+    if (!agent) return;
+    const expires = setTimeout(() => { setAgent(undefined); setCopied(undefined); setPinnedSkip(undefined); }, Math.max(0, agent.expiresAt - Date.now()));
+    return () => clearTimeout(expires);
+  }, [agent]);
+
+  useEffect(() => {
+    if (!pinnedSkip) return;
+    const timer = setTimeout(() => setPinnedSkip(undefined), Math.max(0, pinnedSkip.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [pinnedSkip]);
+
   async function act(label: string, action: () => Promise<void>) {
     setBusy(label);
     setError('');
     try { await action(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'The request failed.'); }
     finally { setBusy(''); }
+  }
+
+  function startResearch(title: string, notionalUsd: number, starterId?: string) {
+    void act(starterId ? 'Running replay…' : 'Opening workspace…', async () => {
+      const { thesis: created, token } = await request<{ thesis: Thesis; token: string }>('/api/theses', undefined,
+        { title, notionalUsd, starterId });
+      const owner = { id: created.id, token, seen: created.version };
+      setConnection(owner);
+      setThesis(created);
+      setSeen(owner.seen);
+      localStorage.setItem(key, JSON.stringify(owner));
+      if (starterId) {
+        await request(endpoint(created.id) + '/replay', token, {});
+        const updated = await request<Thesis>(endpoint(created.id), token);
+        setThesis(current => current && current.version > updated.version ? current : updated);
+      }
+    });
   }
 
   function markSeen() {
@@ -219,72 +391,153 @@ export default function ThesisPanel() {
     }
   }
 
-  const connectCommand = agent && connection && typeof window !== 'undefined'
-    ? 'claude mcp add-json v0cap ' + "'" + JSON.stringify({ type: 'stdio', command: 'node',
-      args: ['services/api/src/thesis-mcp.ts'],
-      env: { V0CAP_ORIGIN: window.location.origin, V0CAP_THESIS_ID: connection.id, V0CAP_AGENT_TOKEN: agent.token } }) + "'"
-    : '';
+  const mcpUrl = connection && typeof window !== 'undefined' ? new URL(endpoint(connection.id) + '/mcp', window.location.origin).href : '';
+  const connectCommand = agent && mcpUrl ? agentClient === 'claude'
+    ? "(claude mcp remove v0cap --scope local >/dev/null 2>&1 || true) && claude mcp add --transport http --scope local v0cap '" +
+      mcpUrl + "' --header 'Authorization: Bearer " + agent.token + "'"
+    : `V0CAP_AGENT_TOKEN='${agent.token}' codex -c 'mcp_servers.v0cap={url="${mcpUrl}", bearer_token_env_var="V0CAP_AGENT_TOKEN"}'` : '';
+  const skipControls: SkipControls = { busy: !!busy, pinned: pinnedSkip?.evidence, pin: selection => {
+    if (!connection) return;
+    void act('Selecting evidence…', async () => {
+      const pinned = await request<PinnedSkip>(endpoint(connection.id) + '/selected-evidence', connection.token, selection);
+      setPinnedSkip(pinned);
+      setCopied(undefined);
+    });
+  } };
   const unseen = thesis?.updates.filter(update => update.version > seen) ?? [];
   const trial = thesis?.trial;
-  const last = trial?.report ? trial : thesis?.previousTrial;
-  const differsFrom = (reference: ThesisTrial | undefined) => !!reference && JSON.stringify(reference.variants.map(({ name, draft }) => ({ name, draft }))) !== JSON.stringify(thesis?.variants);
+  const round = rounds?.round;
+  const showingLatestRound = round?.id === rounds?.latestId;
+  const differsFrom = (reference: ThesisTrial | undefined) => !!reference &&
+    JSON.stringify(reference.variants.map(({ draft }) => [labVariantRef(draft), labRulePayload(draft)])) !==
+    JSON.stringify(thesis?.variants.map(({ draft }) => [labVariantRef(draft), labRulePayload(draft)]));
+
+  if (!connection || !thesis) return <section className="research-start" id="saved-thesis" aria-label="Strategy research">
+    {error && <p role="alert" className="research-error">{error}</p>}
+    {linkedSkipStatus && <p role="status">{linkedSkipStatus}</p>}
+    {loaded && !connection ? <ResearchStart busy={busy} start={startResearch} /> : <p role="status">Loading your workspace…</p>}
+  </section>;
 
   return (
     <section className="lab thesis-panel" id="saved-thesis" aria-labelledby="thesis-title">
       <header className="lab-header">
-        <div><h2 id="thesis-title">{thesis?.title ?? 'Saved thesis'}</h2>
-          <p>{thesis ? `SOL-PERP · ${usd.format(thesis.notionalUsd)} per entry` : 'Compare your strategies on one Phoenix tape. Come back to the evidence before putting capital behind a rule.'}</p></div>
-        {connection && <span role="status">{live ? 'Receiving updates' : 'Connecting…'}</span>}
+        <div><h2 id="thesis-title">{thesis.title}</h2>
+          <p>SOL-PERP · {usd.format(thesis.notionalUsd)} per entry</p></div>
+        <span role="status">{live ? 'Receiving updates' : 'Connecting…'}</span>
       </header>
       {error && <p role="alert" className="thesis-error">{error}</p>}
-      {loaded && !connection && <form className="thesis-form" onSubmit={event => {
-        event.preventDefault();
-        void act('Saving…', async () => {
-          const saved = await request<{ thesis: Thesis; token: string }>('/api/theses', undefined, { title, notionalUsd: Number(size) });
-          const owner = { id: saved.thesis.id, token: saved.token, seen: 0 };
-          setConnection(owner);
-          setThesis(saved.thesis);
-          localStorage.setItem(key, JSON.stringify(owner));
-        });
-      }}>
-        <label className="thesis-field">Thesis<input value={title} onChange={event => setTitle(event.target.value)} placeholder="When does SOL momentum hold?" maxLength={120} required /></label>
-        <label className="thesis-field">Order size (USD)<input type="number" value={size} onChange={event => setSize(event.target.value)} min="0.01" step="0.01" placeholder="Your size" required /></label>
-        <button className="button primary" disabled={!!busy}>{busy || 'Save thesis'}</button>
-      </form>}
-      {thesis && connection && <>
-        <div className="thesis-activity">
-          <div className="lab-detail"><h3>Since your last review</h3>
+      {linkedSkipStatus && <p role="status">{linkedSkipStatus}</p>}
+      {linkedSkip && <SkipReceipt evidence={linkedSkip} />}
+      {thesis.replay && <details className="evidence strategy-evidence" open={!round}>
+        <summary>Recorded replay <span aria-hidden="true">+</span></summary>
+        <Evidence key={thesis.replay.report.commitment} report={thesis.replay.report} variants={thesis.replay.variants} skip={skipControls} />
+      </details>}
+      <>
+        {pinnedSkip && <aside className="thesis-window" aria-label="Selected agent evidence">
+          <p role="status"><strong>{pinnedSkip.evidence.variant.name} · Ready in your connected agent</strong></p>
+          <p>{localTime(pinnedSkip.evidence.window.startAt)} · {skipPrompt}</p>
+          <div className="lab-actions">
+            <button type="button" className="button" onClick={() => void act('Copying…', async () => {
+              await navigator.clipboard.writeText(skipPrompt);
+              setCopied('question');
+            })}>{copied === 'question' ? 'Question copied' : 'Copy question'}</button>
+            <a href={pinnedSkip.url}>Open evidence</a>
+            <button type="button" className="review-link" disabled={!!busy} onClick={() => void act('Clearing selection…', async () => {
+              await request(endpoint(connection.id) + '/selected-evidence/' + pinnedSkip.evidence.id, connection.token, undefined, undefined, 'DELETE');
+              setPinnedSkip(undefined);
+            })}>Clear agent context</button>
+          </div>
+        </aside>}
+        {(trial || round || roundError) && <section className="thesis-progress private-rounds" aria-labelledby="private-rounds-title">
+          <div className="capital-header">
+            <div><h3 id="private-rounds-title">Private rounds</h3>
+              {round && <p>{usd.format(round.execution.notionalUsd)} per entry · {round.variants.length} locked variants · One Phoenix tape · 1s book cutoff</p>}</div>
+            {round && showingLatestRound && <button type="button" className="review-link" disabled={!!busy || round.id === rounds.reviewedId}
+              onClick={() => void act('Marking round reviewed…', async () => {
+                const review = await request<{ reviewedId: string }>(endpoint(thesis.id) + '/rounds/review', connection.token, { roundId: round.id });
+                setRounds(value => value && { ...value, reviewedId: review.reviewedId });
+              })}>{round.id === rounds.reviewedId ? 'Round reviewed' : 'Mark round reviewed'}</button>}
+          </div>
+          {roundError && <p role="alert">{roundError}</p>}
+          {!round && !roundError && <p>{rounds ? 'Lock a forward round to see how your strategies performed.' : 'Loading private rounds…'}</p>}
+          {!!rounds?.history.length && <label className="thesis-field round-picker">Round evidence
+            <select value={selectedRound} onChange={event => setSelectedRound(event.target.value)}>
+              <option value="">Latest round · {localTime(rounds.history[0].lockedAt)}</option>
+              {rounds.history.slice(1).map(item => <option key={item.id} value={item.id}>{localTime(item.lockedAt)} · {item.comparableWindows} comparable windows</option>)}
+            </select></label>}
+          {trial?.status === 'recording' && <p role="status">A fresh round is recording until {localTime(trial.endsAt)}.</p>}
+          {round && round.id === (selectedRound || rounds.latestId) && <>
+            {rounds.baseline ? <RoundChanges round={round} baseline={rounds.baseline} reviewedId={rounds.reviewedId}
+              funded={rounds.funded} baselineFunded={rounds.baselineFunded} />
+              : <p>This is the first completed round available for comparison.</p>}
+            {differsFrom(round) && <p>Current proposals differ from the frozen rules in this round.</p>}
+            {rounds.funded ? <FundedRoundEvidence key={rounds.funded.evidenceId} evidence={rounds.funded} report={round.report} variants={round.variants} /> : <>
+              <p>Phoenix funding is pending. This round counts toward Capital Readiness once its settlement history is verified.</p>
+              <button type="button" className="button" disabled={!!busy}
+                onClick={() => void act('Reconciling funding…', async () => {
+                  await request(endpoint(thesis.id) + '/rounds/funding', connection.token, { roundId: round.id });
+                  setThesis(await request(endpoint(thesis.id), connection.token));
+                })}>{busy === 'Reconciling funding…' ? busy : 'Reconcile Phoenix funding'}</button>
+              <details className="evidence strategy-evidence"><summary>Inspect fees-only replay <span aria-hidden="true">+</span></summary>
+                <Evidence key={round.commitment} report={round.report} variants={round.variants} skip={{ ...skipControls, roundId: round.id }} />
+              </details>
+            </>}
+          </>}
+        </section>}
+        {!!trial && <CapitalReadinessPanel endpoint={endpoint(thesis.id)} token={connection.token} version={thesis.version} changedRules={differsFrom(trial)} trialCommitment={trial.commitment} />}
+        {(thesis.replay || trial) && <details className="thesis-activity">
+          <summary>Workspace activity{unseen.length ? ` · ${unseen.length} new` : ''}</summary>
+          <div className="lab-detail"><h3>Thesis activity since your last review</h3>
             <button type="button" className="review-link" disabled={!unseen.length} onClick={markSeen}>Mark reviewed</button></div>
           {unseen.length > 0 ? <ul>{[...unseen].reverse().slice(0, 6).map(update => <li key={update.version}><span>{update.message}</span><time dateTime={new Date(update.at).toISOString()}>{localTime(update.at)}</time></li>)}</ul>
             : <p>No new activity.</p>}
           {unseen.length > 6 && <details><summary>{unseen.length - 6} earlier updates</summary><ul>{[...unseen].reverse().slice(6).map(update => <li key={update.version}>{update.message}</li>)}</ul></details>}
-        </div>
+        </details>}
         <div className="lab-detail">
-          <h3>Review proposals <span className="thesis-number">{thesis.variants.length}/5</span></h3>
+          <h3>{thesis.variants.length ? 'Strategy rules' : 'Draft rules with your agent'} {thesis.variants.length > 0 && <span className="thesis-number">{thesis.variants.length}/5</span>}</h3>
           <button type="button" className="review-link" disabled={!!busy} onClick={() => void act('Connecting…', async () => {
+            if (window.location.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) {
+              throw new Error('Open Arena over HTTPS to connect an agent.');
+            }
             const credentials = await request<NonNullable<typeof agent>>(endpoint(thesis.id) + '/agent', connection.token, {});
             setAgent(credentials);
-            setCopied(false);
-          })}>{agent ? 'Rotate agent key' : 'Connect Claude Code'}</button>
+            setPinnedSkip(undefined);
+            setCopied(undefined);
+          })}>{agent ? 'Rotate agent key' : 'Connect agent'}</button>
         </div>
         {agent && <div className="thesis-connect">
-          <p>Run this command from the v0cap checkout. The key expires {localTime(agent.expiresAt)} and grants access to this thesis.</p>
+          <label className="thesis-field">Agent
+            <select value={agentClient} onChange={event => { setAgentClient(event.target.value === 'codex' ? 'codex' : 'claude'); setCopied(undefined); }}>
+              <option value="claude">Claude Code</option><option value="codex">Codex</option>
+            </select>
+          </label>
+          <p>Run the command in your terminal. The key expires {localTime(agent.expiresAt)} and grants research, replay, and selected evidence access for this thesis.</p>
           <button type="button" className="button" onClick={() => void act('Copying…', async () => {
             await navigator.clipboard.writeText(connectCommand);
-            setCopied(true);
-          })}>{copied ? 'Copied' : 'Copy connection command'}</button>
-          <details><summary>Show command</summary><textarea aria-label="Claude Code connection command" value={connectCommand} readOnly /></details>
-          <p>Try “Give me five distinct SOL-PERP strategies using the Phoenix evidence. Submit the rules for review and run a paired replay.”</p>
+            setCopied('command');
+          })}>{copied === 'command' ? 'Command copied' : 'Copy connection command'}</button>
+          <button type="button" className="review-link" disabled={!!busy} onClick={() => void act('Revoking…', async () => {
+            await request(endpoint(thesis.id) + '/agent', connection.token, undefined, undefined, 'DELETE');
+            setAgent(undefined);
+            setPinnedSkip(undefined);
+            setCopied(undefined);
+          })}>Revoke agent key</button>
+          <details><summary>Show command</summary><textarea aria-label="Agent connection command" value={connectCommand} readOnly /></details>
+          <p>{agentPrompt}</p>
+          <button type="button" className="review-link" onClick={() => void act('Copying…', async () => {
+            await navigator.clipboard.writeText(agentPrompt);
+            setCopied('prompt');
+          })}>{copied === 'prompt' ? 'Prompt copied' : 'Copy strategy prompt'}</button>
         </div>}
         {thesis.variants.length ? <div className="thesis-rules">
-          {thesis.variants.map(({ name, draft }) => <div className="thesis-proposal" key={draft.kind}>
-            <p><strong style={{ color: labColors[draft.kind] }}>{name}</strong><br />{describeLabRule(draft)}</p>
+          {thesis.variants.map(({ name, draft, hypothesis }) => <div className="thesis-proposal" key={labVariantRef(draft)}>
+            <p><strong>{name}</strong><br />{hypothesis && <>{hypothesis}<br /></>}{describeLabRule(draft)}</p>
             <button type="button" className="review-link" aria-label={`Remove ${name}`} disabled={!!busy}
               onClick={() => void act('Removing proposal…', async () => {
-                setThesis(await request(endpoint(thesis.id) + '/variants/' + draft.kind, connection.token, undefined, undefined, 'DELETE'));
+                setThesis(await request(endpoint(thesis.id) + '/variants/' + encodeURIComponent(labVariantRef(draft)), connection.token, undefined, undefined, 'DELETE'));
               })}>Remove</button>
           </div>)}
-        </div> : <p className="thesis-note">Connect your agent to propose rules, or load five starter rules here.</p>}
+        </div> : <p className="thesis-note">Connect Claude Code or Codex to work from your saved question.</p>}
         <div className="lab-actions">
           {!thesis.variants.length && <button type="button" className="button" disabled={!!busy} onClick={() => void act('Loading rules…', async () => {
             let next: Thesis | undefined;
@@ -294,25 +547,27 @@ export default function ThesisPanel() {
             }
             if (next) setThesis(next);
           })}>Load starter rules</button>}
-          <button type="button" className="button" disabled={!!busy || thesis.variants.length < 2} onClick={() => void act('Replaying…', async () => {
-            await request(endpoint(thesis.id) + '/replay', connection.token, {});
-            setThesis(await request(endpoint(thesis.id), connection.token));
-          })}>Replay recorded tape</button>
-          <label className="thesis-field thesis-duration">Capture duration<select value={duration} onChange={event => setDuration(Number(event.target.value))}>
-            <option value={180}>3 minutes</option><option value={300}>5 minutes</option><option value={900}>15 minutes</option>
-          </select></label>
-          <button type="button" className="button primary" disabled={!!busy || thesis.variants.length < 2 || trial?.status === 'recording'}
-            onClick={() => void act('Locking…', async () => {
-              setThesis(await request(endpoint(thesis.id) + '/forward', connection.token, { durationSeconds: duration, reviewedVersion: thesis.version }));
-            })}>Lock and start forward trial</button>
+          {thesis.variants.length >= 2 && <>
+            <button type="button" className="button" disabled={!!busy} onClick={() => void act('Replaying…', async () => {
+              await request(endpoint(thesis.id) + '/replay', connection.token, {});
+              setThesis(await request(endpoint(thesis.id), connection.token));
+            })}>Replay recorded tape</button>
+            <label className="thesis-field thesis-duration">Capture duration<select value={duration} onChange={event => setDuration(Number(event.target.value))}>
+              <option value={180}>3 minutes</option><option value={300}>5 minutes</option><option value={900}>15 minutes</option>
+            </select></label>
+            <button type="button" className="button primary" disabled={!!busy || trial?.status === 'recording'}
+              onClick={() => void act('Locking…', async () => {
+                setThesis(await request(endpoint(thesis.id) + '/forward', connection.token, { durationSeconds: duration, reviewedVersion: thesis.version }));
+              })}>Lock and start private round</button>
+          </>}
           {trial?.execution && <button type="button" className="button" disabled={!!busy || trial.status === 'recording'}
             onClick={() => void act('Starting repeat trial…', async () => {
               setThesis(await request(endpoint(thesis.id) + '/forward', connection.token,
                 { durationSeconds: duration, reviewedVersion: thesis.version, repeatTrialId: trial.id }));
-            })}>Repeat locked trial</button>}
+            })}>Repeat locked round</button>}
           {busy && <span role="status">{busy}</span>}
         </div>
-        <p className="thesis-note">The paired paper run uses long entries, a shared hold time and price cap, and the same 1s book cutoff for every variant.</p>
+        {thesis.variants.length >= 2 && <p className="thesis-note">The paired paper run uses long entries, a shared hold time and price cap, and the same 1s book cutoff for every variant.</p>}
         {trial && <div className="thesis-progress">
           <div role="status">
             <strong>{trial.status === 'recording' ? 'Forward trial recording' : trial.status === 'complete' ? 'Forward trial complete' : 'Forward trial interrupted'}</strong>
@@ -321,18 +576,7 @@ export default function ThesisPanel() {
           </div>
           <LockedRules trial={trial} />
         </div>}
-        <CapitalReadinessPanel endpoint={endpoint(thesis.id)} token={connection.token} version={thesis.version} changedRules={differsFrom(trial)} trialCommitment={trial?.commitment} />
-        {last?.report && <>
-          <h3 className="thesis-section-title">{last === trial ? 'Latest forward evidence' : 'Previous forward evidence'}</h3>
-          {last !== trial && <LockedRules trial={last} />}
-          {differsFrom(last) && <p className="thesis-note">Your current proposals differ from the versions in this report.</p>}
-          <Evidence key={last.report.commitment} report={last.report} variants={last.variants} />
-        </>}
-        {thesis.replay && <details className="evidence strategy-evidence" open={!last?.report}>
-          <summary>Recorded replay <span aria-hidden="true">+</span></summary>
-          <Evidence key={thesis.replay.report.commitment} report={thesis.replay.report} variants={thesis.replay.variants} />
-        </details>}
-      </>}
+      </>
     </section>
   );
 }

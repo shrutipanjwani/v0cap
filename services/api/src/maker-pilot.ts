@@ -1,0 +1,339 @@
+import { randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { isAddress, type Signature } from '@solana/kit';
+import Fastify, { type FastifyReply } from 'fastify';
+import { clientOrderId, sha256 } from './maker-order-evidence.ts';
+import { comparePilotFill } from './maker-pilot-model.ts';
+import { capturePhoenixAccountHistory, importPhoenixAccountHistory } from './phoenix-account-history.ts';
+import { capturePhoenixTape } from './phoenix-capture.ts';
+import type { PhoenixLiveFillFrame } from './phoenix-live-fills.ts';
+import { loadPhoenixLiveFills } from './phoenix-live-fills.ts';
+import { makerPolicy, makerQuoter } from './phoenix-maker.ts';
+import { reconcileMakerOrders } from './phoenix-order-reconciliation.ts';
+import { createPilotVenue, getPilotBook, pilotLimits, verifyPilotApproval } from './phoenix-pilot-venue.ts';
+import type { PilotIntent } from './phoenix-pilot-venue.ts';
+import { document } from './replay-artifact.ts';
+
+type Venue = Awaited<ReturnType<typeof createPilotVenue>>;
+type Rules = Awaited<ReturnType<Venue['readRules']>>;
+type Wire = Awaited<ReturnType<Venue['place']>>;
+type MarketEntry = Awaited<ReturnType<typeof getPilotBook>>;
+type Approval = Wire & { id: string; kind: 'place' | 'cancel'; expiresAt: number };
+type Draft = { approval: Approval; startAt: number; lastValidSlot: string; rules: Rules; intents: PilotIntent[]; capture: string };
+type Placement = Draft & { signature: Signature; submittedAt: number; entry: MarketEntry };
+type Cancellation = { signature: Signature; submittedAt: number; orderSequenceNumbers: string[] };
+type Report = ReturnType<typeof reconcileMakerOrders>;
+type TraderFrame = Venue['traderEvents'] extends (signal: AbortSignal) => AsyncIterable<infer Frame> ? Frame : never;
+
+const [wallet, mode] = process.argv.slice(2);
+if (!wallet || !isAddress(wallet) || (mode !== undefined && mode !== '--check') || process.argv.length > 4) {
+  throw new Error('Usage: npm run maker:pilot -- <dedicated-wallet-public-key> [--check]');
+}
+const venue = await createPilotVenue(wallet);
+if (mode === '--check') {
+  try {
+    const [account, rules] = await Promise.all([venue.reviewAccount(), venue.readRules()]);
+    console.log(JSON.stringify({ status: 'ready-for-wallet-review', wallet, account, market: rules.marketPubkey, limits: pilotLimits }));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Phoenix pilot preflight failed.');
+    process.exitCode = 1;
+  }
+} else {
+  await serve(venue);
+}
+
+async function serve(venue: Venue) {
+  const root = resolve('.market-reps/maker/pilot-' + venue.wallet);
+  const placementPath = join(root, 'placement.json');
+  const cancellationPath = join(root, 'cancellation.json');
+  const journalPath = join(root, 'account-events.ndjson');
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const writeOnce = (path: string, value: unknown) => writeFile(path, document(value), { flag: 'wx', mode: 0o600, flush: true });
+  async function readSaved<T>(path: string): Promise<T | undefined> {
+    try { return JSON.parse(await readFile(path, 'utf8')) as T; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  }
+  const journal = (event: unknown) => appendFileSync(journalPath, document(event), { mode: 0o600, flush: true });
+
+  let placement = await readSaved<Placement>(placementPath);
+  let cancelled = await readSaved<Cancellation>(cancellationPath);
+  let prepared: Draft | undefined;
+  let cancelDraft: { approval: Approval; sequences: string[] } | undefined;
+  let working = false;
+  let observation: { at: number; report: Report; issues: unknown[] } | undefined;
+  let placementStatus: { slot: string; finalized: boolean; failed: boolean } | undefined;
+  let cancelStatus: { slot: string; finalized: boolean; failed: boolean } | undefined;
+  let detail = '';
+  let calibration: ReturnType<typeof comparePilotFill>[] = [];
+  let settled = false;
+  let stream: { id: string; startedAt: number; frames: PhoenixLiveFillFrame[]; traderFrames: TraderFrame[]; active: boolean;
+    traderReady: boolean; control: AbortController } | undefined;
+  let monitor: Promise<void> | undefined;
+  const stop = new AbortController();
+  const app = Fastify({ bodyLimit: 4_096 });
+  app.addHook('onRequest', async (request, reply) => {
+    reply.headers({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    if (request.method === 'POST' && !['http://127.0.0.1:4173', 'http://localhost:4173'].includes(request.headers.origin ?? '')) {
+      return reply.code(403).send({ error: 'Open the pilot from the local v0cap wallet page.' });
+    }
+  });
+  app.addHook('onClose', async () => { stop.abort(); await monitor; });
+
+  function startTape() {
+    if (stream?.active && Date.now() - stream.startedAt <= pilotLimits.maxApprovalMs) return stream;
+    stream?.control.abort();
+    const id = randomUUID();
+    const directory = join(root, id);
+    const state = { id, startedAt: Date.now(), frames: [] as PhoenixLiveFillFrame[], traderFrames: [] as TraderFrame[],
+      active: true, traderReady: false, control: new AbortController() };
+    stream = state;
+    const duration = pilotLimits.observationMs + pilotLimits.maxApprovalMs + 10_000;
+    const signal = AbortSignal.any([stop.signal, state.control.signal, AbortSignal.timeout(duration)]);
+    capturePhoenixTape(join(directory, 'book.ndjson'), duration,
+      signal, false, join(directory, 'fills.ndjson'),
+      { book: () => {}, fills: frame => state.frames.push(frame) })
+      .catch(() => journal({ kind: 'public-tape-unavailable', at: Date.now(), capture: id }))
+      .finally(() => { state.active = false; });
+    void (async () => {
+      try {
+        for await (const frame of venue.traderEvents(signal)) {
+          if (frame.messageType === 'snapshot') state.traderReady = true;
+          if (state.traderFrames.length < 10_000) state.traderFrames.push(frame);
+          journal({ kind: 'trader-frame', capture: id, ...frame });
+        }
+      } catch {
+        if (!signal.aborted) journal({ kind: 'trader-stream-gap', capture: id, at: Date.now() });
+      } finally { state.traderReady = false; }
+    })();
+    return state;
+  }
+
+  function recordEvents(placed: Placement, rows: Report['orders'], observedAt: number) {
+    const liveFrames = stream?.id === placed.capture ? stream.traderFrames.filter(frame => frame.receivedAt >= placed.submittedAt) : [];
+    for (const row of rows) {
+      const seen = row.observed;
+      function item(kind: string, key: string, details: unknown, receivedAt = observedAt, liveReceivedAt?: number) {
+        const id = row.clientOrderId + ':' + kind + ':' + key;
+        if (observedEvents.has(id)) return;
+        journal({ kind, id, clientOrderId: row.clientOrderId, receivedAt: liveReceivedAt ?? receivedAt,
+          source: liveReceivedAt === undefined ? 'phoenix-account-history-poll' : 'phoenix-trader-websocket', details });
+        observedEvents.add(id);
+      }
+      const sequence = seen.orderSequenceNumber;
+      const open = sequence && liveFrames.find(frame => frame.orders.some(order => order.orderSequenceNumber === sequence && order.change !== 'closed'));
+      if (seen.acknowledgement) item('ack', seen.orderSequenceNumber!, {
+        ...seen.acknowledgement, signature: placed.signature, venueAt: seen.acknowledgementVenueAt,
+        acceptedBaseLots: seen.acceptedBaseLots, orderSequenceNumber: seen.orderSequenceNumber,
+      }, observedAt, open ? open.receivedAt : undefined);
+      for (const fill of seen.fills) {
+        const live = liveFrames.find(frame => frame.fills.some(trade => trade.slot === fill.slot && trade.slotIndex === fill.slotIndex &&
+          trade.instructionIndex === fill.instructionIndex && trade.eventIndex === fill.eventIndex && trade.signature === fill.signature));
+        item('fill', [fill.slot, fill.slotIndex, fill.instructionIndex, fill.eventIndex].join(':'), fill, fill.receivedAt, live?.receivedAt);
+      }
+      if (seen.cancellationVenueAt !== null) {
+        const closed = liveFrames.find(frame => frame.orders.some(order => order.orderSequenceNumber === sequence &&
+          /^(cancelled|canceled)$/.test(order.status)));
+        item('cancel', seen.orderSequenceNumber!, { venueAt: seen.cancellationVenueAt, releasedBaseLots: seen.releasedBaseLots,
+          orderSequenceNumber: seen.orderSequenceNumber }, observedAt, closed?.receivedAt);
+      }
+    }
+  }
+
+  const priorJournal = await readFile(journalPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  const observedEvents = new Set<string>(priorJournal.trim().split('\n').filter(Boolean).map(line => JSON.parse(line).id).filter(Boolean));
+
+  async function observe(placed: Placement) {
+    const deadline = Math.max(Date.now() + 15_000, placed.submittedAt + pilotLimits.observationMs);
+    while (!stop.signal.aborted && Date.now() < deadline) {
+      try {
+        const [signatureStatus, cancellationStatus] = await Promise.all([
+          venue.status(placed.signature), cancelled && venue.status(cancelled.signature),
+        ]);
+        if (signatureStatus) {
+          const current = { slot: String(signatureStatus.slot), finalized: signatureStatus.confirmationStatus === 'finalized',
+            failed: signatureStatus.err !== null };
+          if (document(placementStatus ?? null) !== document(current)) journal({ kind: 'placement-status', at: Date.now(), ...current });
+          placementStatus = current;
+        }
+        if (cancellationStatus) {
+          const current = { slot: String(cancellationStatus.slot), finalized: cancellationStatus.confirmationStatus === 'finalized',
+            failed: cancellationStatus.err !== null };
+          if (document(cancelStatus ?? null) !== document(current)) journal({ kind: 'cancel-transaction-status', at: Date.now(), ...current });
+          cancelStatus = current;
+        }
+        if (placementStatus?.failed && placementStatus.finalized) { detail = 'Placement failed onchain. No pilot orders rested.'; return; }
+        if (placementStatus && !placementStatus.failed) {
+          const endAt = Date.now();
+          const lifecycle = [...placed.intents, ...placed.intents.map(row =>
+            ({ kind: 'paper-ended' as const, at: endAt, clientOrderId: row.clientOrderId, reason: 'pilot-observation' }))];
+          const scope = { market: placed.rules.marketPubkey, baseLotsDecimals: placed.rules.baseLotsDecimals, startAt: placed.startAt,
+            endAt, inputSha256: sha256(document(placed.entry)), quoteLifecycleSha256: sha256(document(placed.intents)) };
+          const recording = await capturePhoenixAccountHistory(scope, { trader: venue.trader, traderPdaIndex: 0, subaccountIndex: 0 });
+          const imported = importPhoenixAccountHistory(recording, scope, lifecycle);
+          const report = reconcileMakerOrders(lifecycle, imported.evidence);
+          if (report.orders.some(row => row.observed.acknowledgement && String(row.observed.acknowledgement.slot) !== placementStatus!.slot)) {
+            throw new Error('Phoenix acknowledgment slot disagrees with the approved transaction.');
+          }
+          const at = Date.now();
+          recordEvents(placed, report.orders, at);
+          observation = { at, report, issues: imported.history.issues };
+          const complete = report.orders.every(row => row.observed.status === 'cancelled' || row.observed.status === 'filled');
+          if (complete && placementStatus.finalized && (!cancelled || cancelStatus?.finalized)) {
+            const net = BigInt(report.summary.matchedFillInventoryChangeBaseLots ?? '0');
+            const cap = BigInt(pilotLimits.maxInventoryBaseLots);
+            if (net < -cap || net > cap) throw new Error('Matched maker fills exceed the pilot inventory cap.');
+            const frames = stream?.id === placed.capture ? stream.frames :
+              (await loadPhoenixLiveFills(join(root, placed.capture, 'fills.ndjson')).catch(() => undefined))?.frames ?? [];
+            calibration = report.orders.map(row => {
+              const closedAt = row.observed.cancellationVenueAt ?? row.observed.fills.at(-1)?.venueAt;
+              return comparePilotFill(row, placed.rules, placed.entry, frames, row.observed.acknowledgementVenueAt!,
+                closedAt!, row.observed.filledBaseLots!);
+            });
+            const lastClose = Math.max(...report.orders.map(row => row.observed.cancellationVenueAt ?? row.observed.fills.at(-1)?.venueAt ?? 0));
+            if (at >= lastClose + 5_000) {
+              const historySha256 = sha256(document(recording));
+              const historyFile = 'account-history-' + historySha256 + '.json';
+              await writeOnce(join(root, historyFile), recording).catch((error: NodeJS.ErrnoException) => {
+                if (error.code !== 'EEXIST') throw error;
+              });
+              await writeOnce(join(root, 'calibration.json'), { at, venue: 'Phoenix', market: 'SOL-PERP', limits: pilotLimits,
+                placementSignature: placed.signature, cancelSignature: cancelled?.signature ?? null, historyFile, historySha256, report, calibration });
+              settled = true;
+              stream?.control.abort();
+              detail = 'Both orders reconciled. Check the ending SOL-PERP inventory.';
+              return;
+            }
+          }
+          detail = observation.issues.length ? 'Phoenix is still reconciling account history.' : 'Recording Phoenix account history.';
+        }
+      } catch (error) {
+        detail = error instanceof Error ? error.message : 'Phoenix observation is temporarily unavailable.';
+        journal({ kind: 'observation-gap', at: Date.now(), detail });
+      }
+      await sleep(3_000, undefined, { signal: stop.signal }).catch(() => {});
+    }
+    if (!stop.signal.aborted) detail = 'Observation window ended with incomplete evidence. Check the wallet and Phoenix orders before trading again.';
+  }
+
+  function startMonitor(placed: Placement) {
+    monitor ??= observe(placed).finally(() => { monitor = undefined; });
+  }
+
+  const savedResult = await readSaved<{ at: number; report: Report; calibration: typeof calibration }>(join(root, 'calibration.json'));
+  if (savedResult) {
+    observation = { at: savedResult.at, report: savedResult.report, issues: [] };
+    calibration = savedResult.calibration;
+    settled = true;
+    detail = 'Both orders reconciled. Check the ending SOL-PERP inventory.';
+  } else if (placement) startMonitor(placement);
+
+  app.get('/api/maker-pilot', async () => ({ wallet: venue.wallet, trader: venue.trader, limits: pilotLimits, placementStatus, cancelStatus,
+    placementSignature: placement?.signature, cancelSignature: cancelled?.signature, lastValidSlot: placement?.lastValidSlot,
+    prepared: prepared && { intents: prepared.intents, lastValidSlot: prepared.lastValidSlot }, observation, calibration, settled, detail,
+    canCancel: !settled && !cancelled && Boolean(placement && observation?.report.orders.some(row => row.observed.status === 'open')) }));
+  const guarded = (operation: () => Promise<unknown>) => async (_request: unknown, reply: FastifyReply) => {
+    if (working) return reply.code(409).send({ error: 'A pilot action is already in progress.' });
+    working = true;
+    try { return await operation(); }
+    catch (error) { return reply.code(409).send({ error: error instanceof Error ? error.message : 'Pilot action failed.' }); }
+    finally { working = false; }
+  };
+
+  app.post('/api/maker-pilot/prepare', guarded(async () => {
+    if (placement) throw new Error('This wallet already has a pilot journal.');
+    prepared = undefined;
+    await venue.reviewAccount();
+    const rules = await venue.readRules();
+    const tape = startTape();
+    const live = await getPilotBook();
+    const slot = await venue.slot();
+    if (BigInt(live.book.slot) + 8n < slot || BigInt(live.book.slot) > slot + 15n) throw new Error('Phoenix and Solana disagree on the live market slot.');
+    const tick = BigInt(rules.tickSize) * 10n ** BigInt(rules.baseLotsDecimals);
+    const intents: PilotIntent[] = makerQuoter(tick, BigInt(pilotLimits.quoteBaseLots), BigInt(pilotLimits.maxInventoryBaseLots))
+      .decide(live.book, 0n).map(order => ({ kind: 'intent', at: live.receivedAt, side: order.side, requestedBaseLots: String(order.baseLots),
+        clientOrderId: clientOrderId(tape.id + randomUUID(), live.receivedAt, live.book.slot, order.side),
+        limitPriceQuoteLotsPerSol: String(order.limitPriceQuoteLotsPerSol) }));
+    const lastValidSlot = slot + BigInt(pilotLimits.orderLifetimeSlots);
+    const wire = await venue.place(intents, tick, lastValidSlot);
+    const approval: Approval = { id: sha256(document(wire)), kind: 'place', expiresAt: live.receivedAt + pilotLimits.maxApprovalMs, ...wire };
+    prepared = { approval, intents, lastValidSlot: String(lastValidSlot), rules, capture: tape.id, startAt: live.receivedAt };
+    journal({ kind: 'prepared', at: Date.now(), intents, lastValidSlot: String(lastValidSlot), approvalId: approval.id,
+      policy: makerPolicy.version, limits: pilotLimits, book: live.book });
+    return { approval, intents, lastValidSlot: String(lastValidSlot) };
+  }));
+
+  app.post('/api/maker-pilot/prepare-cancel', guarded(async () => {
+    if (!placement || !observation || settled || cancelled) throw new Error('There is no acknowledged pilot quote to cancel.');
+    await venue.verifyNetwork();
+    const tick = BigInt(placement.rules.tickSize) * 10n ** BigInt(placement.rules.baseLotsDecimals);
+    const orders = observation.report.orders.flatMap(row => row.observed.status === 'open' && row.observed.orderSequenceNumber ?
+      [{ priceInTicks: String(BigInt(row.limitPriceQuoteLotsPerSol) / tick), orderSequenceNumber: row.observed.orderSequenceNumber }] : []);
+    const wire = await venue.cancel(orders);
+    const approval: Approval = { id: sha256(document(wire)), kind: 'cancel', expiresAt: Date.now() + pilotLimits.maxApprovalMs, ...wire };
+    cancelDraft = { approval, sequences: orders.map(order => order.orderSequenceNumber) };
+    return { approval, sequences: cancelDraft.sequences };
+  }));
+
+  app.post<{ Body: { approvalId: string; signed: string } }>('/api/maker-pilot/submit', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['approvalId', 'signed'], properties: {
+      approvalId: { type: 'string', pattern: '^[0-9a-f]{64}$' }, signed: { type: 'string', pattern: '^[A-Za-z0-9+/]+=*$', maxLength: 2_000 },
+    } } },
+  }, async (request, reply) => guarded(async () => {
+    const target = placement ? cancelDraft : prepared;
+    if (!target || request.body.approvalId !== target.approval.id || Date.now() >= target.approval.expiresAt ||
+        (placement && (settled || cancelled))) throw new Error('This review expired or was already submitted.');
+    const { approval } = target;
+    const signature = await verifyPilotApproval(approval, request.body.signed);
+    if (approval.kind === 'place') {
+      const lastFrame = stream?.frames.at(-1);
+      const feedState = stream?.frames.filter(frame => frame.kind === 'ready' || frame.kind === 'gap').at(-1);
+      if (!prepared || placement || !stream?.active || !stream.traderReady || feedState?.kind !== 'ready' || !lastFrame ||
+          Date.now() - lastFrame.receivedAt > makerPolicy.feedMaxIdleMs) {
+        throw new Error('Wait for both Phoenix data streams before submitting the pilot.');
+      }
+      await venue.reviewAccount();
+      const slot = await venue.slot();
+      const entry = await getPilotBook();
+      if (Date.now() >= approval.expiresAt || BigInt(prepared.lastValidSlot) <= slot + 10n ||
+          BigInt(entry.book.slot) + 8n < slot || BigInt(entry.book.slot) > slot + 15n) throw new Error('Pilot quote expired during final checks.');
+      if (prepared.intents.some(row => row.side === 'buy' ?
+        BigInt(row.limitPriceQuoteLotsPerSol) >= BigInt(Math.round(entry.book.asks[0][0] * 1e6)) :
+        BigInt(row.limitPriceQuoteLotsPerSol) <= BigInt(Math.round(entry.book.bids[0][0] * 1e6)))) {
+        throw new Error('The quote would cross the current book. Prepare two fresh post-only prices.');
+      }
+      const submitted = { ...prepared, signature, entry, submittedAt: Date.now() };
+      await writeOnce(placementPath, submitted);
+      placement = submitted;
+      journal({ kind: 'submitted', at: submitted.submittedAt, signature, clientOrderIds: submitted.intents.map(row => row.clientOrderId) });
+    } else {
+      if (!cancelDraft || cancelled || !placement) throw new Error('Cancellation is unavailable.');
+      await venue.verifyNetwork();
+      if (Date.now() >= approval.expiresAt) throw new Error('Prepare a fresh cancellation.');
+      const submitted = { signature, submittedAt: Date.now(), orderSequenceNumbers: cancelDraft.sequences };
+      await writeOnce(cancellationPath, submitted);
+      cancelled = submitted;
+      journal({ kind: 'cancel-requested', at: submitted.submittedAt, ...submitted });
+    }
+    try {
+      const result = await venue.broadcast(request.body.signed);
+      if (result !== signature) throw new Error('Solana RPC returned a different signature.');
+      return { signature, submitted: true };
+    } catch {
+      detail = 'RPC did not confirm broadcast. Checking the exact signature without sending it again.';
+      return { signature, submitted: false };
+    } finally {
+      if (placement) startMonitor(placement);
+    }
+  })(request, reply));
+
+  await app.listen({ host: '127.0.0.1', port: 8081 });
+  process.once('SIGINT', () => void app.close());
+  process.once('SIGTERM', () => void app.close());
+  console.log('Phoenix pilot ready at http://127.0.0.1:8081 for ' + venue.wallet);
+}

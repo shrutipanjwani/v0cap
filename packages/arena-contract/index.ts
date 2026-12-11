@@ -1,6 +1,12 @@
 export type { ExecutionReplayReport, MissingReplayBook, ReplayMarketRules, ReplayOrder, ReplayPolicy, ReplaySetup } from './execution-replay.ts';
-export { describeLabRule, labRulePayload, labSignals, remainingLabExposure, starterLabKinds, summarizeLabExecution } from './strategy-lab.ts';
-export type { CapitalReadiness, DevnetSettlementLeg, DevnetSettlementReceipt, LabDecision, LabDraft, LabKind, LabReport, PrivacyRingsStatus, ReadinessCheck, Thesis, ThesisVariant, ThesisTrial } from './strategy-lab.ts';
+export { describeLabRule, labRulePayload, labSignals, labVariantRef, remainingLabExposure, starterLabKinds, summarizeLabExecution } from './strategy-lab.ts';
+export { crossVenueBasisMetric, labMetricCatalogVersion, labMetrics } from './lab-metrics.ts';
+export type { LabCondition, LabMetricId, LabMetricQuery } from './lab-metrics.ts';
+export type { DecisionBook, DecisionTrace, RecordedRound, SignalReading } from './recorded-round.ts';
+export { researchStarters } from './research-starters.ts';
+export type { CapitalReadiness, DevnetSettlementLeg, DevnetSettlementReceipt, LabDecision, LabDraft, LabKind, LabReport, PrivacyRingsStatus, PrivateRounds, ReadinessCheck, Thesis, ThesisVariant, ThesisTrial } from './strategy-lab.ts';
+export type { FundedOrder, FundedRound, FundedRoundVariant, FundedRoundWindow } from './strategy-lab.ts';
+export type { SelectedSkip, SkipSelection } from './strategy-lab.ts';
 export type { DevnetReleaseReview, DevnetReleaseTerms, PhoenixDevnetDestination } from './strategy-lab.ts';
 export type { CrossVenuePerpContext, ForwardTrialReport, ForwardTrialSummary, PerpCohortCandidate, PerpCohortReport, PerpCohortSummary, PerpFlowEvidence, PerpForwardReport, PerpForwardSummary, PerpStrategySpec, SpotFlowEvidence, StrategyFill, StrategyReplayReport, StrategyRun, StrategySpec } from './strategy-replay.ts';
 

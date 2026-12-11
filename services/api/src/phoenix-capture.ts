@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { BOOK_TAPE_FORMAT, BOOK_TAPE_MARKET, PHOENIX_BOOK_SNAPSHOT, PHOENIX_BOOK_SOURCE, PHOENIX_HTTP_MAX_ROUND_TRIP_MS, cursorRegressed, parseBookSnapshot } from './book-tape.ts';
 import type { BookSnapshot, TapeEndReason, TapeEvent, TapeGapReason, TapeHeader, TapePayload } from './book-tape.ts';
 import { recordLiveFills } from './phoenix-live-fills.ts';
+import type { PhoenixLiveFillFrame } from './phoenix-live-fills.ts';
 
 const bookTimeoutMs = 5_000;
 const maxTapeBytes = 64 * 1024 * 1024;
@@ -116,7 +117,8 @@ async function supplementBooks(signal: AbortSignal, bookAge: () => number, onBoo
   }
 }
 
-export async function capturePhoenixTape(path: string, durationMs: number, externalSignal?: AbortSignal, dense = false, liveFillsPath?: string) {
+export async function capturePhoenixTape(path: string, durationMs: number, externalSignal?: AbortSignal, dense = false,
+  liveFillsPath?: string, observer?: { book: (event: TapeEvent) => void; fills: (event: PhoenixLiveFillFrame) => void }) {
   mkdirSync(dirname(path), { recursive: true });
   const file = openSync(path, 'wx', 0o600);
   const startedAt = Date.now();
@@ -154,6 +156,7 @@ export async function capturePhoenixTape(path: string, durationMs: number, exter
       return false;
     }
     appendFileSync(file, line);
+    observer?.book(event);
     sequence++;
     bytes += lineBytes;
     if (event.kind === 'book') lastBookOffsetMs = offsetMs;
@@ -175,7 +178,7 @@ export async function capturePhoenixTape(path: string, durationMs: number, exter
   let snapshotWork: Promise<{ error: unknown } | void> | undefined;
   let liveFills: ReturnType<typeof recordLiveFills> | undefined;
   try {
-    if (liveFillsPath) liveFills = recordLiveFills(liveFillsPath);
+    if (liveFillsPath) liveFills = recordLiveFills(liveFillsPath, observer?.fills);
     const line = `${JSON.stringify(header)}\n`;
     appendFileSync(file, line);
     bytes = Buffer.byteLength(line);

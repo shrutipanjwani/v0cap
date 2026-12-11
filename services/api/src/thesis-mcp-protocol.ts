@@ -1,0 +1,112 @@
+import { describeLabRule, labMetrics, labSignals, labVariantRef, summarizeLabExecution } from '@market-reps/arena-contract';
+import type { LabReport, Thesis } from '@market-reps/arena-contract';
+
+type ThesisApi = <T>(path?: string, body?: unknown) => Promise<T>;
+
+export const thesisMcpProtocols = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const metricProperties = {
+  metric: { enum: Object.keys(labMetrics) },
+  lookbackMs: { type: 'integer', minimum: 1 },
+};
+const roundId = { type: 'string', description: 'Use this thesis’s completed forward tape for research. Omit to use the shared recording.' };
+const tools = [
+  { name: 'get_phoenix_features', description: 'Read the recorded SOL perpetual market evidence, supported entry rules, and versioned metric catalog with units and allowed lookbacks.',
+    inputSchema: { type: 'object', properties: { symbol: { const: 'SOL-PERP' }, window: { const: 'recorded' }, roundId },
+      required: ['symbol', 'window'], additionalProperties: false } },
+  { name: 'inspect_phoenix_metrics', description: 'Check coverage and sampled quantiles for candidate metrics at the saved size on the research tape. Use this for draft design before an independent forward trial.',
+    inputSchema: { type: 'object', properties: {
+      roundId, queries: { type: 'array', minItems: 1, maxItems: 8, items: {
+        type: 'object', properties: metricProperties, required: ['metric'], additionalProperties: false } },
+    }, required: ['queries'], additionalProperties: false } },
+  { name: 'submit_variant', description: 'Propose a deterministic entry rule with optional AND conditions. Give each challenger a stable variantId to keep it alongside its baseline.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string', minLength: 1, maxLength: 80 },
+      hypothesis: { type: 'string', minLength: 1, maxLength: 240 },
+      rules_json: { type: 'object', properties: {
+        kind: { enum: Object.keys(labSignals) },
+        threshold: { type: 'number' },
+        variantId: { type: 'string', minLength: 1, maxLength: 40, pattern: '^[a-z][a-z0-9-]{0,39}$' },
+        conditions: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'object',
+          properties: { ...metricProperties, operator: { enum: ['gte', 'lte'] }, threshold: { type: 'number' } },
+          required: ['metric', 'operator', 'threshold'], additionalProperties: false } },
+      },
+        required: ['kind', 'threshold'], additionalProperties: false } }, required: ['name', 'rules_json'], additionalProperties: false } },
+  { name: 'run_paired_replay', description: 'Run two to five current drafts on a single recorded Phoenix tape at the saved order size.',
+    inputSchema: { type: 'object', properties: { roundId }, additionalProperties: false } },
+  { name: 'get_thesis', description: 'Read the current proposals and paper trial status for the connected thesis.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'get_selected_evidence', description: 'Read the skipped SOL-PERP paper entry the trader selected with Ask why in Arena. Use this first when they ask why an entry skipped or refer to this decision, this skip, or what they selected. Returns the stored reason, rule, window, recorded conditions and the owner-only Arena link.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+  { name: 'get_capital_readiness', description: 'Read the frozen cohort qualification checks and remaining funding prerequisites.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+];
+
+function summarize(report: LabReport) {
+  return { tapeId: report.tapeId, commitment: report.commitment, bookMaxAgeMs: report.bookMaxAgeMs,
+    windows: report.windows.length, comparableWindows: report.comparableWindows,
+    series: report.series.map(({ draft, netPnlUsd, feesUsd, drawdownUsd, closed, flat }) => ({
+      reference: labVariantRef(draft), draft, rule: describeLabRule(draft), netPnlUsd, feesUsd, drawdownUsd, closed, flat,
+      execution: summarizeLabExecution(report, labVariantRef(draft)) })) };
+}
+
+async function call(api: ThesisApi, name: unknown, args: Record<string, unknown>) {
+  switch (name) {
+    case 'get_selected_evidence': return api('/selected-evidence');
+    case 'get_phoenix_features':
+      if (args.symbol !== 'SOL-PERP' || args.window !== 'recorded') throw new Error('Use SOL-PERP with the recorded window.');
+      if (args.roundId !== undefined && typeof args.roundId !== 'string') throw new Error('Choose a completed round ID.');
+      return api('/features?symbol=SOL-PERP&window=recorded' + (args.roundId === undefined ? '' : '&roundId=' + encodeURIComponent(args.roundId)));
+    case 'inspect_phoenix_metrics': return api('/metric-inspections', args);
+    case 'submit_variant': {
+      const { id, version, variants } = await api<Thesis>('/variants', args);
+      return { id, version, variants };
+    }
+    case 'run_paired_replay': {
+      const { variants, report } = await api<NonNullable<Thesis['replay']>>('/replay', { roundId: args.roundId });
+      return { variants, ...summarize(report) };
+    }
+    case 'get_capital_readiness': return api('/readiness');
+    case 'get_thesis': {
+      const { id, title, version, notionalUsd, variants, trial, replay } = await api<Thesis>();
+      return { id, title, version, notionalUsd, variants, capitalStatus: 'Paper evidence only',
+        replay: replay && summarize(replay.report), trial: trial && { id: trial.id, status: trial.status, variants: trial.variants,
+          lockedAt: trial.lockedAt, commitment: trial.commitment, execution: trial.execution,
+          report: trial.report && summarize(trial.report), error: trial.error } };
+    }
+    default: throw new Error('Unknown tool.');
+  }
+}
+
+type RpcId = string | number | null;
+type Message = { jsonrpc?: unknown; id?: RpcId; method?: unknown; params?: { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> } };
+const failure = (id: RpcId, code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
+const success = (id: RpcId, result: object) => ({ jsonrpc: '2.0', id, result });
+
+export async function handleThesisMcp(body: unknown, api: ThesisApi) {
+  const request = body as Message | undefined;
+  const candidateId = request?.id;
+  const id = typeof candidateId === 'number' || typeof candidateId === 'string' ? candidateId : null;
+  if (!request || request.jsonrpc !== '2.0' || typeof request.method !== 'string' ||
+      (candidateId !== undefined && id === null)) {
+    return failure(null, -32600, 'Invalid request');
+  }
+  if (candidateId === undefined) return;
+  const { method, params } = request;
+  switch (method) {
+    case 'initialize': {
+      const requested = params?.protocolVersion;
+      return success(id, { protocolVersion: requested && thesisMcpProtocols.includes(requested) ? requested : thesisMcpProtocols[0],
+        capabilities: { tools: {} }, serverInfo: { name: 'v0cap', version: '0.1.0' },
+        instructions: 'When the trader asks why an entry was skipped or refers to what they selected in Arena, call get_selected_evidence first. Cite its Arena URL and explain the recorded reason and any recorded observed values and thresholds. If conditions are unavailable, report the saved reason without inferring values or hypothetical fills. For strategy work, read the thesis and Phoenix catalog, inspect coverage, and propose named challengers with explicit hypotheses. The owner reviews and locks forward trials in v0cap.' });
+    }
+    case 'ping': return success(id, {});
+    case 'tools/list': return success(id, { tools });
+    case 'tools/call':
+      try {
+        const result = await call(api, params?.name, params?.arguments ?? {});
+        return success(id, { content: [{ type: 'text', text: JSON.stringify(result) }] });
+      } catch (error) {
+        return success(id, { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : 'v0cap request failed.' }] });
+      }
+    default: return failure(id, -32601, 'Method not found');
+  }
+}

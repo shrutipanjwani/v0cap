@@ -18,6 +18,12 @@
     "probe:native-spot": "node --env-file-if-exists=.env services/api/src/probe-native-spot.ts",
     "inspect:tape": "node services/api/src/capture-tape.ts --inspect",
     "replay:fills": "node services/api/src/replay-fills.ts",
+    "maker": "node services/api/src/maker-shadow.ts",
+    "maker:audit": "node services/api/src/maker-fill-audit.ts",
+    "maker:reconcile": "node services/api/src/maker-reconcile.ts",
+    "maker:study": "node services/api/src/maker-queue-study.ts",
+    "maker:pilot": "node --env-file-if-exists=.env services/api/src/maker-pilot.ts",
+    "replay:sealed": "node services/api/src/replay-sealed.ts",
     "replay:strategy": "node services/api/src/replay-strategy.ts",
     "typecheck": "npm run typecheck --workspaces --if-present"
   }

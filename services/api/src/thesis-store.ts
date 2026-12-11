@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DevnetReleaseTerms, Thesis, ThesisTrial } from '@market-reps/arena-contract';
-type Record = { owner: string; agent?: { hash: string; expiresAt: number }; thesis: Thesis;
+import type { DevnetReleaseTerms, FundedRound, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import { matchesFundedRound } from './funded-round.ts';
+type Record = { owner: string; agent?: { hash: string; expiresAt: number; selection?: { id: string; origin: string } }; thesis: Thesis; reviewedRoundId?: string;
   devnetReleaseApproval?: { terms: DevnetReleaseTerms; approvedAt: number; signature: string } };
 const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const credential = () => randomBytes(32).toString('base64url');
@@ -51,6 +52,37 @@ export function openTheses(directory: string) {
     return [...trials.values()];
   }
 
+  const fundedPath = (thesisId: string, trialId: string) => join(directory, 'accounting', thesisId, trialId + '.json');
+  function fundedRound(thesisId: string, trial: ThesisTrial) {
+    try {
+      const { evidence, fundingRaw } = JSON.parse(readFileSync(fundedPath(thesisId, trial.id), 'utf8')) as { evidence: FundedRound; fundingRaw: string };
+      if (!evidence || !Array.isArray(evidence.variants) || typeof fundingRaw !== 'string') return;
+      return matchesFundedRound(trial, evidence) && digest(fundingRaw) === evidence.fundingSourceSha256 ? evidence : undefined;
+    } catch (error) {
+      if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+  }
+
+  function saveFundedRound(thesisId: string, trial: ThesisTrial, result: { evidence: FundedRound; fundingRaw: string }) {
+    if (!matchesFundedRound(trial, result.evidence) || digest(result.fundingRaw) !== result.evidence.fundingSourceSha256) {
+      throw new Error('Funded evidence does not match the locked round.');
+    }
+    const file = fundedPath(thesisId, trial.id);
+    mkdirSync(join(directory, 'accounting', thesisId), { recursive: true, mode: 0o700 });
+    const temporary = file + '.' + randomUUID();
+    writeFileSync(temporary, JSON.stringify(result), { flag: 'wx', mode: 0o600, flush: true });
+    try {
+      linkSync(temporary, file);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || fundedRound(thesisId, trial)?.evidenceId !== result.evidence.evidenceId) throw error;
+      return false;
+    } finally {
+      unlinkSync(temporary);
+    }
+  }
+
   function get(id: string) {
     if (!/^[a-f0-9-]{36}$/.test(id)) return;
     try { return JSON.parse(readFileSync(join(directory, id + '.json'), 'utf8')) as Record; }
@@ -70,10 +102,42 @@ export function openTheses(directory: string) {
     update,
     archive,
     completedTrials,
-    create(title: string, notionalUsd: number) {
+    fundedRound,
+    saveFundedRound,
+    selectedSkip(thesisId: string, id: string) {
+      if (!/^[a-f0-9]{64}$/.test(id)) return;
+      try {
+        const { id: storedId, ...payload } = JSON.parse(readFileSync(join(directory, 'selected-skips', thesisId, id + '.json'), 'utf8')) as SelectedSkip;
+        if (storedId === id && digest(JSON.stringify(payload)) === id) return { id, ...payload } satisfies SelectedSkip;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    },
+    selectSkip(record: Record, payload: Omit<SelectedSkip, 'id'>, origin: string) {
+      if (!record.agent || record.agent.expiresAt <= Date.now()) return;
+      const id = digest(JSON.stringify(payload));
+      const receipt: SelectedSkip = { id, ...payload };
+      const folder = join(directory, 'selected-skips', record.thesis.id);
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      writeAtomic(join(folder, id + '.json'), receipt);
+      record.agent.selection = { id, origin };
+      save(record);
+      return receipt;
+    },
+    clearSelectedSkip(record: Record, id: string) {
+      if (record.agent?.selection?.id !== id) return false;
+      delete record.agent.selection;
+      save(record);
+      return true;
+    },
+    reviewRound(record: Record, roundId: string) {
+      record.reviewedRoundId = roundId;
+      save(record);
+    },
+    create(title: string, notionalUsd: number, variants: Thesis['variants'] = []) {
       const id = randomUUID();
       const token = credential();
-      const record: Record = { owner: digest(token), thesis: { id, title, notionalUsd, version: 0, variants: [], updates: [] } };
+      const record: Record = { owner: digest(token), thesis: { id, title, notionalUsd, version: 0, variants, updates: [] } };
       return { thesis: update(record, 'Thesis saved.'), token };
     },
     authenticate(id: string, authorization: string | undefined) {
@@ -92,6 +156,10 @@ export function openTheses(directory: string) {
       record.agent = { hash: digest(token), expiresAt };
       save(record);
       return { token, expiresAt };
+    },
+    revokeAgent(record: Record) {
+      delete record.agent;
+      save(record);
     },
   };
 }
