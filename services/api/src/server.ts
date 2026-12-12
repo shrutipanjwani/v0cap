@@ -178,3 +178,13 @@ app.post<{ Body: OrderSimulationRequest }>('/api/order-review/simulate', { schem
 
 const address = new URL(`http://${process.env.MARKET_REPS_API_ADDR || '127.0.0.1:8080'}`);
 await app.listen({ host: address.hostname.replace(/^\[|\]$/g, ''), port: Number(address.port || 80) });
+
+let shutdown: Promise<void> | undefined;
+function shutdownApi() {
+  shutdown ??= app.close().catch(error => {
+    app.log.error({err:error}, 'Failed to close the API cleanly');
+    process.exitCode = 1;
+  });
+}
+process.once('SIGINT', shutdownApi);
+process.once('SIGTERM', shutdownApi);

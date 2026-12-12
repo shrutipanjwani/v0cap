@@ -27,6 +27,8 @@ import { checkPhoenixDevnet } from './phoenix-devnet.ts';
 import { compareSolExecution } from './sol-execution-study.ts';
 import { loadStrategyLab, parsePerpStrategySpec } from './strategy-evaluation.ts';
 import { workspaceIdentity } from './workspace-identity.ts';
+import { openContinuousPaper } from './continuous-paper.ts';
+import { phoenixContinuousFeed } from './continuous-feed.ts';
 import { listArenaSimulations } from './simulation-board.ts';
 import { openTheses } from './thesis-store.ts';
 import { marketQuotePreview } from './market-quote-preview.ts';
@@ -94,7 +96,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   });
   const store = openTheses(directory);
   const identity = workspaceIdentity(app,directory,store);
-  app.get('/api/arena/simulations', async (_request,reply) => reply.header('Cache-Control','no-store').send(listArenaSimulations(store)));
+  app.get('/api/arena/simulations', async (_request,reply) => reply.header('Cache-Control','no-store').send(listArenaSimulations(store,continuous.publicResults)));
   const captures = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const streams = new Set<() => void>();
   const privacyRingsStatus = createPrivacyRingsProbe();
@@ -169,10 +171,53 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     return access;
   }
 
-  app.addHook('onReady', async () => { funding.start(); campaigns.start(); });
+  const continuous = openContinuousPaper(directory, phoenixContinuousFeed(() => {
+    const limit = Number(process.env.MARKET_REPS_DAILY_LIVE_CAPTURES || 120);
+    return Number.isSafeInteger(limit) && limit > 0 && !evidence.reserveLiveCapture(Date.now(),15_000,limit);
+  }), message => app.log.warn(message));
+
+  app.get<{Params:Params}>(root+'/:id/continuous', async (request,reply) => {
+    const access = authorize(request,reply);
+    if (!access) return;
+    return reply.header('Cache-Control','no-store').send({run:continuous.latest(request.params.id)});
+  });
+  app.get<{Params: Params & {run:string}; Querystring:{before?:string}}>(root+'/:id/continuous/:run/ledger',async(request,reply)=>{
+    if (!authorize(request,reply)) return;
+    const before=Number(request.query.before ?? Number.MAX_SAFE_INTEGER);
+    if (!Number.isSafeInteger(before) || before<1) return reply.code(400).send({error:'Invalid ledger cursor.'});
+    const ledger=continuous.ledger(request.params.id,request.params.run,before);
+    if (!ledger) return reply.code(404).send({error:'Paper run not found.'});
+    return reply.header('Cache-Control','no-store').send(ledger);
+  });
+  app.post<{Params:Params;Body:{reviewedVersion?:number}}>(root+'/:id/continuous', async (request,reply) => {
+    const access = authorize(request,reply,true);
+    if (!access) return;
+    const {thesis} = access.record;
+    const market = thesis.market ?? 'SOL-PERP';
+    if (request.body?.reviewedVersion !== thesis.version) return reply.code(409).send({error:'Review the current rules before starting.'});
+    const active = continuous.latest(thesis.id);
+    if (active?.status === 'running') return {run:active};
+    if (!thesis.variants.length) return reply.code(400).send({error:'Add at least one strategy rule first.'});
+    const variants = freezeVariants(thesis.variants,market);
+    const blocked = await recordingBlocker(market,variants);
+    if (blocked) return reply.code(409).send({error:blocked});
+    const marketRules = await fetchPhoenixMarketRules(marketBase(market)).catch(()=>undefined);
+    if (!marketRules) return reply.code(503).send({error:'Fresh Phoenix market rules are unavailable.'});
+    if (store.get(thesis.id)?.thesis.version !== thesis.version) return reply.code(409).send({error:'Rules changed during review. Try again.'});
+    continuous.start(thesis.id,{...defaults,market,marketRules,notionalUsd:thesis.notionalUsd,bookMaxAgeMs:1000},variants);
+    return reply.code(202).send({run:continuous.latest(thesis.id)});
+  });
+  app.post<{Params:Params;Body:{runId?:string}}>(root+'/:id/continuous/stop',async(request,reply)=>{
+    if (!authorize(request,reply,true)) return;
+    if (!request.body?.runId || !continuous.stop(request.params.id,request.body.runId)) return reply.code(404).send({error:'Paper run not found.'});
+    return {run:continuous.latest(request.params.id)};
+  });
+
+  app.addHook('onReady', async () => { continuous.restore(); funding.start(); campaigns.start(); });
   app.addHook('onClose', async () => { await funding.close(); store.close(); });
   app.addHook('preClose', async () => {
     campaigns.close();
+    await continuous.close();
     for (const close of streams) close();
     for (const { controller } of captures.values()) controller.abort();
     await Promise.allSettled([...captures.values()].map(capture => capture.done));

@@ -121,7 +121,7 @@ export default function ArenaBoard({ compact = false }: { compact?: boolean }) {
             ))}
           </svg>
         ) : (
-          <p>Waiting for the first completed window.</p>
+          <p>{rows[0]?.mode === 'Continuous' ? 'Waiting for a closed paper position with funding accounted for.' : 'Waiting for the first completed window.'}</p>
         )}
         <div className="plot-scale">
           <span>Round start</span>

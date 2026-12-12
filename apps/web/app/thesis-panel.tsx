@@ -9,6 +9,7 @@ import ExecutionComparison from './execution-comparison';
 import ForwardRoundSummary from './forward-round-summary';
 import FundedRoundEvidence, { formatFundedExposure, fundedEntryFill, fundedPnl } from './funded-round-evidence';
 import PaperCampaignPanel from './paper-campaign';
+import ContinuousPaper from './continuous-paper';
 import type { CampaignSetup } from './paper-campaign';
 import MarketLotPreview from './market-lot-preview';
 import ResearchStart, { MarketPicker } from './research-start';
@@ -544,6 +545,8 @@ export default function ThesisPanel() {
             })}>Clear agent context</button>
           </div>
         </aside>}
+        {(activeView === 'rules' || activeView === 'results') && <ContinuousPaper key={thesis.id} url={thesisEndpoint+'/continuous'} token={connection.token}
+          version={thesis.version} rules={thesis.variants.map(v=>v.name)} size={thesis.notionalUsd} />}
         {activeView === 'results' && (trial || round || roundError) && <section className="thesis-progress private-rounds" aria-labelledby="private-rounds-title">
           <div className="capital-header">
             <div><h3 id="private-rounds-title">Forward paper round</h3>

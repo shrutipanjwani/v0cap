@@ -13,7 +13,7 @@ export type { SelectedSkip, SkipSelection } from './strategy-lab.ts';
 export type { DevnetReleaseReview, DevnetReleaseTerms, PhoenixDevnetDestination } from './strategy-lab.ts';
 export type { CrossVenuePerpContext, ForwardTrialReport, ForwardTrialSummary, PerpCohortCandidate, PerpCohortReport, PerpCohortSummary, PerpFlowEvidence, PerpForwardReport, PerpForwardSummary, PerpStrategySpec, SpotFlowEvidence, StrategyFill, StrategyReplayReport, StrategyRun, StrategySpec } from './strategy-replay.ts';
 
-export type ArenaSimulation = { id: string; label: string; market: string; mode: 'Replay' | 'Forward'; cohort: string;
+export type ArenaSimulation = { id: string; label: string; market: string; mode: 'Replay' | 'Forward' | 'Continuous'; cohort: string;
   status: string; curve: number[]; pnl: number | null; trades: number; drawdown: number | null; funding: boolean; eligible: boolean };
 export type MarketBar = { time: number; close: number };
 export type BookLevel = [price: number, quantity: number];

@@ -5,11 +5,12 @@ import type { openTheses } from './thesis-store.ts';
 
 const digest = (...fields: unknown[]) => createHash('sha256').update(JSON.stringify(fields)).digest('hex').slice(0, 24);
 
-export function listArenaSimulations(store: ReturnType<typeof openTheses>): ArenaSimulation[] {
+export function listArenaSimulations(store: ReturnType<typeof openTheses>, continuous?: (id:string)=>ArenaSimulation[]): ArenaSimulation[] {
   const rows: ArenaSimulation[] = [];
   for (const id of store.publicIds()) {
     const thesis = store.get(id)?.thesis;
     if (thesis?.visibility !== 'public') continue;
+    if (continuous) rows.push(...continuous(id));
     const market = thesis.market ?? 'SOL-PERP';
     for (const replay of store.completedReplays(thesis)) {
       const report = replay.report;

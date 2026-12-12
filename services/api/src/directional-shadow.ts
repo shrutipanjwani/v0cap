@@ -47,12 +47,22 @@ export function lockDirectionalShadow(source: Source, startedAt: number, duratio
   return directionalLock(source, startedAt, durationMs, graphProtocol);
 }
 
-export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?: (reference: string) => OrderJournal) {
+export function continuousLock(source: Pick<ThesisTrial, 'id' | 'lockedAt' | 'execution' | 'variants'>) {
+  if (!source.execution?.marketRules || source.execution.bookMaxAgeMs !== 1000 || !source.variants.length)
+    throw new Error('Continuous paper needs frozen market rules and a one-second book cutoff.');
+  const signalGraph = buildPhoenixStrategyGraph(source.variants.map(v => v.draft))!;
+  return { protocol: 'v0cap-continuous-paper-v1' as const, sourceJson: JSON.stringify(source), startedAt: source.lockedAt,
+    signalGraph, signalGraphSha256: compilePhoenixSignalGraph(signalGraph).hash };
+}
+
+export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<typeof continuousLock>, journalFor?: (reference: string) => OrderJournal) {
   const source = JSON.parse(lock.sourceJson) as Source;
-  if (document(lock) !== document(directionalLock(source, lock.startedAt, lock.cutoffAt - lock.startedAt, lock.protocol))) {
+  const continuous = lock.protocol === 'v0cap-continuous-paper-v1';
+  const cutoffAt = continuous ? Infinity : lock.cutoffAt;
+  if (document(lock) !== document(continuous ? continuousLock(source) : directionalLock(source, lock.startedAt, cutoffAt - lock.startedAt, lock.protocol))) {
     throw new Error('The directional shadow lock changed.');
   }
-  const graphSpec = lock.protocol === graphProtocol ? lock.signalGraph : buildPhoenixStrategyGraph(source.variants.map(variant => variant.draft))!;
+  const graphSpec = lock.protocol !== legacyProtocol ? lock.signalGraph : buildPhoenixStrategyGraph(source.variants.map(variant => variant.draft))!;
   const graph = compilePhoenixSignalGraph(graphSpec);
   const execution = source.execution!;
   const rules = execution.marketRules!;
@@ -111,7 +121,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
   }
 
   const variants = source.variants.map(variant => ({ reference: labVariantRef(variant.draft),
-    engine: startDirectionalLoop(lock.startedAt, { ...execution, entryCutoffAt: lock.cutoffAt }, price, journalFor?.(labVariantRef(variant.draft))) }));
+    engine: startDirectionalLoop(lock.startedAt, { ...execution, entryCutoffAt: cutoffAt }, price, journalFor?.(labVariantRef(variant.draft))) }));
 
   function dispatch(variant: typeof variants[number], event: DirectionalEvent, at: number) {
     const packet = variant.engine.next(event, at);
@@ -154,10 +164,17 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
     else if (event.kind === 'timer') timers++;
     else if (event.kind === 'perp-flow' || event.kind === 'perp-basis') {
       if (!Number.isSafeInteger(event.frame.receivedAt) || event.frame.receivedAt > at) throw new Error('Auxiliary evidence precedes receipt.');
-      if (event.kind === 'perp-flow') flowFrames.push(event.frame);
+      if (event.kind === 'perp-flow') {
+        if (continuous && flowFrames.length > 1) {
+          const last = flowFrames[flowFrames.length - 1];
+          if (last.receivedAt < at && (last.kind === 'ready' || last.kind === 'gap' || last.kind === 'end'))
+            flowFrames.splice(0,flowFrames.length - 1);
+        }
+        flowFrames.push(event.frame);
+      }
       else basisFrames.push(event.frame);
     } else if (event.kind === 'cross-venue-context') {
-      if (event.market !== execution.market || context || event.context.receivedAt > at) throw new Error('Unexpected CoinGecko snapshot.');
+      if (event.market !== execution.market || (!continuous && context) || event.context.receivedAt > at) throw new Error('Unexpected CoinGecko snapshot.');
       context = event.context;
     } else if (event.kind === 'funding-gap') fundingGaps++;
     else if (event.kind === 'funding') {
@@ -171,7 +188,12 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
     } else if (event.kind === 'end') endingAt = at;
     else throw new Error('Unknown directional tape event.');
     advance(at, true);
-    if (event.kind !== 'book' || at < firstSignalAt || at >= lock.cutoffAt) return;
+    if (continuous && frames.length > 256 && frames[0].at < at - 45_000) {
+      const keep = frames.findIndex(frame => frame.at >= at - 22_000);
+      frames.splice(0, keep < 0 ? frames.length - 1 : Math.max(0, keep - 1));
+    }
+    if (continuous && basisFrames.length > 128) basisFrames.splice(0, basisFrames.length - 2);
+    if (event.kind !== 'book' || at < firstSignalAt || at >= cutoffAt) return;
     const prior = (lookback: number) => freshBook(at - lookback)?.book;
     const observed = graph.evaluate(event.book, prior, query => phoenixMetric(event.book, query, {
       at, prior, entryDepth: () => entryDepthPercent(execution, event.book, rules), context,
@@ -193,7 +215,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
   });
 
   function finish(inputSha256: string) {
-    if (endingAt === undefined || endingAt < lock.throughAt || !books || !timers || variants.some(({ engine }) =>
+    if (continuous || endingAt === undefined || endingAt < lock.throughAt || !books || !timers || variants.some(({ engine }) =>
       Number.isFinite(engine.nextArrivalAt) || Number.isFinite(engine.exitDueAt))) throw new Error('Directional tape ended before the locked paper run finished.');
     const signalLedger = lock.protocol === graphProtocol ? ndjson(signals) : undefined;
     const files = { 'decisions.ndjson': ndjson(decisions), 'order-intents.ndjson': ndjson(intents), 'account-events.ndjson': ndjson(accounts), 'funding.ndjson': ndjson(funding),
@@ -206,7 +228,11 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
       books, timers, fundingRows: funding.length, fundingGaps, variants: variants.map(({ reference, engine }) => ({ reference, endingBaseLots: String(engine.position) })) };
     return { ...files, 'receipt.json': document(receipt) };
   }
-  return { ...loop, finish, inspect: () => ({ books, timers, intents: intents.length, ...(lock.protocol === graphProtocol &&
+  function takeContinuousChanges() {
+    if (!continuous) throw new Error('Only continuous sessions drain incremental evidence.');
+    return { decisions: decisions.splice(0), intents: intents.splice(0), accounts: accounts.splice(0), funding: funding.splice(0) };
+  }
+  return { ...loop, finish, takeContinuousChanges, inspect: () => ({ books, timers, intents: intents.length, ...(lock.protocol === graphProtocol &&
     { signals: signals.length, lastSignal: signals[signals.length - 1] ?? null }), lastBookAt: frames[frames.length - 1]?.at ?? null,
     variants: variants.map(({ reference, engine }) => ({ reference, positionBaseLots: String(engine.position),
       nextExitAt: Number.isFinite(engine.exitDueAt) ? engine.exitDueAt : null, openOrder: engine.pendingIntent ?? null })) }) };
