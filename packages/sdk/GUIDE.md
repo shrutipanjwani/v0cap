@@ -107,3 +107,39 @@ npm run maker:verify-routing -- .market-reps/maker/paper-pilot/forward-01
 The command reproduces the recorded quote pair and checks the IDs, sides, prices and quantities encoded in the Phoenix order packets.
 It then uses fixture acknowledgments, a partial fill and cancellations to compare both order states after a journal restart and duplicate delivery.
 The rehearsal runs offline and produces no signed transaction.
+
+## Blind maker fill scoring
+
+Each new one-lot SOL-PERP pilot freezes the scorer fingerprint and its acceptance criteria when the quotes are prepared.
+Use the executable revision recorded by the pilot.
+Set `round` to a completed pilot round directory, `public` to a new private working directory, and `wallet` to the parent pilot wallet directory (also the directory for round one).
+
+```sh
+bun run maker:blind export "$round" "$public"
+bun run maker:blind seal "$public"
+bun run maker:blind reveal "$round" "$public"
+bun run maker:blind report "$wallet"
+```
+
+The export contains quote terms, public books and public fills.
+The seal command runs offline using only that export and the installed code.
+It fixes simulated arrival at submission plus 250 ms and brackets the approved expiry slot with venue-timestamped book updates.
+Second-resolution boundary prints can produce a 0–1 lot range.
+The reveal command reproduces the seal from the original public tape before reading the reconciled Phoenix fills.
+It checks quote IDs, actual acknowledgment book freshness and whether a manual cancellation shortened the comparison.
+Keep the report local unless the owner chooses to disclose quote identities and strategy evidence.
+
+The report counts invented fills, missed fills, abstentions and excluded quotes separately.
+Precision counts verified fills among definite fill calls.
+Recall counts definite fill calls among all eligible real fills, including fills on which the model abstained.
+Coverage counts definite calls among all quotes, including exclusions in the denominator.
+Timing error uses matched definite fills with an unambiguous modeled fill second.
+
+Older rounds are development evidence.
+The preregistered primary candidate assumes zero queue ahead and includes uncross prints.
+Two displayed-depth models provide benchmarks.
+The proposed gate requires lower bounds of 90% for precision, 80% for recall and 80% for definite coverage.
+It uses the first approved quote pair per UTC day, treats the day as the independent sampling unit, and applies one-sided Hoeffding bounds for bounded paired counts with a 5% error budget split across the three metrics and successive daily looks.
+Interpreting these bounds assumes independent, representative days with a stable distribution of outcomes.
+Missing round reports block the gate.
+The result applies to replay at this market, size and order type.

@@ -26,6 +26,7 @@
     "maker:audit": "node services/api/src/maker-fill-audit.ts",
     "maker:shadow-calibration": "node services/api/src/maker-shadow-calibration.ts",
     "maker:pilot-calibration": "node services/api/src/pilot-calibration-replay.ts",
+    "maker:blind": "node services/api/src/blind-maker-cli.ts",
     "maker:reconcile": "node services/api/src/maker-reconcile.ts",
     "maker:study": "node packages/execution/queue-study.ts",
     "maker:pilot": "node --env-file-if-exists=.env services/api/src/maker-pilot.ts",

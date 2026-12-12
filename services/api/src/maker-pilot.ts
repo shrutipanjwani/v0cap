@@ -7,6 +7,7 @@ import { isAddress, type Signature } from '@solana/kit';
 import Fastify, { type FastifyReply } from 'fastify';
 import { openOrderJournal, sha256 } from '@market-reps/execution';
 import { comparePilotQueues, readCalibrationBooks } from './maker-pilot-model.ts';
+import { blindVersion } from './blind-maker.ts';
 import { capturePhoenixAccountHistory, importPhoenixAccountHistory } from './phoenix-account-history.ts';
 import { capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
 import type { PhoenixLiveFillFrame, TapeEvent } from '@market-reps/execution/phoenix/tape';
@@ -27,7 +28,7 @@ type Rules = Awaited<ReturnType<Venue['readRules']>>;
 type Wire = Awaited<ReturnType<Venue['place']>>;
 type MarketEntry = Awaited<ReturnType<typeof getPilotBook>>;
 type Approval = Wire & { id: string; kind: 'place' | 'cancel'; expiresAt: number };
-type Draft = { approval: Approval; startAt: number; lastValidSlot: string; rules: Rules; intents: PilotIntent[]; capture: string };
+type Draft = { approval: Approval; startAt: number; lastValidSlot: string; rules: Rules; intents: PilotIntent[]; capture: string; blindLock?: string };
 type Placement = Draft & { signature: Signature; submittedAt: number; entry: MarketEntry };
 type Cancellation = { signature: Signature; submittedAt: number; orderSequenceNumbers: string[] };
 type ApprovedCancellation = Cancellation & { approval: Approval };
@@ -330,7 +331,7 @@ async function serve(venue: Venue, advance: boolean) {
               await writeOnce(join(root, 'calibration.json'), { at, venue: 'Phoenix', market: 'SOL-PERP', limits: pilotLimits,
                 placementSignature: placed.signature, cancelSignature: cancelled?.signature ?? null, historyFile, historySha256, report, calibration });
               settled = true;
-              stream?.control.abort();
+              if (!placed.blindLock) stream?.control.abort();
               detail = 'Both orders reconciled. Check the ending SOL-PERP inventory.';
               return;
             }
@@ -395,7 +396,7 @@ async function serve(venue: Venue, advance: boolean) {
     const lastValidSlot = slot + BigInt(pilotLimits.orderLifetimeSlots);
     const wire = await venue.place(intents, tick, lastValidSlot);
     const approval: Approval = { id: sha256(document(wire)), kind: 'place', expiresAt: live.receivedAt + pilotLimits.maxApprovalMs, ...wire };
-    prepared = { approval, intents, lastValidSlot: String(lastValidSlot), rules, capture: tape.id, startAt: live.receivedAt };
+    prepared = { approval, intents, lastValidSlot: String(lastValidSlot), rules, capture: tape.id, startAt: live.receivedAt, blindLock: await blindVersion() };
     journal({ kind: 'prepared', at: Date.now(), intents, lastValidSlot: String(lastValidSlot), approvalId: approval.id,
       policy: makerPolicy.version, limits: pilotLimits, book: live.book });
     const prices = intents.map(order => order.limitPriceQuoteLotsPerSol);

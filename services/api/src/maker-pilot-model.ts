@@ -6,7 +6,7 @@ import type { PilotIntent } from './phoenix-pilot-venue.ts';
 import { makerPublicPrint, makerQueueFill, makerPolicy } from '@market-reps/execution/phoenix';
 
 export type QuoteWindow = { openAt: number; closeAt: number; ackReceivedAt: number | null; ackSlot?: number;
-  actualLots: string | null; firstVenueFillAt: number | null };
+  actualLots: string | null; firstVenueFillAt: number | null; blind?: boolean };
 
 export async function readCalibrationBooks(path: string) {
   const events: TapeEvent[] = [];
@@ -16,21 +16,27 @@ export async function readCalibrationBooks(path: string) {
 
 type QueueModel = 'displayed-queue-at-ack-v2' | 'displayed-queue-with-uncross-v1' | 'zero-queue-with-uncross-v1';
 
-export function comparePilotFill(intent: PilotIntent, rules: PhoenixMarketUnits, books: TapeEvent[], frames: PhoenixLiveFillFrame[],
-  { openAt, closeAt, ackReceivedAt, ackSlot, actualLots, firstVenueFillAt }: QuoteWindow, method: QueueModel = 'displayed-queue-at-ack-v2') {
-  const from = Math.floor(openAt / 1000) * 1000;
-  const until = Math.floor(closeAt / 1000) * 1000 + 1_000;
-  const coverageStart = actualLots === null ? openAt : from;
-  const coverageEnd = actualLots === null ? closeAt : until;
-  const capacity = BigInt(intent.requestedBaseLots);
-  const limit = BigInt(intent.limitPriceQuoteLotsPerSol);
-  const tick = BigInt(rules.tickSize) * 10n ** BigInt(rules.baseLotsDecimals);
+export function pilotEntryBook(books: TapeEvent[], ackReceivedAt: number | null, ackSlot?: number) {
   let entry: Extract<TapeEvent, { kind: 'book' }> | undefined;
   for (const event of books) {
     if (ackReceivedAt === null || event.receivedAt > ackReceivedAt) break;
     if (event.kind === 'gap' || event.kind === 'end') entry = undefined;
     else if (ackSlot === undefined || event.slot < ackSlot) entry = event;
   }
+  const bookAgeMs = entry && ackReceivedAt !== null ? ackReceivedAt - (entry.transport === 'http' ? entry.requestedAt : entry.receivedAt) : null;
+  return { entry, bookAgeMs };
+}
+
+export function comparePilotFill(intent: PilotIntent, rules: PhoenixMarketUnits, books: TapeEvent[], frames: PhoenixLiveFillFrame[],
+  { openAt, closeAt, ackReceivedAt, ackSlot, actualLots, firstVenueFillAt, blind }: QuoteWindow, method: QueueModel = 'displayed-queue-at-ack-v2') {
+  const from = Math.floor(openAt / 1000) * 1000;
+  const until = Math.floor(closeAt / 1000) * 1000 + 1_000;
+  const coverageStart = blind || actualLots !== null ? from : openAt;
+  const coverageEnd = blind ? until + 3_000 : actualLots === null ? closeAt : until;
+  const capacity = BigInt(intent.requestedBaseLots);
+  const limit = BigInt(intent.limitPriceQuoteLotsPerSol);
+  const tick = BigInt(rules.tickSize) * 10n ** BigInt(rules.baseLotsDecimals);
+  const { entry, bookAgeMs } = pilotEntryBook(books, ackReceivedAt, ackSlot);
   const levels = entry ? (intent.side === 'buy' ? entry.bids : entry.asks) : [];
   const displayed = levels.find(([price]) => usdToQuoteLots(price) === limit);
   const initialAhead = displayed ? baseUnitsToBaseLotsWithMarketParams(displayed[1], rules) : 0n;
@@ -87,7 +93,6 @@ export function comparePilotFill(intent: PilotIntent, rules: PhoenixMarketUnits,
     for (const signature of seen) transactions.add(signature);
   }
 
-  const bookAgeMs = entry && ackReceivedAt !== null ? ackReceivedAt - (entry.transport === 'http' ? entry.requestedAt : entry.receivedAt) : null;
   const freshEntry = bookAgeMs !== null && bookAgeMs <= makerPolicy.bookMaxAgeMs;
   const lastLevel = levels.at(-1);
   const depthKnown = lastLevel && (intent.side === 'buy' ? limit >= usdToQuoteLots(lastLevel[0]) : limit <= usdToQuoteLots(lastLevel[0]));
