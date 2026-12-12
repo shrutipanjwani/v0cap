@@ -1,0 +1,8 @@
+{
+  "extends": ["../../node_modules/@interfere/landmines/configs/recommended.json"],
+  "ignorePatterns": ["**/dist/**"],
+  "rules": {
+    "landmines/no-comments": "error",
+    "landmines/package-exports": "error"
+  }
+}

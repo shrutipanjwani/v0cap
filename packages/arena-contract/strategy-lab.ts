@@ -3,11 +3,24 @@ import type { CrossVenuePerpContext, PerpStrategySpec, StrategyFill } from './st
 import { crossVenueBasisMetric, labMetricCatalogVersion, labMetrics } from './lab-metrics.ts';
 import type { LabCondition } from './lab-metrics.ts';
 
-export const arenaMarkets = ['SOL-PERP', 'BTC-PERP'] as const;
-export type ArenaMarket = typeof arenaMarkets[number];
+export type ArenaMarket = `${string}-PERP`;
+
+export function isArenaMarket(value: unknown): value is ArenaMarket {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}-PERP$/.test(value);
+}
+
+export type ArenaInstrument = {
+  market: ArenaMarket;
+  name: string;
+  assetClass: string;
+  aliases: string[];
+  paperBlocker: string | null;
+  coinGeckoId: string | null;
+  sharedReplay: boolean;
+};
 
 export function marketBase(market: ArenaMarket = 'SOL-PERP') {
-  return market === 'BTC-PERP' ? 'BTC' : 'SOL';
+  return market.slice(0, -5);
 }
 
 export const labSignals = {
@@ -185,7 +198,7 @@ export type PrivateRounds = {
 };
 
 export function labRulePayload({ kind, threshold, conditions }: LabDraft, market: ArenaMarket = 'SOL-PERP') {
-  if (market === 'BTC-PERP') return { protocol: 'phoenix-perp-entry-rule-v1', market, kind, threshold,
+  if (market !== 'SOL-PERP') return { protocol: 'phoenix-perp-entry-rule-v1', market, kind, threshold,
     ...(conditions?.length && { catalog: labMetricCatalogVersion, conditions }) } as const;
   return conditions?.length
     ? { protocol: 'sol-perp-entry-rule-v2', market: 'SOL-PERP', kind, threshold,

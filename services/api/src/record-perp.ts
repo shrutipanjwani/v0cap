@@ -7,7 +7,7 @@ import { createPerpForwardLock } from './forward-protocol.ts';
 import { createPerpCohortLock } from './perp-cohort.ts';
 import { capturePerpContext } from './perp-context.ts';
 import { capturePhoenixBasis, phoenixBasisFile } from './phoenix-basis.ts';
-import { captureOrderedPhoenixMarket, capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
+import { crossVenueCoin, captureOrderedPhoenixMarket, capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
 import { capturePhoenixFlow } from './phoenix-flow.ts';
 
 export async function recordPerp(folder: string, spec: PerpStrategySpec, duration: number, signal: AbortSignal,
@@ -24,7 +24,8 @@ export async function recordPerp(folder: string, spec: PerpStrategySpec, duratio
     const cohort = createPerpCohortLock(candidates, lock.commitment, lock.lockedAt);
     writeFileSync(join(folder, 'cohort-lock.json'), JSON.stringify(cohort) + '\n', { flag: 'wx', mode: 0o600, flush: true });
   }
-  const configured = includeCoinGecko ? process.env.COINGECKO_ANALYST_API_KEY || process.env.COINGECKO_PRO_API_KEY : undefined;
+  const coin = market?.rules.metadata ? crossVenueCoin(market.rules) : symbol === 'SOL' ? 'solana' : symbol === 'BTC' ? 'bitcoin' : null;
+  const configured = includeCoinGecko && coin ? process.env.COINGECKO_ANALYST_API_KEY || process.env.COINGECKO_PRO_API_KEY : undefined;
   const limit = Number(process.env.MARKET_REPS_DAILY_LIVE_CAPTURES || 120);
   const credits = configured && Number.isSafeInteger(limit) && limit >= 1 && !evidence.reserveLiveCapture(now, 15_000, limit) ? 1 : 0;
   const decisionMs = duration * 1_000;
@@ -32,7 +33,7 @@ export async function recordPerp(folder: string, spec: PerpStrategySpec, duratio
   const results = await Promise.allSettled([
     market ? captureOrderedPhoenixMarket(folder, symbol, captureMs, signal) : capturePhoenixTape(join(folder, 'phoenix.ndjson'), captureMs, signal, true, join(folder, 'phoenix-live-fills.ndjson')),
     capturePhoenixFlow(join(folder, 'phoenix-fills.ndjson'), decisionMs, spec.flowWindowMs, signal, symbol),
-    capturePerpContext(signal, credits ? configured : undefined, market?.id).then(context => {
+    capturePerpContext(signal, credits ? configured : undefined, market?.id, coin).then(context => {
       writeFileSync(join(folder, 'perp-context.json'), JSON.stringify(context) + '\n', { flag: 'wx', mode: 0o600, flush: true });
       return context;
     }),

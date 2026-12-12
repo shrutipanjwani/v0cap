@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, fsyncSync, openSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -11,11 +11,10 @@ import { readPublishedFunding } from './phoenix/funding.ts';
 import { bookEvent, fillsEvent } from './phoenix/maker-input.ts';
 import type { MakerEvent } from './phoenix/maker-runtime.ts';
 import { lockPaperStream, startPaperStream } from './phoenix/paper-loop.ts';
-import type { PaperEvent, PaperPacket, PaperStreamLock } from './phoenix/paper-loop.ts';
+import type { PaperEvent, PaperPacket } from './phoenix/paper-loop.ts';
 import { fetchPhoenixMarketRules } from './phoenix/rules.ts';
 
-const lockFile = 'stream-lock.json';
-const tapeFile = 'events.ndjson';
+import { lockFile, tapeFile, paperArtifacts, readVerifiedPaperRound } from './phoenix/paper-archive.ts';
 const hourMs = 3_600_000;
 const write = (file: string, contents: string) => writeFile(file, contents, { flag: 'wx', mode: 0o600, flush: true });
 
@@ -24,15 +23,8 @@ async function createDirectory(path: string) {
   await mkdir(path, { mode: 0o700 });
 }
 
-function artifacts(run: ReturnType<ReturnType<typeof startPaperStream>['finish']>) {
-  return [
-    ['decisions.ndjson', run.decisions], ['order-intents.ndjson', run.intents], ['account-events.ndjson', run.accountEvents],
-    ['funding.ndjson', run.funding], ['receipt.json', document(run.receipt)],
-  ] as const;
-}
-
 async function shadow(symbol: string, seconds: number, output: string, authority?: string) {
-  const rules = await fetchPhoenixMarketRules(symbol);
+  const rules = await fetchPhoenixMarketRules(symbol, 'maker');
   const lock = lockPaperStream(rules, Date.now());
   const run = startPaperStream(lock);
   await createDirectory(output);
@@ -128,24 +120,16 @@ async function shadow(symbol: string, seconds: number, output: string, authority
     closeSync(tape);
   }
   const result = run.finish(digest.digest('hex'));
-  for (const [file, contents] of artifacts(result)) await write(join(output, file), contents);
+  for (const [file, contents] of paperArtifacts(result)) await write(join(output, file), contents);
   return result.receipt;
 }
 
 async function replay(source: string, output: string) {
-  const [raw, input] = await Promise.all([readFile(join(source, lockFile), 'utf8'), readFile(join(source, tapeFile), 'utf8')]);
-  const lock = JSON.parse(raw) as PaperStreamLock;
-  if (raw !== document(lock)) throw new Error('The paper stream lock is not canonical.');
-  const run = startPaperStream(lock);
-  for (const line of input.trimEnd().split('\n')) run.ingest(JSON.parse(line));
-  const result = run.finish(sha256(input));
-  for (const [file, contents] of artifacts(result)) {
-    if (await readFile(join(source, file), 'utf8') !== contents) throw new Error('Replay differs from shadow evidence in ' + file + '.');
-  }
+  const { raw, input, result } = await readVerifiedPaperRound(source);
   await createDirectory(output);
   await write(join(output, lockFile), raw);
   await write(join(output, tapeFile), input);
-  for (const [file, contents] of artifacts(result)) await write(join(output, file), contents);
+  for (const [file, contents] of paperArtifacts(result)) await write(join(output, file), contents);
   return { ...result.receipt, parity: 'byte-for-byte' };
 }
 

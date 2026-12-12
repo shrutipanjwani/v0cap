@@ -38,6 +38,7 @@ export type ExecutionStudy = {
 };
 
 export type ReplayMarketRules = {
+  metadata?: { assetClass?: string | null; coinGeckoId?: string | null } | null;
   symbol: string;
   source: string;
   capturedAt: number;

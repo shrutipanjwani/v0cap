@@ -1,10 +1,12 @@
 import { baseUnitsToBaseLotsWithMarketParams, usdToQuoteLots } from '@ellipsis-labs/rise';
-import { clientOrderId } from '../order-evidence.ts';
+import { createOrderJournal } from '../order-journal.ts';
+import { decideMakerOrders, recordMakerIntents, recordPaperOrderEvent } from './maker-orders.ts';
+import type { MakerOrderIntent } from './maker-orders.ts';
 import type { QuoteLifecycleEvent } from '../order-evidence.ts';
 import type { OrderIntent, OrderSide } from '../strategy.ts';
 import { midpoint } from './displayed-fill.ts';
 import { makerPublicPrint, makerQueueFill } from './maker-matching.ts';
-import { makerPolicy, paperPilotPolicy } from './maker-policy.ts';
+import { legacyPaperPilotPolicy, makerPolicy, paperPilotPolicy } from './maker-policy.ts';
 import { isPhoenixSymbol, parseBookSnapshot } from './market.ts';
 import type { BookSnapshot, PhoenixMakerRules, PhoenixPrint } from './market.ts';
 import { makerQuoter } from './quoter.ts';
@@ -33,14 +35,14 @@ export function parseMakerEvent(line: string): MakerEvent {
 }
 
 type IdentifiedIntent = OrderIntent & { clientOrderId: string; lastValidSlot?: number };
-type Resting = { id: number; acceptedAt: number; order: IdentifiedIntent; ahead: bigint; remaining: bigint };
+type Resting = { id: number; acceptedAt: number; order: IdentifiedIntent; ahead: bigint };
 const min = (a: bigint, b: bigint) => a < b ? a : b;
 const max = (a: bigint, b: bigint) => a > b ? a : b;
 const summarizeOrder = ({ side, policy, baseLots, limitPriceQuoteLotsPerSol }: OrderIntent) =>
   ({ side, policy, baseLots: String(baseLots), limitPriceQuoteLotsPerSol: String(limitPriceQuoteLotsPerSol) });
 
 export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PERP',
-  policy: typeof makerPolicy | typeof paperPilotPolicy = makerPolicy,
+  policy: typeof makerPolicy | typeof legacyPaperPilotPolicy | typeof paperPilotPolicy = makerPolicy,
   { queueModel = 'displayed-depth', quoteNotBefore = 0, budget, gapsBeforeTimers = false }: {
     queueModel?: MakerQueueModel; quoteNotBefore?: number; budget?: { quoteUsd: number; inventoryUsd: number }; gapsBeforeTimers?: boolean;
   } = {}) {
@@ -51,10 +53,10 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
   const inventoryBudget = budget ? usdToQuoteLots(budget.inventoryUsd) * scale : undefined;
   const openCapacity = (order: OrderIntent) => {
     const cap = inventoryBudget === undefined ? inventoryCap : min(inventoryCap, inventoryBudget / order.limitPriceQuoteLotsPerSol);
-    return max(0n, order.side === 'buy' ? cap - position : cap + position);
+    return max(0n, order.side === 'buy' ? cap - journal.position : cap + journal.position);
   };
   const strategy = makerQuoter(tick, BigInt(policy.quoteBaseLots), inventoryCap, budget && { ...budget, baseLotsDecimals: rules.baseLotsDecimals });
-  const paperPilot = policy.version === paperPilotPolicy.version;
+  const paperPilot = policy.version !== makerPolicy.version;
   if (paperPilot && (rules.symbol !== 'SOL' || rules.baseLotsDecimals !== 2)) {
     throw new Error('The legacy paper pilot needs one SOL base lot to equal 0.01 SOL.');
   }
@@ -68,7 +70,7 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
   let lastAt = 0;
   let feedAt: number | undefined;
   let lastDecisionAt = -Infinity;
-  let position = 0n;
+  const journal = createOrderJournal();
   let peakPosition = 0n;
   let quoteId = 0;
   let publicPrints = 0;
@@ -96,8 +98,13 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
     pending = undefined;
   }
 
+  function observe(event: Exclude<QuoteLifecycleEvent, MakerOrderIntent>) {
+    recordPaperOrderEvent(journal, event, lifecycle.length);
+    lifecycle.push(event);
+  }
+
   function endOrder(at: number, order: IdentifiedIntent, reason: string) {
-    lifecycle.push({ kind: 'paper-ended', at, clientOrderId: order.clientOrderId, reason });
+    observe({ kind: 'paper-ended', at, clientOrderId: order.clientOrderId, reason });
   }
 
   function activate(at: number, orders: IdentifiedIntent[]) {
@@ -126,9 +133,9 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
       const ahead = displayed && queueModel !== 'zero-queue' ? baseUnitsToBaseLotsWithMarketParams(displayed[1], rules) : 0n;
       const remaining = min(openCapacity(order), order.baseLots);
       if (remaining <= 0n) { endOrder(at, order, 'inventory-limit'); continue; }
-      const quote = { id: ++quoteId, acceptedAt: at, order, ahead, remaining };
+      const quote = { id: ++quoteId, acceptedAt: at, order, ahead };
       quotes.set(side, quote);
-      lifecycle.push({ kind: 'paper-accepted', at, clientOrderId: order.clientOrderId, paperQuoteId: quote.id, acceptedBaseLots: String(remaining) });
+      observe({ kind: 'paper-accepted', at, clientOrderId: order.clientOrderId, paperQuoteId: quote.id, acceptedBaseLots: String(remaining) });
       accepted.push({ ...summarizeOrder({ ...order, baseLots: remaining }), id: quote.id, aheadBaseLots: String(ahead) });
     }
     decisions.push({ at, action: 'paper-activation', bookSlot: book.slot, bookAgeMs: at - latestBook!.at, replaced, accepted, rejected });
@@ -166,7 +173,10 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
     if (through) throughPrints++;
     else atPricePrints++;
     const before = quote.ahead;
-    const capacity = min(quote.remaining, openCapacity(quote.order));
+    const state = journal.order(quote.order.clientOrderId);
+    if (!state || state.status !== 'open') throw new Error('Resting paper quote has no open journal order.');
+    const remaining = BigInt(state.acceptedBaseLots) - BigInt(state.filledBaseLots);
+    const capacity = min(remaining, openCapacity(quote.order));
     const zeroAhead = min(capacity, lots);
     const { filled, ahead } = queueModel === 'trade-through' && !through ? { filled: 0n, ahead: before } :
       makerQueueFill(lots, before, capacity, through);
@@ -175,18 +185,16 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
     noQueueLots += zeroAhead;
     modeledLots += filled;
     if (filled > 0n) {
-      lifecycle.push({ kind: 'paper-fill', at, clientOrderId: quote.order.clientOrderId, signature: trade.signature,
+      observe({ kind: 'paper-fill', at, clientOrderId: quote.order.clientOrderId, signature: trade.signature,
         filledBaseLots: String(filled) });
       modeledFills++;
-      quote.remaining -= filled;
-      position += side === 'buy' ? filled : -filled;
-      peakPosition = max(peakPosition, max(position, -position));
-      if (quote.remaining === 0n) { quotes.delete(side); endOrder(at, quote.order, 'filled'); }
+      peakPosition = max(peakPosition, max(journal.position, -journal.position));
+      if (filled === remaining) { quotes.delete(side); endOrder(at, quote.order, 'filled'); }
     }
     observed.push({ at, eventAt: trade.eventAt, signature: trade.signature, paperQuoteId: quote.id, side,
       observedPriceQuoteLotsPerSol: String(price), paperPriceQuoteLotsPerSol: String(limit), relation: through ? 'through' : 'at-price',
       publicBaseLots: String(lots), queueAheadBeforeBaseLots: String(before), zeroAheadCandidateBaseLots: String(zeroAhead),
-      modeledFillBaseLots: String(filled), inventoryBaseLots: String(position) });
+      modeledFillBaseLots: String(filled), inventoryBaseLots: String(journal.position) });
   }
 
   function ingest(event: MakerEvent) {
@@ -226,27 +234,28 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
         latestBook = undefined;
         withdraw(at, 'one-sided-or-locked-book');
       } else if (at >= quoteNotBefore && fresh(at) && !pending && at - lastDecisionAt >= policy.refreshMs && (!paperPilot || lastDecisionAt === -Infinity)) {
-        const orders = strategy.decide(event.book, position).map(order => ({ ...order,
-          clientOrderId: clientOrderId(namespace, at, event.book.slot, order.side),
-          ...(paperPilot && { lastValidSlot: event.book.slot + policy.orderLifetimeSlots }) }));
+        const intents = decideMakerOrders(strategy, journal, event.book, namespace, at);
+        const orders: IdentifiedIntent[] = intents.map(intent => ({ side: intent.side, policy: 'post-only',
+          limitPriceQuoteLotsPerSol: BigInt(intent.limitPriceQuoteLotsPerSol), baseLots: BigInt(intent.requestedBaseLots),
+          clientOrderId: intent.clientOrderId, ...(paperPilot && { lastValidSlot: event.book.slot + policy.orderLifetimeSlots }) }));
         if (paperPilot && (orders.length !== 2 || orders.some(order =>
           order.baseLots * order.limitPriceQuoteLotsPerSol > usdToQuoteLots(policy.maxQuoteNotionalUsdc) * scale))) return;
-        for (const order of orders) lifecycle.push({ kind: 'intent', at, clientOrderId: order.clientOrderId, side: order.side,
-          limitPriceQuoteLotsPerSol: String(order.limitPriceQuoteLotsPerSol), requestedBaseLots: String(order.baseLots) });
+        recordMakerIntents(journal, intents);
+        lifecycle.push(...intents);
         lastDecisionAt = at;
         pending = { at: at + policy.orderLatencyMs, orders };
-        decisions.push({ at, action: 'quote-intents', arrivalAt: pending.at, bookSlot: event.book.slot, positionBaseLots: String(position),
+        decisions.push({ at, action: 'quote-intents', arrivalAt: pending.at, bookSlot: event.book.slot, positionBaseLots: String(journal.position),
           orders: orders.map(summarizeOrder) });
       }
     }
   }
 
-  return { ingest, lifecycleSince: (offset: number) => lifecycle.slice(offset), finish() {
+  return { ingest, orderState: journal.snapshot, lifecycleSince: (offset: number) => lifecycle.slice(offset), finish() {
     if (!ended) throw new Error('The shadow input has no end marker.');
     return { decisions, observed, lifecycle, stats: { quoteActivations: quoteId, publicPrints, repeatedPrints, unsupportedPrints,
       atPricePrints, throughPrints, ambiguousTiming, modeledFills, eligiblePrintBaseLots: String(eligiblePrintLots),
       zeroAheadCandidateBaseLots: String(noQueueLots), modeledFillBaseLots: String(modeledLots),
-      queueModelDifferenceBaseLots: String(noQueueLots - modeledLots), endingInventoryBaseLots: String(position),
+      queueModelDifferenceBaseLots: String(noQueueLots - modeledLots), endingInventoryBaseLots: String(journal.position),
       maxAbsoluteInventoryBaseLots: String(peakPosition), baseLotsPerSol: String(scale) } };
   } };
 }

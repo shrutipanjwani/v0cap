@@ -4,8 +4,8 @@ import type { PhoenixMarketUnits, PhoenixPrint } from './market.ts';
 const min = (a: bigint, b: bigint) => a < b ? a : b;
 const max = (a: bigint, b: bigint) => a > b ? a : b;
 
-export function makerPublicPrint(trade: PhoenixPrint, rules: PhoenixMarketUnits, tick: bigint) {
-  if (!['PlaceMarketOrder', 'PlaceLimitOrder'].includes(trade.instruction)) return;
+export function makerPublicPrint(trade: PhoenixPrint, rules: PhoenixMarketUnits, tick: bigint, includeUncross = false) {
+  if (!['PlaceMarketOrder', 'PlaceLimitOrder'].includes(trade.instruction) && !(includeUncross && trade.instruction === 'UncrossCrank')) return;
   const lots = baseUnitsToBaseLotsWithMarketParams(Math.abs(trade.takerBase), rules);
   if (lots <= 0n) return;
   const priceNumerator = usdToQuoteLots(Math.abs(trade.takerQuote)) * 10n ** BigInt(rules.baseLotsDecimals);

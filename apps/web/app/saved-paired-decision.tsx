@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { decisionsDiverge, labVariantRef, remainingLabExposure } from '@market-reps/arena-contract';
 import type { LabReport, PairedDecision as Pair, ThesisVariant } from '@market-reps/arena-contract';
+import DecisionTraceViewer from './decision-trace';
 import PairedDecision from './paired-decision';
 
 export default function SavedPairedDecision({ report, variants, endpoint, token, roundId, notionalUsd, index, selectWindow, action }: {
@@ -18,6 +19,7 @@ export default function SavedPairedDecision({ report, variants, endpoint, token,
   action?: ReactNode;
 }) {
   const [left, setLeft] = useState(0);
+  const [traceSide, setTraceSide] = useState(0);
   const [right, setRight] = useState(1);
   const [retry, setRetry] = useState(0);
   const [state, setState] = useState<{ url: string; pair?: Pair; error?: string }>();
@@ -72,5 +74,17 @@ export default function SavedPairedDecision({ report, variants, endpoint, token,
         setState(undefined);
         setRetry(count => count + 1);
       }}>Retry paired evidence</button></div> : <p role="status" className="thesis-note">Loading paired evidence…</p>}
+    {roundId && current?.pair && (() => {
+      const sides = current.pair.sides.filter(side => side.variant.draft.kind === 'momentum');
+      const side = sides[traceSide] ?? sides[0];
+      if (!side) return null;
+      const tracePath = endpoint + '/rounds/' + encodeURIComponent(roundId) + '/decision-trace?' +
+        new URLSearchParams({ reference: labVariantRef(side.variant.draft), commitment: report.commitment, windowStartAt: String(window.startAt) });
+      return <div className="saved-trace">
+        <label>Trace strategy <select value={sides.indexOf(side)} onChange={event => setTraceSide(Number(event.target.value))}>
+          {sides.map((item, i) => <option key={labVariantRef(item.variant.draft)} value={i}>{item.variant.name}</option>)}</select></label>
+        <DecisionTraceViewer key={tracePath} path={tracePath} token={token} anchor={side.decisionSignal?.at ?? current.pair.at ?? undefined} />
+      </div>;
+    })()}
   </section>;
 }

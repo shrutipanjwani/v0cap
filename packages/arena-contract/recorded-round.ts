@@ -80,3 +80,32 @@ export type RecordedRound = {
   variants: { name: string; netPnlUsd: number | null; drawdownUsd: number | null; fills: number; closed: number; cumulativeUsd: number[] }[];
   comparisons: PairedDecision[];
 };
+
+export type SignalTrace = {
+  protocol: 'phoenix-decision-trace-v1';
+  market: string;
+  tapeId: string;
+  commitment: string;
+  ledgerId: string;
+  ruleFingerprint: string;
+  reference: string;
+  graphHash: string;
+  baseSymbol: string;
+  baseLotsPerUnit: string;
+  quoteLotsPerUsd: string;
+  rules: { name: string; unit: SignalReading['unit']; operator: SignalReading['operator']; threshold: number }[];
+  books: Record<number, DecisionBook>;
+  frames: {
+    sequence: number;
+    receivedAt: number;
+    kind: string;
+    bookSequence: number | null;
+    sampledAt: number | null;
+    before: (number | null)[];
+    after: (number | null)[];
+    passed: boolean | null;
+    action: string | null;
+    intent: { orderId: number; decisionAt: number; arrivalAt: number; terms?: { requestedBaseLots: string; limitPriceQuoteLotsPerUnit: string } } | null;
+  }[];
+  scheduledExits: { orderId: number; decisionAt: number; arrivalAt: number }[];
+};

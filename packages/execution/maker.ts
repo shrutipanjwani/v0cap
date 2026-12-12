@@ -67,7 +67,7 @@ async function finish(destination: string, input: string, lock: MakerLock, run: 
   ]);
   await write(join(destination, makerLifecycleReceipt), document(lifecycleReceipt));
   await write(join(destination, 'receipt.json'), document(receipt));
-  if (lock.policy.version === paperPilotPolicy.version) {
+  if (lock.policy.version !== makerPolicy.version) {
     const quotes = paperQuoteOutcomes(lifecycle);
     const tape = input.trimEnd();
     const last = JSON.parse(tape.slice(tape.lastIndexOf('\n') + 1));

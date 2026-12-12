@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { BOOK_TAPE_FORMAT, BOOK_TAPE_MARKET, readBookTape } from './phoenix/tape.ts';
 import { makerLifecycleProtocol, makerLifecycleReceipt, paperQuoteOutcomes, sha256 } from './index.ts';
-import { createMakerShadow, paperPilotPolicy, parseMakerEvent, readMakerLock } from './phoenix/index.ts';
+import { createMakerShadow, makerPolicy, parseMakerEvent, readMakerLock } from './phoenix/index.ts';
 import type { MakerEvent, MakerQueueModel } from './phoenix/index.ts';
 import { document, ndjson } from './artifacts.ts';
 
@@ -23,7 +23,7 @@ try {
   const pairedReceipt = JSON.parse(pairedReceiptRaw);
   const inputSha256 = sha256(input);
   const lockSha256 = sha256(lockRaw);
-  if (policy.version !== paperPilotPolicy.version || sourceReceipt.policySha256 !== lockSha256 ||
+  if (policy.version === makerPolicy.version || sourceReceipt.policySha256 !== lockSha256 ||
       sourceReceipt.inputSha256 !== inputSha256 || pairedReceipt.inputSha256 !== inputSha256 ||
       pairedReceipt.protocol !== makerLifecycleProtocol || pairedReceipt.decisionSha256 !== sourceReceipt.decisionSha256) {
     throw new Error('The queue study needs a completed, sealed paper capture with the locked pilot rules.');

@@ -4,9 +4,12 @@ export const makerPolicy = {
   quoteBaseLots: '100', maxInventoryBaseLots: '300', halfSpreadTicks: '1', maxInventorySkewTicks: '2',
 } as const;
 
-export const pilotLimits = { quoteBaseLots: '5', maxInventoryBaseLots: '5', maxQuoteNotionalUsdc: '10',
+export const pilotLimits = { quoteBaseLots: '1', maxInventoryBaseLots: '1', maxQuoteNotionalUsdc: '10',
   maxNetworkFeeLamports: '10000', orderLifetimeSlots: 90, maxApprovalMs: 28_000, observationMs: 150_000 } as const;
 
-export const paperPilotPolicy = { ...makerPolicy, version: 'phoenix-sol-maker-paper-pilot-v1',
-  quoteBaseLots: pilotLimits.quoteBaseLots, maxInventoryBaseLots: pilotLimits.maxInventoryBaseLots,
+export const legacyPaperPilotPolicy = { ...makerPolicy, version: 'phoenix-sol-maker-paper-pilot-v1',
+  quoteBaseLots: '5', maxInventoryBaseLots: '5',
   maxQuoteNotionalUsdc: pilotLimits.maxQuoteNotionalUsdc, orderLifetimeSlots: pilotLimits.orderLifetimeSlots } as const;
+
+export const paperPilotPolicy = { ...legacyPaperPilotPolicy, version: 'phoenix-sol-maker-paper-pilot-v2',
+  quoteBaseLots: pilotLimits.quoteBaseLots, maxInventoryBaseLots: pilotLimits.maxInventoryBaseLots } as const;

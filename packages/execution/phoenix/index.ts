@@ -1,3 +1,4 @@
+export { entryDepthPercent, phoenixMetric } from './metrics.ts';
 export * from './displayed-fill.ts';
 export { readPublishedFunding, reconcilePhoenixFundingPoint } from './funding.ts';
 export { bidDepthSharePct, midpointReturnBps } from './directional-signals.ts';
@@ -13,3 +14,5 @@ export type { PaperEvent, PaperPacket, PaperStreamLock } from './paper-loop.ts';
 export * from './quoter.ts';
 export { replayCappedSlices } from './sliced-order.ts';
 export { measurePerpFlow, normalizePhoenixFill } from './trades.ts';
+export { decideMakerOrders, recordMakerIntents } from './maker-orders.ts';
+export type { MakerOrderIntent } from './maker-orders.ts';

@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Signature } from '@solana/kit';
 import { document } from '@market-reps/execution';
 
-type Kind = 'place' | 'cancel';
+type Kind = 'place' | 'cancel' | `close:${number}`;
 export type PilotDispatchState = 'observed' | 'rpc-accepted' | 'awaiting-rpc' | 'approval-expired' | 'blockhash-expired' | 'risk-blocked';
 export type PilotDispatch<T> = { signature: Signature; signed: string; lastValidBlockHeight: string; expiresAt: number; data: T };
 type Observation = { slot: bigint; confirmationStatus: 'processed' | 'confirmed' | 'finalized' | null; err: unknown };

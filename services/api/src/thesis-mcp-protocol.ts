@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { arenaMarkets, describeLabRule, labMetrics, labSignals, labVariantRef, summarizeLabExecution } from '@market-reps/arena-contract';
+import { isArenaMarket, describeLabRule, labMetrics, labSignals, labVariantRef, summarizeLabExecution } from '@market-reps/arena-contract';
 import type { LabReport, Thesis } from '@market-reps/arena-contract';
 
 type ThesisApi = <T>(path?: string, body?: unknown) => Promise<T>;
@@ -14,7 +14,7 @@ const tools = [
   { name: 'get_phoenix_execution_skill', description: 'Read the v0cap Phoenix execution guide before proposing or reviewing Phoenix perp strategies, paper fills, and funding evidence.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
   { name: 'get_phoenix_features', description: 'Read the recorded evidence for the saved thesis market, supported entry rules, and versioned metric catalog with units and allowed lookbacks.',
-    inputSchema: { type: 'object', properties: { symbol: { enum: arenaMarkets }, window: { const: 'recorded' }, roundId },
+    inputSchema: { type: 'object', properties: { symbol: { type: 'string', description: 'The exact Phoenix market ID of this thesis.' }, window: { const: 'recorded' }, roundId },
       required: ['window'], additionalProperties: false } },
   { name: 'inspect_phoenix_metrics', description: 'Check coverage and sampled quantiles for candidate metrics at the saved size on the research tape. Use this for draft design before an independent forward trial.',
     inputSchema: { type: 'object', properties: {
@@ -57,7 +57,7 @@ async function call(api: ThesisApi, name: unknown, args: Record<string, unknown>
       return readFile(new URL(import.meta.resolve('@market-reps/execution/phoenix-skill')), 'utf8');
     case 'get_selected_evidence': return api('/selected-evidence');
     case 'get_phoenix_features':
-      if (args.window !== 'recorded' || (args.symbol !== undefined && !arenaMarkets.some(market => market === args.symbol))) {
+      if (args.window !== 'recorded' || (args.symbol !== undefined && !isArenaMarket(args.symbol))) {
         throw new Error('Use the recorded window for the thesis market.');
       }
       if (args.roundId !== undefined && typeof args.roundId !== 'string') throw new Error('Choose a completed round ID.');

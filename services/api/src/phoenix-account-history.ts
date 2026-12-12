@@ -1,5 +1,6 @@
 import { QUOTE_LOTS_PER_USD } from '@ellipsis-labs/rise';
 import { isAddress } from '@solana/kit';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { QuoteLifecycleEvent } from '@market-reps/execution';
 import { accountProtocol, parseAccountEvidence } from './phoenix-order-reconciliation.ts';
 
@@ -48,7 +49,7 @@ function pageBody(body: string) {
     return context.source;
   }));
   if (!Array.isArray(decoded.data) || typeof decoded.hasMore !== 'boolean' ||
-      (decoded.nextCursor !== null && (typeof decoded.nextCursor !== 'string' || !decoded.nextCursor)) ||
+      (decoded.nextCursor != null && (typeof decoded.nextCursor !== 'string' || !decoded.nextCursor)) ||
       (decoded.hasMore && (!decoded.nextCursor || !decoded.data.length))) throw new Error('Invalid Phoenix history pagination.');
   return { rows: decoded.data.map(object), next: decoded.hasMore ? decoded.nextCursor as string : null };
 }
@@ -61,6 +62,20 @@ function pastWindow(rows: Row[], scope: TapeScope, kind: 'orders' | 'trades') {
     if (!sortTime) return false;
     return BigInt(sortTime[1]) < BigInt(start) * 1000n;
   });
+}
+
+async function historyPage(url: string, endpoint: string) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(12_000) });
+    if (response.ok) return response.text();
+    await response.body?.cancel();
+    const retry = response.headers.get('retry-after');
+    const wait = retry === null ? 3000 : /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+    if (response.status !== 429 || attempt >= 2 || !Number.isFinite(wait) || wait > 10_000) {
+      throw new Error('Phoenix ' + endpoint + ' returned HTTP ' + response.status + '.');
+    }
+    await delay(Math.max(1000, wait));
+  }
 }
 
 export async function capturePhoenixAccountHistory(tape: TapeScope, account: Account): Promise<Recording> {
@@ -76,10 +91,7 @@ export async function capturePhoenixAccountHistory(tape: TapeScope, account: Acc
         query.set('subaccount_index', String(scope.subaccountIndex));
       }
       if (cursor) query.set('cursor', cursor);
-      const response = await fetch(origin + '/v1/traders/' + scope.trader + '/' + endpoint + '?' + query,
-        { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(12_000) });
-      if (!response.ok) throw new Error('Phoenix ' + endpoint + ' returned HTTP ' + response.status + '.');
-      const body = await response.text();
+      const body = await historyPage(origin + '/v1/traders/' + scope.trader + '/' + endpoint + '?' + query, endpoint);
       pages.push({ cursor, receivedAt: Date.now(), body });
       const { rows, next } = pageBody(body);
       if (!next || pastWindow(rows, scope, endpoint === 'orders_v2' ? 'orders' : 'trades')) return pages;
@@ -110,9 +122,15 @@ function recordedRows(pages: Page[], scope: TapeScope, kind: 'orders' | 'trades'
   return result;
 }
 
-function fromHexId(value: unknown) {
+function fromHexId(value: unknown, legacyFixtureIds: ReadonlyMap<string, Intent> | undefined) {
   if (typeof value !== 'string' || !/^(?:0x)?[0-9a-fA-F]{32}$/.test(value)) return null;
-  return String(BigInt('0x' + value.replace(/^0x/, '')));
+  const hex = value.replace(/^0x/, '');
+  const id = String(BigInt('0x' + Buffer.from(hex, 'hex').reverse().toString('hex')));
+  if (legacyFixtureIds && !legacyFixtureIds.has(id)) {
+    const legacy = String(BigInt('0x' + hex));
+    if (legacyFixtureIds.has(legacy)) return legacy;
+  }
+  return id;
 }
 
 function sequence(value: unknown) {
@@ -135,6 +153,14 @@ function side(value: unknown) {
   if (value === 'buy' || value === 'bid') return 'buy';
   if (value === 'sell' || value === 'ask') return 'sell';
   throw new Error('Invalid Phoenix order side.');
+}
+
+function fillPriceMatches(value: unknown, acknowledged: bigint) {
+  if (typeof value !== 'string' || !/^\d{1,24}(\.\d{1,24})?$/.test(value) || acknowledged <= 0n) return false;
+  const [whole, fraction = ''] = value.split('.');
+  const divisor = 10n ** BigInt(fraction.length);
+  const error = (BigInt(whole + fraction) * QUOTE_LOTS_PER_USD - acknowledged * divisor) * 1_000_000n;
+  return error >= -divisor && error <= divisor;
 }
 
 function cursor(row: Row, eventIndex: unknown = row.eventIndex) {
@@ -177,8 +203,8 @@ export function importPhoenixAccountHistory(value: unknown, tape: TapeScope, lif
     if (indexedAt < Math.floor(scope.startAt / 1000) * 1000 || indexedAt > scope.endAt) continue;
     const intended = object(row.intended);
     const placed = row.placedOrder === null ? null : object(row.placedOrder);
-    const intendedId = fromHexId(intended.clientOrderId);
-    const placedId = fromHexId(placed?.clientOrderId);
+    const intendedId = fromHexId(intended.clientOrderId, fixture ? intents : undefined);
+    const placedId = fromHexId(placed?.clientOrderId, fixture ? intents : undefined);
     const id = placedId ?? intendedId;
     const intent = id ? intents.get(id) : undefined;
     if (!intent) {
@@ -202,7 +228,9 @@ export function importPhoenixAccountHistory(value: unknown, tape: TapeScope, lif
         venueAt > scope.endAt || indexedAt < Math.floor(intent.at / 1000) * 1000 || indexedAt > scope.endAt) {
       throw new Error('Phoenix history acknowledgment conflicts with its locked quote intent.');
     }
-    const identity = { orderSequenceNumber, side: intent.side, limitPriceQuoteLotsPerSol: String(limitPrice) };
+    const sequenceBits = BigInt(orderSequenceNumber);
+    const bookSequence = intent.side === 'buy' && sequenceBits < (1n << 63n) ? BigInt.asUintN(64, ~sequenceBits) : sequenceBits;
+    const identity = { orderSequenceNumber: String(bookSequence), side: intent.side, limitPriceQuoteLotsPerSol: String(limitPrice) };
     const placement = cursor(row, placed.eventIndex);
     const ack = { kind: 'ack', clientOrderId, ...identity, ...placement, signature: null, receivedAt, venueAt, acceptedBaseLots: String(accepted) };
     const fills = (tradesBySequence.get(orderSequenceNumber) ?? []).map(entry => ({ ...entry, cursor: cursor(entry.row) }))
@@ -224,7 +252,7 @@ export function importPhoenixAccountHistory(value: unknown, tape: TapeScope, lif
       const delta = lots(trade.baseLotsDelta, scale);
       const filled = intent.side === 'buy' ? delta : -delta;
       if (byCursor(entry.cursor, placement) <= 0 || fillAt < venueAt || filled <= 0n || filled > remaining ||
-          lots(trade.price, QUOTE_LOTS_PER_USD) !== limitPrice ||
+          !fillPriceMatches(trade.price, limitPrice) ||
           lots(trade.baseLotsAfter, scale) - lots(trade.baseLotsBefore, scale) !== delta) {
         throw new Error('Phoenix maker fill conflicts with its acknowledged quote.');
       }

@@ -9,6 +9,7 @@ const maxAgeMs = 1_000;
 const maxPriceSlotLag = 2;
 type PricePair = { slot: number; slotIndex: number; oracleSlot: number; markSlot: number; eventAt: number; mark: number; index: number };
 type Observation = { kind: 'prices'; receivedAt: number } & PricePair;
+export type PhoenixBasisFrame = Observation | Marker;
 type Marker = { kind: 'gap' | 'end'; receivedAt: number };
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const price = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -58,12 +59,14 @@ function connect(symbol: string, signal: AbortSignal, receive: (pair: PricePair 
   });
 }
 
-export async function capturePhoenixBasis(file: string, durationMs: number, external: AbortSignal, symbol = 'SOL') {
+export async function capturePhoenixBasis(file: string, durationMs: number, external: AbortSignal, symbol = 'SOL', onFrame?: (frame: PhoenixBasisFrame) => void) {
   const handle = openSync(file, 'wx', 0o600);
   const startedAt = Date.now();
   const signal = AbortSignal.any([external, AbortSignal.timeout(durationMs)]);
-  const write = (row: Observation | Marker | { kind: 'header'; format: string; source: string; startedAt: number; symbol?: string }) =>
+  const write = (row: Observation | Marker | { kind: 'header'; format: string; source: string; startedAt: number; symbol?: string }) => {
     appendFileSync(handle, JSON.stringify(row) + '\n');
+    if (row.kind !== 'header') onFrame?.(row);
+  };
   let frames = 0;
   let last: PricePair | undefined;
   let gapped = false;
@@ -122,19 +125,24 @@ export async function loadPhoenixBasis(file: string, symbol = 'SOL') {
   const frames = rows.filter(row => row.kind === 'prices').length;
   function at(asOf: number) {
     if (asOf > end!.receivedAt) return;
-    let low = 0;
-    let high = rows.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (rows[mid].receivedAt < asOf) low = mid + 1;
-      else high = mid;
-    }
-    const row = rows[low - 1] as Observation | Marker | undefined;
-    if (!row || row.kind !== 'prices' || asOf - row.receivedAt > maxAgeMs ||
-        row.eventAt > row.receivedAt || asOf - row.eventAt >= maxAgeMs + 1_000 ||
-        row.markSlot > row.slot || row.oracleSlot > row.slot ||
-        row.slot - row.markSlot > maxPriceSlotLag || row.slot - row.oracleSlot > maxPriceSlotLag) return;
-    return row;
+    return basisAt(rows, asOf);
   }
   return { raw, frames, startedAt: header.startedAt as number, at };
+}
+
+export function basisAt(rows: readonly PhoenixBasisFrame[], asOf: number) {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (rows[mid].receivedAt < asOf) low = mid + 1;
+    else high = mid;
+  }
+  const row = rows[low - 1];
+
+  if (!row || row.kind !== 'prices' || row.receivedAt >= asOf || asOf - row.receivedAt > maxAgeMs ||
+    row.eventAt > row.receivedAt || asOf - row.eventAt >= maxAgeMs + 1_000 ||
+    row.markSlot > row.slot || row.oracleSlot > row.slot ||
+    row.slot - row.markSlot > maxPriceSlotLag || row.slot - row.oracleSlot > maxPriceSlotLag) return;
+  return row;
 }

@@ -1,8 +1,9 @@
+import { capturePhoenixBasis } from './phoenix-basis.ts';
 import { randomUUID } from 'node:crypto';
 import { link, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ThesisTrial } from '@market-reps/arena-contract';
+import type { CrossVenuePerpContext, ThesisTrial } from '@market-reps/arena-contract';
 import { document, sha256 } from '@market-reps/execution';
 import { readPublishedFunding } from '@market-reps/execution/phoenix';
 import { capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
@@ -85,10 +86,28 @@ async function capture(run: Run, lock: DirectionalShadowLock, folder: string, re
   }
 
   let complete = false;
+  const metrics = new Set(lock.protocol === 'v0cap-phoenix-directional-paper-v2'
+    ? lock.signalGraph.nodes.flatMap(node => node.op === 'recorded-metric' ? [node.metric] : []) : []);
+  const flow = metrics.has('taker_buy_share_pct') || metrics.has('taker_volume_usd');
+  const suffix = resumed ? '-resume-' + run.saved : '';
+  if (metrics.has('cross_venue_basis_range_bps') && !run.packets().some(packet => packet.event.kind === 'cross-venue-context')) {
+    const path = process.env.V0CAP_SHARED_PERP_CONTEXT;
+    if (path) {
+      const context = JSON.parse(await readFile(path, 'utf8')) as CrossVenuePerpContext & { market?: string };
+      if (context.source !== 'CoinGecko' || !Number.isSafeInteger(context.receivedAt) || context.receivedAt > Date.now() ||
+          (context.market ?? 'SOL-PERP') !== rules.symbol + '-PERP' ||
+          (context.status !== 'unavailable' && (context.status !== 'available' || !Array.isArray(context.venues)))) throw new Error('Invalid shared CoinGecko snapshot.');
+      record({ kind: 'cross-venue-context', market: rules.symbol + '-PERP', context });
+    }
+  }
+  const basis = metrics.has('mark_to_index_basis_bps') && capturePhoenixBasis(join(folder, 'basis' + suffix + '.ndjson'),
+    Math.max(1, lock.throughAt - Date.now()), stop.signal, rules.symbol, frame => {
+      if (frame.receivedAt <= lock.throughAt) record({ kind: 'perp-basis', frame }, frame.receivedAt);
+    }).catch(error => { failure = error; stop.abort(); });
   const timer = setInterval(() => record({ kind: 'timer' }), 250);
   const funding = observeFunding();
   try {
-    await capturePhoenixTape(join(folder, tape), Math.max(1, lock.throughAt - Date.now()), stop.signal, true, undefined,
+    await capturePhoenixTape(join(folder, tape), Math.max(1, lock.throughAt - Date.now()), stop.signal, true, flow ? join(folder, 'flow' + suffix + '.ndjson') : undefined,
       { book(frame) {
         if (frame.receivedAt > lock.throughAt && frame.kind !== 'end') return;
         if (frame.kind === 'book') {
@@ -96,11 +115,13 @@ async function capture(run: Run, lock: DirectionalShadowLock, folder: string, re
           record({ kind, book }, receivedAt);
         } else if (frame.kind === 'gap') record({ kind: 'book-gap' }, frame.receivedAt);
         else complete = frame.reason === 'duration';
-      }, fills() {} }, rules.symbol);
+      }, fills(frame) {
+        if (frame.receivedAt <= lock.throughAt) record({ kind: 'perp-flow', frame }, frame.receivedAt);
+      } }, rules.symbol);
   } finally {
     clearInterval(timer);
     stop.abort();
-    await funding;
+    await Promise.all([funding, basis]);
   }
   if (failure) throw failure;
   if (!complete) throw new Error('Phoenix capture was interrupted. Resume from the saved directional run.');

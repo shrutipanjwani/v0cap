@@ -1,7 +1,7 @@
 {
   "name": "market-reps",
   "private": true,
-  "workspaces": ["apps/web", "services/api", "packages/arena-contract", "packages/execution"],
+  "workspaces": ["apps/web", "services/api", "packages/arena-contract", "packages/execution", "packages/sdk"],
   "engines": { "node": ">=22.18.0" },
   "scripts": {
     "dev": "npm run dev --workspace @market-reps/web",
@@ -19,7 +19,13 @@
     "inspect:tape": "node services/api/src/capture-tape.ts --inspect",
     "replay:fills": "node services/api/src/replay-fills.ts",
     "maker": "node packages/execution/maker.ts",
+    "maker:verify-routing": "node services/api/src/verify-maker-routing.ts",
+    "sdk:replay": "./node_modules/.bin/bun packages/sdk/replay.ts",
+    "sdk:lint": "oxlint --config packages/sdk/oxlint.json packages/sdk packages/execution services/api/src/maker-pilot.ts services/api/src/verify-maker-routing.ts",
+    "sdk:pack": "cd packages/sdk && ../../node_modules/.bin/bun pm pack --destination ../../.market-reps/sdk",
     "maker:audit": "node services/api/src/maker-fill-audit.ts",
+    "maker:shadow-calibration": "node services/api/src/maker-shadow-calibration.ts",
+    "maker:pilot-calibration": "node services/api/src/pilot-calibration-replay.ts",
     "maker:reconcile": "node services/api/src/maker-reconcile.ts",
     "maker:study": "node packages/execution/queue-study.ts",
     "maker:pilot": "node --env-file-if-exists=.env services/api/src/maker-pilot.ts",
@@ -29,5 +35,10 @@
     "replay:sealed": "node services/api/src/replay-sealed.ts",
     "replay:strategy": "node services/api/src/replay-strategy.ts",
     "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@interfere/landmines": "0.4.0",
+    "bun": "1.4.5",
+    "oxlint": "1.97.0"
   }
 }

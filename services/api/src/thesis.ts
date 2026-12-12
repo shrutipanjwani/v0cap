@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAddress } from '@solana/kit';
 import { fetchPhoenixMarketRules } from '@market-reps/execution/phoenix/tape';
-import { arenaMarkets, crossVenueBasisMetric, describeLabRule, labMetricCatalogVersion, labMetrics, labRulePayload, labSignals, labVariantRef, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
+import { isArenaMarket, crossVenueBasisMetric, describeLabRule, labMetricCatalogVersion, labMetrics, labRulePayload, labSignals, labVariantRef, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
 import type { ArenaMarket, DevnetReleaseReview, DevnetReleaseTerms, DevnetSettlementReceipt, LabDraft, LabMetricQuery, PaperCampaignLock, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { evaluateCapitalReadiness, hasVerifiedForwardLock, isVerifiedPrivateRound } from './capital-readiness.ts';
@@ -18,6 +18,8 @@ import { openFundingReconciliation } from './funding-reconciliation.ts';
 import { parseLabDraft, parseMetricQueries } from './lab-authoring.ts';
 import { finishCampaignRun, lockPaperCampaign, reviewPaperCampaign, schedulePaperCampaigns } from './paper-campaign.ts';
 import { createPaperRunLedger } from './paper-run-ledger.ts';
+import { phoenixCatalog } from './phoenix-catalog.ts';
+import { tracePaperDecision } from './paper-decision-trace.ts';
 import { recordPerp } from './record-perp.ts';
 import { createPrivacyRingsProbe, devnetGenesis, privacyProgram } from './privacy-rings.ts';
 import { verifiedDevnetSettlement } from './privacy-rehearsal-state.ts';
@@ -44,7 +46,7 @@ function evidenceOrigin(origin: string | undefined) {
 }
 
 function skipLink(origin: string, id: string, market?: ArenaMarket) {
-  return new URL('/workspace?skip=' + id + (market === 'BTC-PERP' ? '&market=BTC-PERP' : '') + '#saved-thesis', origin).href;
+  return new URL('/workspace?skip=' + id + (market && market !== 'SOL-PERP' ? '&market=' + encodeURIComponent(market) : '') + '#saved-thesis', origin).href;
 }
 
 function freezeVariants(variants: Thesis['variants'], market: ArenaMarket): ThesisTrial['variants'] {
@@ -63,6 +65,21 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   const recorded = process.env.MARKET_REPS_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/sol-perp-live-01', import.meta.url));
   const recordedBtc = process.env.MARKET_REPS_BTC_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/btc-perp-live-01', import.meta.url));
   const defaults = parsePerpStrategySpec(JSON.parse(await readFile(new URL('../perp-strategy-example.json', import.meta.url), 'utf8')));
+  function sharedTape(market: ArenaMarket) {
+    if (market === 'SOL-PERP') return recorded;
+    if (market === 'BTC-PERP') return recordedBtc;
+    if (process.env.V0CAP_SHARED_TAPE_DIR) return join(process.env.V0CAP_SHARED_TAPE_DIR, market);
+  }
+  const catalog = phoenixCatalog(async market => {
+    const folder = sharedTape(market);
+    if (!folder) return false;
+    try { await loadStrategyLab(folder, defaults, undefined, market); return true; }
+    catch { return false; }
+  });
+  app.get('/api/phoenix/markets', async (_request, reply) => {
+    try { return await catalog(); }
+    catch { return reply.code(503).send({ error: 'Phoenix market catalog is temporarily unavailable. Retry shortly.' }); }
+  });
   const store = openTheses(directory);
   const captures = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const streams = new Set<() => void>();
@@ -71,6 +88,14 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   const funding = openFundingReconciliation(directory, store, app.log);
   const campaigns = schedulePaperCampaigns(store, app.log, recoverRecording, (record, lock) => launchForward(record, lock, lock.id));
 
+  async function recordingBlocker(market: ArenaMarket, variants: Thesis['variants']) {
+    const listing = await catalog().catch(() => undefined);
+    if (!listing || listing.stale) return 'A fresh Phoenix market catalog is required to start recording.';
+    const instrument = listing.markets.find(row => row.market === market);
+    if (!instrument) return 'This market is no longer listed on Phoenix.';
+    if (instrument.paperBlocker) return instrument.paperBlocker;
+    if (usesCoinGecko(variants) && !instrument.coinGeckoId) return 'This rule needs a CoinGecko derivatives mapping for the selected instrument.';
+  }
   function recoverRecording(record: StoredThesis) {
     const { thesis } = record;
     const trial = thesis.trial;
@@ -100,14 +125,14 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       const round = completed().find(trial => trial.id === roundId);
       return round && join(directory, 'tapes', round.id);
     }
-    const shared = market === 'BTC-PERP' ? recordedBtc : recorded;
-    if (await fileAccess(join(shared, 'phoenix.ndjson')).then(() => true, () => false)) return shared;
+    const shared = sharedTape(market);
+    if (shared && await fileAccess(join(shared, 'phoenix.ndjson')).then(() => true, () => false)) return shared;
     const recent = completed().sort((left, right) => right.lockedAt - left.lockedAt)[0];
     return recent && join(directory, 'tapes', recent.id);
   }
 
   function matchesRelease(thesis: Thesis, reference: Pick<DevnetReleaseTerms, 'trialCommitment' | 'evidenceId' | 'ruleFingerprint'>) {
-    if (thesis.market === 'BTC-PERP') return;
+    if ((thesis.market ?? 'SOL-PERP') !== 'SOL-PERP') return;
     const readiness = assessReadiness(thesis);
     const candidate = readiness.variants.find(variant => variant.ruleFingerprint === reference.ruleFingerprint);
     if (thesis.trial?.commitment !== reference.trialCommitment || readiness.evidenceId !== reference.evidenceId || !candidate) return;
@@ -144,12 +169,17 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       return reply.code(400).send({ error: 'Enter a thesis title and a valid USD order size.' });
     }
     const market = request.body?.market ?? 'SOL-PERP';
-    if (!arenaMarkets.some(value => value === market)) return reply.code(400).send({ error: 'Choose SOL-PERP or BTC-PERP.' });
-    const selected = marketResearchStarters(market as ArenaMarket).find(starter => starter.id === request.body?.starterId);
+    if (!isArenaMarket(market)) return reply.code(400).send({ error: 'Choose a canonical Phoenix instrument.' });
+    const listing = await catalog().catch(() => undefined);
+    if (!listing) return reply.code(503).send({ error: 'Phoenix market catalog is temporarily unavailable.' });
+    const instrument = listing.markets.find(row => row.market === market);
+    if (!instrument) return reply.code(400).send({ error: 'This instrument is absent from the Phoenix catalog.' });
+    if (instrument.paperBlocker && !instrument.sharedReplay) return reply.code(409).send({ error: instrument.paperBlocker });
+    const selected = marketResearchStarters(market).find(starter => starter.id === request.body?.starterId);
     if (request.body?.starterId !== undefined && (!selected || selected.question !== title)) {
       return reply.code(400).send({ error: 'Select a supported starting question or start from your own idea.' });
     }
-    return reply.code(201).send(store.create(title, size, selected?.variants, market as ArenaMarket));
+    return reply.code(201).send(store.create(title, size, selected?.variants, market));
   });
 
   app.get<{ Params: Params }>(root + '/:id', async (request, reply) => authorize(request, reply)?.record.thesis);
@@ -196,6 +226,30 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
 
   const roundsFor = (thesis: Thesis) => store.completedTrials(thesis)
     .filter(isVerifiedPrivateRound).filter(trial => trial.report.market === (thesis.market ?? 'SOL-PERP')).sort((left, right) => right.lockedAt - left.lockedAt);
+
+  app.get<{ Params: Params & { roundId: string }; Querystring: { commitment?: string; reference?: string; windowStartAt?: string } }>(
+    root + '/:id/rounds/:roundId/decision-trace', async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const access = authorize(request, reply, true);
+      if (!access) return;
+      const { thesis } = access.record;
+      const round = roundsFor(thesis).find(row => row.id === request.params.roundId);
+      if (!round) return reply.code(404).send({ error: 'Saved round unavailable.' });
+      const { commitment, reference, windowStartAt } = request.query;
+      if (commitment !== round.commitment) return reply.code(409).send({ error: 'This round has a different lock.' });
+      const variant = round.variants.find(item => labVariantRef(item.draft) === reference);
+      const at = Number(windowStartAt);
+      if (!reference || variant?.draft.kind !== 'momentum' || !round.report.windows.some(row => row.startAt === at)) {
+        return reply.code(400).send({ error: 'Select a saved momentum rule and decision window.' });
+      }
+      const ledger = store.paperRun(thesis.id, round);
+      if (!ledger) return reply.code(409).send({ error: 'This round has no verified paper ledger.' });
+      try { return await tracePaperDecision(join(directory, 'tapes', round.id), round, ledger, reference, at); }
+      catch (error) {
+        request.log.warn({ err: error, roundId: round.id }, 'Decision trace verification failed');
+        return reply.code(409).send({ error: 'The recorded tape could not reproduce this locked decision.' });
+      }
+    });
 
   app.get<{ Params: Params & { roundId: string }; Querystring: { commitment?: string } }>(
     root + '/:id/rounds/:roundId/execution-comparison', async (request, reply) => {
@@ -424,7 +478,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const access = authorize(request, reply, true);
     if (!access) return;
     const { thesis } = access.record;
-    if (thesis.market === 'BTC-PERP') return;
+    if ((thesis.market ?? 'SOL-PERP') !== 'SOL-PERP') return reply.code(409).send({ error: 'This market is paper only.' });
     const readiness = assessReadiness(thesis);
     const candidate = readiness.variants.find(variant => variant.ruleFingerprint === request.body?.ruleFingerprint);
     if (!candidate || request.body?.evidenceId !== readiness.evidenceId) {
@@ -639,6 +693,8 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       return reply.code(400).send({ error: 'includeCoinGecko must be a boolean.' });
     }
     const market = thesis.market ?? 'SOL-PERP';
+    const blocked = await recordingBlocker(market, sourceVariants);
+    if (blocked) return reply.code(409).send({ error: blocked });
     const needsCoinGecko = usesCoinGecko(sourceVariants);
     if (needsCoinGecko && request.body?.includeCoinGecko === false) {
       return reply.code(400).send({ error: 'The cross-venue basis rule requires a shared CoinGecko snapshot.' });
@@ -688,6 +744,8 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
         new Set(variants.map(variant => labVariantRef(variant.draft))).size !== 2) {
       return reply.code(400).send({ error: 'Review exactly two distinct strategy rules for this campaign.' });
     }
+    const blocked = await recordingBlocker(market, variants);
+    if (blocked) return reply.code(409).send({ error: blocked });
     let execution = prior?.execution;
     if (!execution) {
       const marketRules = await fetchPhoenixMarketRules(marketBase(market)).catch(() => undefined);

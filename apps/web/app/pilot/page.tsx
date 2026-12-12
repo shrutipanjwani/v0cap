@@ -73,8 +73,8 @@ export default async function PaperPilotPage() {
     <header><p className="pilot-kicker">Phoenix · SOL-PERP · Paper</p><h1>Maker rehearsal</h1>
       <p>One post-only bid and ask on recorded Phoenix market data. All order outcomes are simulated.</p></header>
     <dl className="pilot-limits">
-      <div><dt>Per quote</dt><dd>0.05 SOL</dd></div>
-      <div><dt>Net inventory cap</dt><dd>±0.05 SOL</dd></div>
+      <div><dt>Current pilot per quote</dt><dd>0.01 SOL</dd></div>
+      <div><dt>Current net inventory cap</dt><dd>±0.01 SOL</dd></div>
       <div><dt>Notional cap</dt><dd>$10 / quote</dd></div>
     </dl>
     {study && (!run || study.endedAt >= run.endedAt) ? <QueueComparison study={study} /> : run ? <section className="pilot-review" aria-labelledby="paper-order-evidence">

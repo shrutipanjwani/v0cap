@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { marketBase, decisionsDiverge, describeLabRule, labMetrics, labRulePayload, labSignals, labVariantRef, remainingLabExposure, starterLabKinds, summarizeLabExecution } from '@market-reps/arena-contract';
-import type { ArenaMarket, LabReport, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import { isArenaMarket, marketBase, decisionsDiverge, describeLabRule, labMetrics, labRulePayload, labSignals, labVariantRef, remainingLabExposure, starterLabKinds, summarizeLabExecution } from '@market-reps/arena-contract';
+import type { ArenaInstrument, ArenaMarket, LabReport, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import CapitalReadinessPanel from './capital-readiness';
 import ExecutionComparison from './execution-comparison';
 import ForwardRoundSummary from './forward-round-summary';
@@ -14,12 +14,12 @@ import ResearchStart, { MarketPicker } from './research-start';
 import SavedPairedDecision from './saved-paired-decision';
 import StrategyLabChart, { labSeriesColor } from './strategy-lab-chart';
 import './research-start.css';
+import { connectionKey } from './thesis-access';
 
 type Connection = { id: string; token: string; seen: number };
 type PinnedSkip = { evidence: SelectedSkip; url: string; expiresAt: number };
 type SkipControls = { roundId?: string; pinned?: SelectedSkip; busy: boolean; pin: (selection: SkipSelection) => void };
 const activeMarketKey = 'v0cap.market.v1';
-const connectionKey = (market: ArenaMarket) => market === 'SOL-PERP' ? 'v0cap.thesis.v1' : 'v0cap.thesis.btc.v1';
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const qty = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
@@ -239,6 +239,19 @@ function RoundChanges({ round, baseline, reviewedId, ledger, baselineLedger }: {
 
 export default function ThesisPanel() {
   const [market, setMarket] = useState<ArenaMarket>('SOL-PERP');
+  const [catalog, setCatalog] = useState<{ markets: ArenaInstrument[]; stale: boolean }>();
+  const [catalogError, setCatalogError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setCatalogError('');
+    request<NonNullable<typeof catalog>>('/api/phoenix/markets', undefined, undefined, controller.signal)
+      .then(setCatalog).catch(cause => { if (!controller.signal.aborted) setCatalogError(cause.message); });
+    return () => controller.abort();
+  }, [attempt]);
+  const instruments = catalog?.markets ?? [];
+  const instrument = instruments.find(item => item.market === market);
+  const catalogStatus = (catalogError || catalog?.stale) && <p role="status">{catalogError || 'Phoenix catalog unavailable. Showing cached instruments.'} <button type="button" onClick={() => setAttempt(n => n + 1)}>Retry</button></p>;
   const [connection, setConnection] = useState<Connection>();
   const [thesis, setThesis] = useState<Thesis>();
   const [seen, setSeen] = useState(0);
@@ -262,8 +275,8 @@ export default function ThesisPanel() {
   useEffect(() => {
     try {
       const query = new URL(window.location.href).searchParams;
-      const selected = query.has('skip') ? query.get('market') : localStorage.getItem(activeMarketKey);
-      const active = selected === 'BTC-PERP' ? 'BTC-PERP' : 'SOL-PERP';
+      const selected = query.has('skip') || query.has('market') ? query.get('market') : localStorage.getItem(activeMarketKey);
+      const active = isArenaMarket(selected) ? selected : 'SOL-PERP';
       setMarket(active);
       const saved = localStorage.getItem(connectionKey(active));
       if (saved) {
@@ -377,14 +390,17 @@ export default function ThesisPanel() {
     try {
       localStorage.setItem(activeMarketKey, next);
       if (connection || localStorage.getItem(connectionKey(next))) window.location.assign(window.location.pathname);
-      else setMarket(next);
+      else {
+        window.history.replaceState(null, '', window.location.pathname + '?market=' + encodeURIComponent(next));
+        setMarket(next);
+      }
     } catch {
       setError('This browser could not save your market selection.');
     }
   }
 
   function startResearch(title: string, notionalUsd: number, starterId?: string) {
-    void act(starterId ? 'Running replay…' : 'Opening workspace…', async () => {
+    void act(!starterId ? 'Opening workspace…' : instrument?.sharedReplay ? 'Running replay…' : 'Locking paper round…', async () => {
       const { thesis: created, token } = await request<{ thesis: Thesis; token: string }>('/api/theses', undefined,
         { title, notionalUsd, starterId, market });
       const owner = { id: created.id, token, seen: created.version };
@@ -393,7 +409,8 @@ export default function ThesisPanel() {
       setSeen(owner.seen);
       localStorage.setItem(connectionKey(market), JSON.stringify(owner));
       if (starterId) {
-        await request(endpoint(created.id) + '/replay', token, {});
+        if (instrument?.sharedReplay) await request(endpoint(created.id) + '/replay', token, {});
+        else await request(endpoint(created.id) + '/forward', token, { durationSeconds: 180, reviewedVersion: created.version });
         const updated = await request<Thesis>(endpoint(created.id), token);
         setThesis(current => current && current.version > updated.version ? current : updated);
       }
@@ -436,7 +453,8 @@ export default function ThesisPanel() {
   if (!connection || !thesis) return <section className="research-start" id="saved-thesis" aria-label="Strategy research">
     {error && <p role="alert" className="research-error">{error}</p>}
     {linkedSkipStatus && <p role="status">{linkedSkipStatus}</p>}
-    {loaded && !connection ? <ResearchStart busy={busy} start={startResearch} market={market} changeMarket={changeMarket} /> : <p role="status">Loading your workspace…</p>}
+    {catalogStatus}
+    {loaded && !connection ? <ResearchStart key={market} instruments={instruments} busy={busy} start={startResearch} market={market} changeMarket={changeMarket} /> : <p role="status">Loading your workspace…</p>}
   </section>;
 
   const thesisEndpoint = endpoint(thesis.id);
@@ -469,9 +487,10 @@ export default function ThesisPanel() {
       <header className="lab-header">
         <div><h2 id="thesis-title">{thesis.title}</h2>
           <p>{thesis.market ?? 'SOL-PERP'} · {usd.format(thesis.notionalUsd)} per paper entry</p></div>
-        <div className="thesis-market-switch"><MarketPicker market={market} changeMarket={changeMarket} disabled={!!busy} />
+        <div className="thesis-market-switch"><MarketPicker instruments={instruments} market={market} changeMarket={changeMarket} disabled={!!busy} />
           <span role="status">{live ? 'Receiving updates' : 'Connecting…'}</span></div>
       </header>
+      {catalogStatus}
       {error && <p role="alert" className="thesis-error">{error}</p>}
       {linkedSkipStatus && <p role="status">{linkedSkipStatus}</p>}
       {linkedSkip && <SkipReceipt evidence={linkedSkip} />}
@@ -532,7 +551,7 @@ export default function ThesisPanel() {
                 ledger={ledger} baselineLedger={baselineLedger} />
             </details>}
             {differsFrom(round) && <p>Current proposals differ from the frozen rules in this round.</p>}
-            {ledger && <FundedRoundEvidence key={rounds.ledger?.evidenceId ?? ledger.evidenceId} evidence={ledger} report={round.report} variants={round.variants} />}
+            {ledger && <FundedRoundEvidence key={rounds.ledger?.evidenceId ?? ledger.evidenceId} traceEndpoint={thesisEndpoint + '/rounds/' + round.id + '/decision-trace'} token={connection.token} evidence={ledger} report={round.report} variants={round.variants} />}
             {ledger && !rounds.funded && <>
               <p>Arena will reconcile Phoenix funding automatically once the settlement history is available. This round then counts toward Capital Readiness.</p>
               {fundingWait?.roundId === round.id && <p role="status">Earliest reconciliation · {localTime(fundingWait.at)}</p>}
@@ -558,7 +577,7 @@ export default function ThesisPanel() {
           </>}
         </section>}
         {!!trial && <CapitalReadinessPanel endpoint={endpoint(thesis.id)} token={connection.token} version={thesis.version} live={live}
-          changedRules={differsFrom(trial)} trialCommitment={trial.commitment} paperOnly={thesis.market === 'BTC-PERP'} />}
+          changedRules={differsFrom(trial)} trialCommitment={trial.commitment} paperOnly={(thesis.market ?? 'SOL-PERP') !== 'SOL-PERP'} />}
         {thesis.replay && <details className="evidence strategy-evidence" open={!trial}>
           <summary>Recorded replay <span aria-hidden="true">+</span></summary>
           <Evidence key={thesis.replay.report.commitment} report={thesis.replay.report} variants={thesis.replay.variants} skip={skipControls}
@@ -627,7 +646,7 @@ export default function ThesisPanel() {
             if (next) setThesis(next);
           })}>Load starter rules</button>}
           {thesis.variants.length >= 2 && <>
-            <button type="button" className="button" disabled={!!busy} onClick={() => void act('Replaying…', async () => {
+            <button type="button" className="button" disabled={!!busy || !(instrument?.sharedReplay || rounds?.history.length || trial?.status === 'complete')} onClick={() => void act('Replaying…', async () => {
               await request(endpoint(thesis.id) + '/replay', connection.token, {});
               setThesis(await request(endpoint(thesis.id), connection.token));
             })}>Replay recorded tape</button>

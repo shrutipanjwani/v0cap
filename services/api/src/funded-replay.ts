@@ -13,7 +13,8 @@ export function encodeSimulatedFill(windowStartedAt: number, leg: DirectionalLeg
     notionalQuoteLots: String(notionalQuoteLots), feeQuoteLots: String(feeQuoteLots), limitPriceQuoteLotsPerSol: String(limitPriceQuoteLotsPerSol) };
 }
 
-export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpStrategySpec, history: FundingHistory, checkpoints = false) {
+export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpStrategySpec, history: FundingHistory, checkpoints = false,
+  onTransition?: (at: number, result: ReturnType<ReturnType<typeof startDirectionalLoop>['ingest']>) => void) {
   if (market.firstAt < history.from || market.firstAt >= market.endedAt || market.endedAt > history.through) {
     throw new Error('The funding interval must cover the replay from its first eligible decision through the last market observation.');
   }
@@ -23,7 +24,11 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
   const windows: FundedRoundWindow[] = [];
   const events = history.events.filter(event => event.at >= market.firstAt);
   const engine = startDirectionalLoop(market.firstAt, { ...execution, entryCutoffAt: market.entryCutoffAt }, market.priceOrder);
-  const dispatch = (event: DirectionalEvent, at: number) => engine.ingest(engine.next(event, at));
+  function dispatch(event: DirectionalEvent, at: number) {
+    const result = engine.ingest(engine.next(event, at));
+    onTransition?.(at, result);
+    return result;
+  }
   let entryIndex = 0;
   let fundingIndex = 0;
   let openCost = 0n;

@@ -80,7 +80,7 @@ export function createOrderJournal() {
     const additions = new Map<string, StoredEvent>();
     for (const event of events) {
       if (!event.orderId || !event.eventId || !Number.isSafeInteger(event.receivedAt) || event.receivedAt <= 0) throw new Error('Invalid order journal event.');
-      const { receivedAt, ...identity } = event;
+      const { receivedAt: _receivedAt, ...identity } = event;
       const content = document(identity);
       const existing = seen.get(event.eventId) ?? additions.get(event.eventId);
       if (existing) {

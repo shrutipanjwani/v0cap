@@ -1,9 +1,13 @@
+import { phoenixLiveFlowAt } from '@market-reps/execution/phoenix/tape';
+import type { PhoenixLiveFillFrame } from '@market-reps/execution/phoenix/tape';
+import { basisAt } from './phoenix-basis.ts';
+import type { PhoenixBasisFrame } from './phoenix-basis.ts';
 import { feeRateToMicro, usdToQuoteLots } from '@ellipsis-labs/rise';
-import type { ThesisTrial } from '@market-reps/arena-contract';
+import type { CrossVenuePerpContext, ThesisTrial } from '@market-reps/arena-contract';
 import { labVariantRef } from '@market-reps/arena-contract';
 import { createOrderedLoop, document, ndjson, sha256, startDirectionalLoop } from '@market-reps/execution';
 import type { DirectionalEvent, DirectionalIntent, DirectionalLeg, DirectionalProposal, OrderJournal } from '@market-reps/execution';
-import { bidDepthNodeId, cappedPrice, compilePhoenixSignalGraph, fillDisplayedDepth, midpoint, midpointNodeId, parseBookSnapshot, visibleDepth } from '@market-reps/execution/phoenix';
+import { entryDepthPercent, phoenixMetric, bidDepthNodeId, cappedPrice, compilePhoenixSignalGraph, fillDisplayedDepth, midpoint, midpointNodeId, parseBookSnapshot, visibleDepth } from '@market-reps/execution/phoenix';
 import type { PhoenixSignalGraph } from '@market-reps/execution/phoenix';
 import type { BookSnapshot } from '@market-reps/execution/phoenix/tape';
 import { hasVerifiedForwardLock } from './capital-readiness.ts';
@@ -13,6 +17,8 @@ import { buildLabSignalGraph } from './lab-signal-graph.ts';
 const legacyProtocol = 'v0cap-phoenix-directional-paper-v1';
 const graphProtocol = 'v0cap-phoenix-directional-paper-v2';
 export type DirectionalShadowInput = { kind: 'book'; book: BookSnapshot } | { kind: 'book-gap' | 'timer' | 'end' } |
+  { kind: 'perp-flow'; frame: PhoenixLiveFillFrame } | { kind: 'perp-basis'; frame: PhoenixBasisFrame } |
+  { kind: 'cross-venue-context'; market: string; context: CrossVenuePerpContext } |
   { kind: 'funding'; effectiveAt: number; rateQuoteLotsPerBaseLot: string } | { kind: 'funding-gap'; reason: string };
 type Source = Pick<ThesisTrial, 'id' | 'lockedAt' | 'endsAt' | 'variants' | 'execution' | 'exitCoverage' | 'commitment' | 'status'>;
 type ShadowFill = { filled: bigint; turnover: bigint; fee: bigint; reason?: string; slot?: number; bookAgeMs?: number };
@@ -30,7 +36,7 @@ function directionalLock(source: Source, startedAt: number, durationMs: number, 
     throw new Error('Use a frozen Phoenix momentum or momentum with bid-depth lock and a 60–900 second paper capture.');
   }
   const signalGraph = buildLabSignalGraph(variants.map(variant => variant.draft));
-  if (!signalGraph) throw new Error('The directional paper graph supports momentum and bid-depth rules.');
+  if (!signalGraph) throw new Error('Select a frozen momentum graph for directional paper capture.');
   const cutoffAt = startedAt + durationMs;
   const clock = { sourceJson: JSON.stringify(frozen), startedAt, cutoffAt, throughAt: cutoffAt + exitTailMs(execution) };
   return protocol === legacyProtocol ? { protocol, ...clock } :
@@ -65,6 +71,9 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
     positionBaseLots: string; paymentQuoteLots: string }[] = [];
   let books = 0;
   let timers = 0;
+  const flowFrames: PhoenixLiveFillFrame[] = [];
+  const basisFrames: PhoenixBasisFrame[] = [];
+  let context: CrossVenuePerpContext | undefined;
   let fundingGaps = 0;
   let endingAt: number | undefined;
 
@@ -143,7 +152,14 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
       books++;
     } else if (event.kind === 'book-gap') frames.push({ at });
     else if (event.kind === 'timer') timers++;
-    else if (event.kind === 'funding-gap') fundingGaps++;
+    else if (event.kind === 'perp-flow' || event.kind === 'perp-basis') {
+      if (!Number.isSafeInteger(event.frame.receivedAt) || event.frame.receivedAt > at) throw new Error('Auxiliary evidence precedes receipt.');
+      if (event.kind === 'perp-flow') flowFrames.push(event.frame);
+      else basisFrames.push(event.frame);
+    } else if (event.kind === 'cross-venue-context') {
+      if (event.market !== execution.market || context || event.context.receivedAt > at) throw new Error('Unexpected CoinGecko snapshot.');
+      context = event.context;
+    } else if (event.kind === 'funding-gap') fundingGaps++;
     else if (event.kind === 'funding') {
       const { effectiveAt, rateQuoteLotsPerBaseLot } = event;
       for (const variant of variants) {
@@ -156,13 +172,19 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
     else throw new Error('Unknown directional tape event.');
     advance(at, true);
     if (event.kind !== 'book' || at < firstSignalAt || at >= lock.cutoffAt) return;
-    const observed = graph.evaluate(event.book, lookback => freshBook(at - lookback)?.book);
+    const prior = (lookback: number) => freshBook(at - lookback)?.book;
+    const observed = graph.evaluate(event.book, prior, query => phoenixMetric(event.book, query, {
+      at, prior, entryDepth: () => entryDepthPercent(execution, event.book, rules), context,
+      basis: () => basisAt(basisFrames, at),
+      flow: ago => phoenixLiveFlowAt(flowFrames, at, ago),
+    }));
     if (lock.protocol === graphProtocol) signals.push({ at, slot: event.book.slot, ...observed });
     const momentum = observed.values[midpointNodeId(4_000)];
     const bidDepth = observed.values[bidDepthNodeId];
-    if (typeof momentum !== 'number' || observed.outputs.some(rule => rule.passes === null)) return;
+    if (typeof momentum !== 'number' || (graphSpec.version === 'v0cap-phoenix-signal-graph-v1' && observed.outputs.some(rule => rule.passes === null))) return;
     const windowAt = firstSignalAt + Math.floor((at - firstSignalAt) / windowMs) * windowMs;
     observed.outputs.forEach((rule, index) => {
+      if (rule.passes === null) return;
       const result = rule.passes ? dispatch(variants[index], { kind: 'market', windowAt }, at) : undefined;
       decisions.push({ at, windowAt, reference: rule.reference, momentumBps: momentum, bidDepthSharePct: typeof bidDepth === 'number' ? bidDepth : undefined,
         action: !rule.base ? 'below-momentum' : rule.blocked ? 'rule-skip' : result?.kind === 'skip' ? result.reason : 'submit-entry' });

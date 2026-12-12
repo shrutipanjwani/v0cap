@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { QUOTE_LOTS_PER_USD } from '@ellipsis-labs/rise';
-import { arenaMarkets, labRulePayload, labVariantRef, marketBase } from '@market-reps/arena-contract';
+import { isArenaMarket, labRulePayload, labVariantRef, marketBase } from '@market-reps/arena-contract';
 import type { ArenaMarket, CapitalReadiness, DevnetSettlementReceipt, FundedRound, LabReport, PrivateRounds, ReadinessCheck, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import { forwardRoundCommitment } from './forward-protocol.ts';
 
@@ -15,7 +15,7 @@ function ruleHash(rule: ThesisTrial['variants'][number], market: ArenaMarket = '
 function cohortKey(trial: ThesisTrial | undefined) {
   if (!trial?.execution || trial.execution.bookMaxAgeMs !== 1_000) return;
   const market = trial.execution.market ?? 'SOL-PERP';
-  if (!arenaMarkets.includes(market) || (trial.execution.market !== undefined &&
+  if (!isArenaMarket(market) || (trial.execution.market !== undefined &&
       trial.execution.marketRules?.symbol !== marketBase(market))) return;
   const hashes = trial.variants.map(rule => ruleHash(rule, market));
   if (new Set(trial.variants.map(rule => labVariantRef(rule.draft))).size !== hashes.length || new Set(hashes).size !== hashes.length) return;
@@ -156,7 +156,7 @@ export function evaluateCapitalReadiness(thesis: Thesis, completed: ThesisTrial[
     sessions: sessions.map(({ trial, report, funded, comparable, windows }) => ({ lockedAt: trial.lockedAt, commitment: trial.commitment, tapeId: report.tapeId,
       comparableWindows: comparable, windows, fundedEvidenceId: funded.evidenceId, runLedgerId: funded.runLedgerId })),
     variants, devnetSettlement, fundingBlockers: [...(!hasReferenceFunding ? ['Reconcile Phoenix funding for the active locked round.'] : []),
-      ...(market === 'BTC-PERP' ? ['BTC-PERP is available for paper trials. Live funding has not been enabled for this market.'] : []),
+      ...(market !== 'SOL-PERP' ? [market + ' is available for paper trials. Live funding has not been enabled for this market.'] : []),
       'Live position limits and exit controls need verification.',
       ...(devnetSettlement ? [] : ['Wallet-authorized devnet deposit and withdrawal need reconciliation.']),
       'Verify that an owner-approved Privacy Rings release credits the exact Phoenix trader margin account.'],

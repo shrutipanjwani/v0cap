@@ -41,7 +41,7 @@ export async function captureOrderedPhoenixMarket(folder: string, symbol: string
   }
 }
 
-export async function readOrderedPhoenixMarket(folder: string, symbol: string) {
+export async function readOrderedPhoenixMarket(folder: string, symbol: string, onPacket?: (packet: EventPacket<MarketPacket>) => void) {
   const raw = await readFile(join(folder, file), 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
   });
@@ -78,6 +78,7 @@ export async function readOrderedPhoenixMarket(folder: string, symbol: string) {
     for (const line of lines) {
       const packet = JSON.parse(line) as EventPacket<MarketPacket>;
       loop.ingest(packet);
+      onPacket?.(packet);
       if (packet.event.kind !== 'book') continue;
       const next = await tape.next();
       if (next.done || document(next.value) !== document(packet.event.frame)) throw new Error('Ordered packets differ from the Phoenix book tape.');

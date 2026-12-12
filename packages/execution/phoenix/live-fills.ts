@@ -75,36 +75,38 @@ export async function loadPhoenixLiveFills(path: string, expectedSymbol = 'SOL')
     }
   }
   const endAt = end.receivedAt;
-  function flowAt(at: number, windowMs: number) {
-    if (at > endAt) return;
-    const from = at - windowMs;
-    let activeFrom: number | undefined;
-    let lastPulse = 0;
-    let seenPrint = false;
-    let fills: PhoenixPrint[] = [];
-    for (const frame of frames) {
-      if (frame.receivedAt >= at) break;
-      if (frame.kind === 'ready' || frame.kind === 'gap') {
-        activeFrom = frame.kind === 'ready' ? frame.receivedAt : undefined;
-        lastPulse = frame.receivedAt;
+  const flowAt = (at: number, windowMs: number) => at <= endAt ? phoenixLiveFlowAt(frames, at, windowMs) : undefined;
+  return { raw, flowAt, frames, endAt };
+}
+
+export function phoenixLiveFlowAt(frames: readonly PhoenixLiveFillFrame[], at: number, windowMs: number) {
+
+  const from = at - windowMs;
+  let activeFrom: number | undefined;
+  let lastPulse = 0;
+  let seenPrint = false;
+  let fills: PhoenixPrint[] = [];
+  for (const frame of frames) {
+    if (frame.receivedAt >= at) break;
+    if (frame.kind === 'ready' || frame.kind === 'gap' || frame.kind === 'end') {
+      activeFrom = frame.kind === 'ready' ? frame.receivedAt : undefined;
+      lastPulse = frame.receivedAt;
+      seenPrint = false;
+      fills = [];
+    } else if (activeFrom !== undefined) {
+      if (frame.receivedAt - lastPulse > maxIdleMs) {
+        activeFrom = frame.receivedAt;
         seenPrint = false;
         fills = [];
-      } else if (activeFrom !== undefined) {
-        if (frame.receivedAt - lastPulse > maxIdleMs) {
-          activeFrom = frame.receivedAt;
-          seenPrint = false;
-          fills = [];
-        }
-        lastPulse = frame.receivedAt;
-        if (frame.kind === 'fills') {
-          seenPrint = true;
-          const coveredFrom = activeFrom;
-          fills.push(...frame.fills.filter(fill => fill.eventAt >= coveredFrom && fill.eventAt <= frame.receivedAt));
-        }
+      }
+      lastPulse = frame.receivedAt;
+      if (frame.kind === 'fills') {
+        seenPrint = true;
+        const coveredFrom = activeFrom;
+        fills.push(...frame.fills.filter(fill => fill.eventAt >= coveredFrom && fill.eventAt <= frame.receivedAt));
       }
     }
-    if (!seenPrint || activeFrom === undefined || activeFrom > from || at - lastPulse > maxIdleMs) return;
-    return { ...measurePerpFlow(fills, from, lastPulse, at), source: 'phoenix-websocket' as const };
   }
-  return { raw, flowAt, frames, endAt };
+  if (!seenPrint || activeFrom === undefined || activeFrom > from || at - lastPulse > maxIdleMs) return;
+  return { ...measurePerpFlow(fills, from, lastPulse, at), source: 'phoenix-websocket' as const };
 }

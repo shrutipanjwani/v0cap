@@ -4,7 +4,7 @@ import type { MakerEvent } from './maker-runtime.ts';
 
 export function bookEvent(event: TapeEvent): MakerEvent | undefined {
   if (event.kind === 'book') {
-    const { kind, receivedAt, sequence, offsetMs, ...book } = event;
+    const { kind, receivedAt, sequence: _sequence, offsetMs: _offsetMs, ...book } = event;
     return { kind, at: receivedAt, book };
   }
   if (event.kind === 'gap') return { kind: 'book-gap', at: event.receivedAt };

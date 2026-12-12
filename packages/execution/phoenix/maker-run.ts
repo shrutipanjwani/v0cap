@@ -1,18 +1,18 @@
 import { document, ndjson } from '../artifacts.ts';
 import { makerLifecycleProtocol, sha256 } from '../order-evidence.ts';
-import { makerPolicy, paperPilotPolicy } from './maker-policy.ts';
+import { legacyPaperPilotPolicy, makerPolicy, paperPilotPolicy } from './maker-policy.ts';
 import { createMakerShadow, parseMakerEvent } from './maker-runtime.ts';
 import type { PhoenixMakerRules } from './market.ts';
 
 export type MakerLock = {
-  policy: typeof makerPolicy | typeof paperPilotPolicy;
+  policy: typeof makerPolicy | typeof legacyPaperPilotPolicy | typeof paperPilotPolicy;
   rules: PhoenixMakerRules;
   lockedAt?: number;
 };
 
 export function readMakerLock(raw: string): MakerLock {
   const lock = JSON.parse(raw) as MakerLock | null;
-  if (!lock || ![document(makerPolicy), document(paperPilotPolicy)].includes(document(lock.policy)) ||
+  if (!lock || ![document(makerPolicy), document(legacyPaperPilotPolicy), document(paperPilotPolicy)].includes(document(lock.policy)) ||
       lock.rules?.symbol !== 'SOL' || !Number.isSafeInteger(lock.rules.tickSize) || lock.rules.tickSize <= 0 ||
       !Number.isSafeInteger(lock.rules.baseLotsDecimals) || lock.rules.baseLotsDecimals < 0 || lock.rules.baseLotsDecimals > 18 ||
       (lock.lockedAt !== undefined && (!Number.isSafeInteger(lock.lockedAt) || lock.lockedAt <= 0))) {

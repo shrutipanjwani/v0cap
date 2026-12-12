@@ -4,7 +4,7 @@ export { crossVenueBasisMetric, labMetricCatalogVersion, labMetrics } from './la
 export type { LabCondition, LabMetricId, LabMetricQuery } from './lab-metrics.ts';
 export { decisionsDiverge } from './recorded-round.ts';
 export type { ExecutionStudy, ExecutionStudyResult } from './execution-replay.ts';
-export type { DecisionBook, DecisionTrace, PairedDecision, PairedSide, RecordedRound, SignalReading, UnpricedDecisionOrder } from './recorded-round.ts';
+export type { DecisionBook, DecisionTrace, SignalTrace, PairedDecision, PairedSide, RecordedRound, SignalReading, UnpricedDecisionOrder } from './recorded-round.ts';
 export { researchStarters, marketResearchStarters } from './research-starters.ts';
 export type { CapitalReadiness, DevnetSettlementLeg, DevnetSettlementReceipt, LabDecision, LabDraft, LabKind, LabReport, PrivacyRingsStatus, PrivateRounds, ReadinessCheck, Thesis, ThesisVariant, ThesisTrial } from './strategy-lab.ts';
 export type { FundedOrder, FundedRound, FundedRoundVariant, FundedRoundWindow, PaperRunLedger } from './strategy-lab.ts';
@@ -70,5 +70,5 @@ export type Decision = {
 
 export type ComparisonResult = Decision & { evidenceId: string; evaluator: 'sol-entry-v1' };
 
-export { arenaMarkets, marketBase } from './strategy-lab.ts';
-export type { ArenaMarket } from './strategy-lab.ts';
+export { isArenaMarket, marketBase } from './strategy-lab.ts';
+export type { ArenaInstrument, ArenaMarket } from './strategy-lab.ts';

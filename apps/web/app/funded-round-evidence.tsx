@@ -1,5 +1,6 @@
 'use client';
 
+import DecisionTraceViewer from './decision-trace';
 import { useState } from 'react';
 import { labMetrics, marketBase } from '@market-reps/arena-contract';
 import type { FundedOrder, FundedRound, FundedRoundVariant, LabReport, PaperRunLedger, ThesisTrial } from '@market-reps/arena-contract';
@@ -35,7 +36,9 @@ export function formatFundedExposure(round: FundedRound | PaperRunLedger, lots: 
   return quantity.format(unitValue(lots, round.baseLotsPerSol)) + ' ' + marketBase(round.market);
 }
 
-export default function FundedRoundEvidence({ evidence, report, variants }: {
+export default function FundedRoundEvidence({ evidence, report, variants, traceEndpoint, token }: {
+  traceEndpoint: string;
+  token: string;
   evidence: FundedRound | PaperRunLedger;
   report: LabReport;
   variants: ThesisTrial['variants'];
@@ -56,6 +59,10 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
   const baseUnits = (lots: string) => formatFundedExposure(evidence, lots);
   const curve = evidence.variants.map((row, position) => ({ reference: row.reference,
     color: labSeriesColor(report, position), values: visibleWindows.map(point => unitValue(row.windows[point].realizedNetQuoteLots, evidence.quoteLotsPerUsd)) }));
+
+  const tracePath = window && variants[selected]?.draft.kind === 'momentum' && report.windows.some(row => row.startAt === window.startAt)
+    ? traceEndpoint + '?' + new URLSearchParams({ commitment: report.commitment, reference: active.reference, windowStartAt: String(window.startAt) })
+    : undefined;
 
   return <div className="thesis-result">
     <div className="lab-meta"><strong>{funded ? 'Phoenix funding reconciled' : 'Paper run ledger'}</strong><span>{bookWindows} complete book {bookWindows === 1 ? 'window' : 'windows'} · 1s cutoff</span></div>
@@ -104,6 +111,8 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
           {labMetrics[rule.metric].name} · {quantity.format(rule.observed)} {labMetrics[rule.metric].unit} · missed {rule.operator === 'gte' ? '≥' : '≤'} {rule.threshold}
         </li>)}
       </ul>}
+      {tracePath && <DecisionTraceViewer key={tracePath} path={tracePath} token={token}
+        anchor={window.orders.find(order => order.leg === 'entry')?.decisionAt ?? window.blockedCondition?.observedAt} />}
       {window.orders.map(order => <div className="thesis-order-fill" key={order.leg + ':' + order.arrivalAt}>
         <strong>{order.leg === 'entry' ? 'Entry' : 'Exit'} · {time(order.arrivalAt)}</strong>
         <p>{order.requestedBaseLots === null ? 'No usable book or order size at modeled arrival.'

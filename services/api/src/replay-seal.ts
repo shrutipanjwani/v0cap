@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QUOTE_LOTS_PER_USD } from '@ellipsis-labs/rise';
-import { arenaMarkets, labVariantRef, marketBase } from '@market-reps/arena-contract';
+import { isArenaMarket, labVariantRef, marketBase } from '@market-reps/arena-contract';
 import type { ArenaMarket, LabKind, ThesisTrial } from '@market-reps/arena-contract';
 import { phoenixRulesSnapshot } from '@market-reps/execution/phoenix/tape';
 import { hasVerifiedForwardLock, isVerifiedPrivateRound } from './capital-readiness.ts';
@@ -147,7 +147,7 @@ export async function runSealedReplay(bundle: string, expectedSha256: string, de
   const manifest = JSON.parse(raw.toString('utf8')) as ReplayManifest;
   const inputs = manifest.inputs && Object.keys(manifest.inputs);
   const funded = manifest.protocol === fundedProtocol;
-  if ((!funded && manifest.protocol !== protocol) || !['strategy-lab-replay-v1', 'strategy-lab-replay-v2'].includes(manifest.evaluator) || !arenaMarkets.includes(manifest.market) ||
+  if ((!funded && manifest.protocol !== protocol) || !['strategy-lab-replay-v1', 'strategy-lab-replay-v2'].includes(manifest.evaluator) || !isArenaMarket(manifest.market) ||
       !inputs || !requiredInputs.every(name => inputs.includes(name)) ||
       inputs.includes(fundingHistory) !== funded || manifest.fundingPolicy !== (funded ? fundingReplayPolicy : undefined) ||
       inputs.some(name => !requiredInputs.some(required => required === name) && name !== liveFills && name !== fundingHistory && name !== phoenixBasisFile && name !== orderedMarket)) {

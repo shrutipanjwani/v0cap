@@ -3,11 +3,12 @@ import {
   getAddressEncoder, getBase58Decoder, getBase64EncodedWireTransaction, setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash, type Instruction, type Signature, type TransactionMessageBytesBase64,
 } from '@solana/kit';
-import { baseLots, createPhoenixClient, decodeTrader, deriveTraderAddresses, OrderFlags, PHOENIX_PROGRAM_ADDRESS,
-  Side, symbol, ticks, usdToQuoteLots, type Authority } from '@ellipsis-labs/rise';
+import { createPhoenixClient, decodeTrader, deriveTraderAddresses, PHOENIX_PROGRAM_ADDRESS,
+  symbol, type Authority } from '@ellipsis-labs/rise';
 import { PHOENIX_BOOK_SNAPSHOT, parseBookSnapshot } from '@market-reps/execution/phoenix/tape';
 import type { BookSnapshot } from '@market-reps/execution/phoenix/tape';
-import type { QuoteLifecycleEvent } from '@market-reps/execution';
+import { pilotClosePacket, pilotOrderPackets } from './phoenix-pilot-orders.ts';
+import type { MakerOrderIntent } from '@market-reps/execution/phoenix';
 import { pilotLimits } from '@market-reps/execution/phoenix';
 export { pilotLimits };
 
@@ -20,7 +21,7 @@ const marketAddress = '71Si24E4uc3oCaPbPZTozC1ptSNNqygjjebxSmErSsC2';
 const marketSymbol = symbol('SOL');
 const signerOptions = { traderPdaIndex: 0, traderSubaccountIndex: 0 };
 const options = () => ({ abortSignal: AbortSignal.timeout(6_000) });
-export type PilotIntent = Extract<QuoteLifecycleEvent, { kind: 'intent' }>;
+export type PilotIntent = MakerOrderIntent;
 
 export async function getPilotBook(): Promise<{ book: BookSnapshot; receivedAt: number }> {
   const requestedAt = Date.now();
@@ -46,10 +47,10 @@ export async function createPilotVenue(wallet: string) {
     if (await rpc.getGenesisHash().send(options()) !== mainnetGenesis) throw new Error('Pilot RPC must be Solana mainnet.');
   }
 
-  async function reviewAccount() {
+  async function reviewAccount(expectedPosition = 0n, minimumSlot = 0n, requiredFees = 3n) {
     await verifyNetwork();
     const [onchain, balance] = await Promise.all([
-      rpc.getAccountInfo(trader, { encoding: 'base64', commitment: 'confirmed' }).send(options()),
+      rpc.getAccountInfo(trader, { encoding: 'base64', commitment: 'confirmed', minContextSlot: minimumSlot }).send(options()),
       rpc.getBalance(authority, { commitment: 'confirmed' }).send(options()),
     ]);
     if (!onchain.value || onchain.value.owner !== PHOENIX_PROGRAM_ADDRESS || onchain.value.executable) {
@@ -60,21 +61,34 @@ export async function createPilotVenue(wallet: string) {
         decoded.traderPdaIndex !== 0 || decoded.traderSubaccountIndex !== 0) {
       throw new Error('The pilot needs the original wallet authority on its own Phoenix cross-margin account.');
     }
-    if (decoded.positions.entries.some(({ value }) => value.baseLotPosition !== 0n) || decoded.numMarketsWithSplines !== 0 ||
+    if (decoded.numMarketsWithSplines !== 0 ||
         decoded.occupiedConditionalOrderIndices.length !== 0) throw new Error('Pilot account must start flat with no splines or conditional orders.');
     const snapshot = await phoenix.api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 });
     const cross = snapshot.snapshot.subaccounts.find(row => row.subaccountIndex === 0);
     if (!cross || snapshot.authority !== authority || snapshot.traderPdaIndex !== 0 ||
-        BigInt(snapshot.slot) + 10n < onchain.context.slot) throw new Error('The Phoenix account snapshot is unavailable or stale.');
+        BigInt(snapshot.slot) < minimumSlot || BigInt(snapshot.slot) + 10n < onchain.context.slot) throw new Error('The Phoenix account snapshot is unavailable or stale.');
+    const positions = cross.positions.filter(row => BigInt(row.basePositionLots) !== 0n);
+    const actualPosition = positions.reduce((sum, row) => sum + BigInt(row.basePositionLots), 0n);
+    if (positions.length > 1 || positions.some(row => row.symbol !== 'SOL' && row.symbol !== 'SOL-PERP') || actualPosition !== expectedPosition) {
+      throw new Error('The Phoenix account position disagrees with the pilot journal.');
+    }
+    if (snapshot.snapshot.capabilities.state === 'cold') {
+      const inventory = decoded.positions.entries.filter(({ value }) => value.baseLotPosition !== 0n);
+      if (expectedPosition === 0n ? inventory.length !== 0 : inventory.length !== 1 ||
+          inventory[0].value.baseLotPosition !== expectedPosition || Number(inventory[0].key) !== (await readRules()).assetId) {
+        throw new Error('The onchain Phoenix inventory disagrees with the pilot journal.');
+      }
+    }
     if (cross.orders.some(row => row.orders.some(order => BigInt(order.sizeRemainingLots) > 0n)) ||
-        cross.positions.some(row => BigInt(row.basePositionLots) !== 0n) || cross.triggers.length || cross.splines.length) {
+        cross.triggers.length || cross.splines.length) {
       throw new Error('Pilot account must start flat with zero working orders or triggers.');
     }
-    if (decoded.state.quoteLotCollateral <= 0n && !decoded.spotCollaterals.some(asset => asset.balance > 0n)) {
+    if (requiredFees === 3n && decoded.state.quoteLotCollateral <= 0n && !decoded.spotCollaterals.some(asset => asset.balance > 0n)) {
       throw new Error('Deposit collateral into this wallet’s Phoenix cross-margin account before preparing quotes.');
     }
-    if (balance.value < BigInt(pilotLimits.maxNetworkFeeLamports) * 2n) throw new Error('Wallet needs SOL for placement and cancellation network fees.');
-    return { trader, accountSlot: Number(onchain.context.slot), quoteCollateralLots: String(decoded.state.quoteLotCollateral) };
+    if (balance.value < BigInt(pilotLimits.maxNetworkFeeLamports) * requiredFees) throw new Error('Wallet needs sufficient SOL for the remaining pilot network fees.');
+    return { trader, accountSlot: Number(snapshot.slot), positionBaseLots: String(actualPosition), makerMultiplier: snapshot.snapshot.makerFeeOverrideMultiplier,
+      takerMultiplier: snapshot.snapshot.takerFeeOverrideMultiplier, quoteCollateralLots: String(decoded.state.quoteLotCollateral) };
   }
 
   async function readRules() {
@@ -110,21 +124,12 @@ export async function createPilotVenue(wallet: string) {
   }
 
   async function place(intents: PilotIntent[], tick: bigint, lastValidSlot: bigint) {
-    if (intents.length !== 2 || new Set(intents.map(order => order.side)).size !== 2 || new Set(intents.map(order => order.clientOrderId)).size !== 2) {
-      throw new Error('Pilot requires exactly one bid and one ask with different quote IDs.');
-    }
-    return prepare(await Promise.all(intents.map(intent => {
-      const quantity = BigInt(intent.requestedBaseLots);
-      const price = BigInt(intent.limitPriceQuoteLotsPerSol);
-      if (quantity <= 0n || quantity > BigInt(pilotLimits.quoteBaseLots) || quantity > BigInt(pilotLimits.maxInventoryBaseLots) ||
-          price <= 0n || price % tick !== 0n || quantity * price > usdToQuoteLots(pilotLimits.maxQuoteNotionalUsdc) * 100n) {
-        throw new Error('A Phoenix quote exceeds the approved size, price precision or notional cap.');
-      }
-      return phoenix.ixs.buildPlacePostOnlyOrder({ ...buildArgs, orderPacket: {
-        side: intent.side === 'buy' ? Side.Bid : Side.Ask, priceInTicks: ticks(price / tick), numBaseLots: baseLots(quantity),
-        clientOrderId: BigInt(intent.clientOrderId), slide: false, cancelExisting: false, lastValidSlot, orderFlags: OrderFlags.None,
-      } });
-    })));
+    const packets = pilotOrderPackets(intents, tick, lastValidSlot);
+    return prepare(await Promise.all(packets.map(orderPacket => phoenix.ixs.buildPlacePostOnlyOrder({ ...buildArgs, orderPacket }))));
+  }
+
+  function close(packet: ReturnType<typeof pilotClosePacket>) {
+    return phoenix.ixs.buildPlaceMarketOrder({ ...buildArgs, orderPacket: packet }).then(ix => prepare([ix]));
   }
 
   function cancel(orders: { priceInTicks: string; orderSequenceNumber: string }[]) {
@@ -149,8 +154,9 @@ export async function createPilotVenue(wallet: string) {
     } finally { client.dispose(); }
   }
 
-  return { wallet, trader, readRules, reviewAccount, verifyNetwork, place, cancel, traderEvents,
+  return { wallet, trader, readRules, reviewAccount, verifyNetwork, place, cancel, close, traderEvents,
     slot: () => rpc.getSlot({ commitment: 'confirmed' }).send(options()),
+    finalBlockHeight: () => rpc.getBlockHeight({ commitment: 'finalized' }).send(options()),
     blockHeight: () => rpc.getBlockHeight({ commitment: 'confirmed' }).send(options()),
     status: (signature: Signature) => rpc.getSignatureStatuses([signature], { searchTransactionHistory: true }).send(options()).then(row => row.value[0]),
     broadcast: (signed: string) => rpc.sendTransaction(signed as ReturnType<typeof getBase64EncodedWireTransaction>,

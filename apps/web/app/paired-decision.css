@@ -69,3 +69,30 @@
 .saved-pair-divergences { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .saved-pair-divergences button { border: 1px solid #40483b; border-radius: 3px; padding: 4px 7px; background: transparent; color: inherit; font: 11px/1.4 var(--mono); }
 .saved-pair-divergences button[aria-pressed='true'], .saved-pair-divergences button:hover { background: #313a2c; }
+
+.saved-trace { margin-block: 1rem; }
+.trace-inspector { margin-top: .65rem; }
+.trace-toolbar, .trace-columns { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-block: .85rem; }
+.trace-columns { align-items: flex-start; gap: 1.5rem; }
+.trace-columns > div { max-width: 100%; overflow-x: auto; }
+.trace-columns table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .84rem; }
+.trace-columns th, .trace-columns td { padding: .3rem .45rem; text-align: right; }
+.trace-columns th:first-child { text-align: left; }
+.trace-inspector p, .trace-inspector small { margin-block: .5rem; }
+
+@media (max-width: 600px) {
+  .trace-toolbar { display: grid; grid-template-columns: auto auto; justify-content: start; }
+  .trace-toolbar strong { grid-row: 1; grid-column: 1 / -1; }
+  .trace-columns th, .trace-columns td { padding: .25rem; }
+}
+
+.trace-review { max-width: 68rem; padding-block: 2rem; }
+.trace-review h1 { margin-block: .8rem 1.25rem; }
+.trace-review .trace-inspector { padding: clamp(.8rem, 2vw, 1.6rem); background: #171b17; color: #eff1e8; border-radius: 6px; }
+.trace-review .button { padding: .35rem .65rem; border: 1px solid #50584e; border-radius: 4px; background: #252b25; color: inherit; font: inherit; font-size: .84rem; cursor: pointer; }
+.trace-review .button:disabled { opacity: .5; cursor: default; }
+.trace-review .trace-columns { padding-block: .8rem; border-block: 1px solid #40483b; }
+.trace-review .trace-columns h4 { margin-block: .3rem; }
+.trace-review .trace-columns table { width: 100%; font-family: var(--mono); }
+.trace-review .trace-columns thead, .trace-review .trace-inspector small { color: #bac3b4; }
+.trace-review .trace-columns tbody tr { border-top: 1px solid #374035; }

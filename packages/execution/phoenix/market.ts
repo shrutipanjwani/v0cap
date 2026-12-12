@@ -1,7 +1,7 @@
 export type BookLevel = [price: number, quantity: number];
 
 export function isPhoenixSymbol(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Z0-9][A-Z0-9_-]{0,23}$/.test(value);
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/.test(value);
 }
 
 export function isBookSide(value: unknown): value is BookLevel[] {

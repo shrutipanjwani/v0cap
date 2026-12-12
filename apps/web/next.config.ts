@@ -7,6 +7,9 @@ const config: NextConfig = {
   poweredByHeader: false,
   async rewrites() {
     return [
+      ...(process.env.NODE_ENV === 'development' ? [
+        { source: '/api/maker-pilot/:path*', destination: 'http://127.0.0.1:8081/api/maker-pilot/:path*' },
+      ] : []),
       { source: '/replay.json', destination: `${apiOrigin}/replay.json` },
       { source: '/api/:path*', destination: `${apiOrigin}/api/:path*` },
     ];

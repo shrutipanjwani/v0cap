@@ -1,9 +1,17 @@
 ---
 name: phoenix-execution
-description: Author and review deterministic Phoenix SOL-PERP and BTC-PERP strategies in v0cap, including market evidence, order-book fills, queue assumptions, funding and locked paper trials.
+description: Author and review deterministic Phoenix perpetual strategies in v0cap, including market evidence, order-book fills, queue assumptions, funding and locked paper trials.
 ---
 
 # Phoenix execution in v0cap
+
+## Select a market
+
+Read `GET /api/phoenix/markets` for the canonical market ID, paper recording limits, shared replay availability and CoinGecko mapping.
+Preserve the casing of symbols such as `kBONK-PERP`.
+Use private completed tapes only through the owning thesis.
+For a market without a shared tape, review and record the first paper round in Arena.
+CoinGecko mapping identifies the asset; the recorded response determines metric availability.
 
 ## Author and replay a strategy
 
@@ -15,6 +23,15 @@ Keep sizing, execution limits and the tape fixed when isolating the effect of a 
 Label skipped, filled, partially filled and missing-evidence windows separately.
 Use `get_selected_evidence` for an Arena selection and return its link.
 5. Have the trader review and lock independently timed forward trials in Arena, then use `get_capital_readiness` for the exact remaining evidence requirements.
+
+## Trace a frozen decision
+
+In Arena, choose a completed momentum trial, select an accounting window and open **Trace this decision**.
+Step through the archived updates to inspect the received book, last and current sampled graph values, frozen thresholds and resulting paper intent.
+Use **Open this event** to reopen that exact sequence in a browser with owner access.
+The server verifies the decision and fill ledger hashes against the saved trial before returning a trace.
+A missing observation remains unavailable.
+For a directional shadow run using a cross-venue condition, supply the shared recorded context file through `V0CAP_SHARED_PERP_CONTEXT`.
 
 ## Phoenix and Solana checks
 

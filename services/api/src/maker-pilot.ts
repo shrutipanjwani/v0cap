@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isAddress, type Signature } from '@solana/kit';
 import Fastify, { type FastifyReply } from 'fastify';
-import { clientOrderId, openOrderJournal, sha256 } from '@market-reps/execution';
-import { comparePilotFill } from './maker-pilot-model.ts';
+import { openOrderJournal, sha256 } from '@market-reps/execution';
+import { comparePilotQueues, readCalibrationBooks } from './maker-pilot-model.ts';
 import { capturePhoenixAccountHistory, importPhoenixAccountHistory } from './phoenix-account-history.ts';
 import { capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
-import type { PhoenixLiveFillFrame } from '@market-reps/execution/phoenix/tape';
+import type { PhoenixLiveFillFrame, TapeEvent } from '@market-reps/execution/phoenix/tape';
 import { loadPhoenixLiveFills } from '@market-reps/execution/phoenix/tape';
 import { makerPolicy } from '@market-reps/execution/phoenix';
 import { reconcileMakerOrders } from './phoenix-order-reconciliation.ts';
@@ -18,6 +18,8 @@ import type { PilotDispatch, PilotDispatchState } from './pilot-dispatch.ts';
 import { nextMakerPilotQuotes, recordPilotCancelRequest, recordPilotObservation, recordPilotPlacement, recordPilotRejection } from './pilot-order-journal.ts';
 import { createPilotVenue, getPilotBook, pilotLimits, verifyPilotApproval } from './phoenix-pilot-venue.ts';
 import type { PilotIntent } from './phoenix-pilot-venue.ts';
+import { pilotClose } from './pilot-close.ts';
+import { estimatedTradingFee, pilotOrderPackets } from './phoenix-pilot-orders.ts';
 import { document } from './replay-artifact.ts';
 
 type Venue = Awaited<ReturnType<typeof createPilotVenue>>;
@@ -33,8 +35,8 @@ type Report = ReturnType<typeof reconcileMakerOrders>;
 type TraderFrame = Venue['traderEvents'] extends (signal: AbortSignal) => AsyncIterable<infer Frame> ? Frame : never;
 
 const [wallet, mode] = process.argv.slice(2);
-if (!wallet || !isAddress(wallet) || (mode !== undefined && mode !== '--check') || process.argv.length > 4) {
-  throw new Error('Usage: npm run maker:pilot -- <dedicated-wallet-public-key> [--check]');
+if (!wallet || !isAddress(wallet) || (mode !== undefined && mode !== '--check' && mode !== '--next-round') || process.argv.length > 4) {
+  throw new Error('Usage: npm run maker:pilot -- <dedicated-wallet-public-key> [--check | --next-round]');
 }
 const venue = await createPilotVenue(wallet);
 if (mode === '--check') {
@@ -46,15 +48,35 @@ if (mode === '--check') {
     process.exitCode = 1;
   }
 } else {
-  await serve(venue);
+  await serve(venue, mode === '--next-round');
 }
 
-async function serve(venue: Venue) {
-  const root = resolve('.market-reps/maker/pilot-' + venue.wallet);
+async function serve(venue: Venue, advance: boolean) {
+  const walletRoot = resolve('.market-reps/maker/pilot-' + venue.wallet);
+  await mkdir(walletRoot, { recursive: true, mode: 0o700 });
+  const entries = await readdir(walletRoot, { withFileTypes: true });
+  let round = entries.reduce((last, entry) => {
+    const match = entry.isDirectory() && /^round-([1-9]\d*)$/.exec(entry.name);
+    return match ? Math.max(last, Number(match[1])) : last;
+  }, 1);
+  let root = round === 1 ? walletRoot : join(walletRoot, 'round-' + round);
+  if (advance) {
+    const result = JSON.parse(await readFile(join(root, 'calibration.json'), 'utf8'));
+    const prior = openOrderJournal(join(root, 'order-journal.sqlite'), 'SOL-PERP');
+    try {
+      const { orders, positionBaseLots } = prior.snapshot();
+      if (positionBaseLots !== '0' || result.report?.orders?.length !== 2 || orders.length < 2 ||
+          orders.some(order => !['cancelled', 'filled', 'rejected'].includes(order.status))) {
+        throw new Error('Reconcile the prior round and close its inventory first.');
+      }
+      await venue.reviewAccount();
+    } finally { prior.close(); }
+    root = join(walletRoot, 'round-' + ++round);
+    await mkdir(root, { mode: 0o700 });
+  }
   const placementPath = join(root, 'placement.json');
   const cancellationPath = join(root, 'cancellation.json');
   const journalPath = join(root, 'account-events.ndjson');
-  await mkdir(root, { recursive: true, mode: 0o700 });
   const orders = openOrderJournal(join(root, 'order-journal.sqlite'), 'SOL-PERP');
   const outbox = openPilotDispatches(join(root, 'approved-dispatches.sqlite'));
   const writeOnce = (path: string, value: unknown) => writeFile(path, document(value), { flag: 'wx', mode: 0o600, flush: true });
@@ -79,9 +101,9 @@ async function serve(venue: Venue) {
   let placementStatus: { slot: string; finalized: boolean; failed: boolean } | undefined;
   let cancelStatus: { slot: string; finalized: boolean; failed: boolean } | undefined;
   let detail = '';
-  let calibration: ReturnType<typeof comparePilotFill>[] = [];
+  let calibration: ReturnType<typeof comparePilotQueues>[] = [];
   let settled = false;
-  let stream: { id: string; startedAt: number; frames: PhoenixLiveFillFrame[]; traderFrames: TraderFrame[]; active: boolean;
+  let stream: { id: string; startedAt: number; books: TapeEvent[]; frames: PhoenixLiveFillFrame[]; traderFrames: TraderFrame[]; active: boolean;
     traderReady: boolean; control: AbortController } | undefined;
   let monitor: Promise<void> | undefined;
   const stop = new AbortController();
@@ -99,14 +121,14 @@ async function serve(venue: Venue) {
     stream?.control.abort();
     const id = randomUUID();
     const directory = join(root, id);
-    const state = { id, startedAt: Date.now(), frames: [] as PhoenixLiveFillFrame[], traderFrames: [] as TraderFrame[],
+    const state = { id, startedAt: Date.now(), books: [] as TapeEvent[], frames: [] as PhoenixLiveFillFrame[], traderFrames: [] as TraderFrame[],
       active: true, traderReady: false, control: new AbortController() };
     stream = state;
     const duration = pilotLimits.observationMs + pilotLimits.maxApprovalMs + 10_000;
     const signal = AbortSignal.any([stop.signal, state.control.signal, AbortSignal.timeout(duration)]);
     capturePhoenixTape(join(directory, 'book.ndjson'), duration,
-      signal, false, join(directory, 'fills.ndjson'),
-      { book: () => {}, fills: frame => state.frames.push(frame) })
+      signal, true, join(directory, 'fills.ndjson'),
+      { book: event => state.books.push(event), fills: frame => state.frames.push(frame) })
       .catch(() => journal({ kind: 'public-tape-unavailable', at: Date.now(), capture: id }))
       .finally(() => { state.active = false; });
     void (async () => {
@@ -161,19 +183,38 @@ async function serve(venue: Venue) {
   });
   const observedEvents = new Set<string>(priorJournal.trim().split('\n').filter(Boolean).map(line => JSON.parse(line).id).filter(Boolean));
 
-  async function checkPlacement(draft: Draft, resume: boolean) {
-    if (resume && !stream?.active) startTape();
-    const lastFrame = stream?.frames.at(-1);
-    const feedState = stream?.frames.filter(frame => frame.kind === 'ready' || frame.kind === 'gap').at(-1);
-    if (!stream?.active || !stream.traderReady || feedState?.kind !== 'ready' || !lastFrame ||
-      Date.now() - lastFrame.receivedAt > makerPolicy.feedMaxIdleMs) {
-      throw new Error('Wait for both Phoenix data streams before submitting the pilot.');
+  function recordedEntry(): MarketEntry | undefined {
+    if (!stream?.active || !stream.traderReady) return;
+    const book = stream.books.at(-1);
+    const frame = stream.frames.at(-1);
+    const subscription = stream.frames.filter(row => row.kind === 'ready' || row.kind === 'gap').at(-1);
+    const now = Date.now();
+    if (book?.kind !== 'book' || !book.bids.length || !book.asks.length || book.bids[0][0] >= book.asks[0][0] ||
+        book.receivedAt > now || now - (book.transport === 'http' ? book.requestedAt : book.receivedAt) > makerPolicy.bookMaxAgeMs ||
+        subscription?.kind !== 'ready' || !frame || frame.kind === 'end' || now - frame.receivedAt > makerPolicy.feedMaxIdleMs) return;
+    return { book, receivedAt: book.receivedAt };
+  }
+
+  async function placementBook(deadline: number) {
+    while (Date.now() < deadline) {
+      if (recordedEntry()) {
+        const slot = await venue.slot();
+        const entry = recordedEntry();
+        if (entry && Date.now() < deadline && BigInt(entry.book.slot) + 8n >= slot && BigInt(entry.book.slot) <= slot + 15n) {
+          return { entry, slot };
+        }
+      }
+      await sleep(150, undefined, { signal: stop.signal });
     }
+    throw new Error('No fresh two-sided Phoenix book aligned with the RPC slot and connected streams. Prepare fresh quotes.');
+  }
+
+  async function checkPlacement(draft: Draft, resume: boolean) {
+    pilotOrderPackets(draft.intents, BigInt(draft.rules.tickSize) * 100n, BigInt(draft.lastValidSlot));
+    if (resume && !stream?.active) startTape();
     await venue.reviewAccount();
-    const slot = await venue.slot();
-    const entry = await getPilotBook();
-    if (Date.now() >= draft.approval.expiresAt || BigInt(draft.lastValidSlot) <= slot + 10n ||
-      BigInt(entry.book.slot) + 8n < slot || BigInt(entry.book.slot) > slot + 15n) throw new Error('Pilot quote expired during final checks.');
+    const { entry, slot } = await placementBook(Math.min(Date.now() + 3_000, draft.approval.expiresAt));
+    if (Date.now() >= draft.approval.expiresAt || BigInt(draft.lastValidSlot) <= slot + 10n) throw new Error('Pilot quote expired during final checks.');
     if (draft.intents.some(row => row.side === 'buy' ?
       BigInt(row.limitPriceQuoteLotsPerSol) >= BigInt(Math.round(entry.book.asks[0][0] * 1e6)) :
       BigInt(row.limitPriceQuoteLotsPerSol) <= BigInt(Math.round(entry.book.bids[0][0] * 1e6)))) {
@@ -195,7 +236,7 @@ async function serve(venue: Venue) {
       }
       const entry = await check();
       stop.signal.throwIfAborted();
-      if (entry) return entry.receivedAt + makerPolicy.bookMaxAgeMs;
+      if (entry) return (entry.book.transport === 'http' ? entry.book.requestedAt : entry.receivedAt) + makerPolicy.bookMaxAgeMs;
     }).then(result => {
       if (kind === 'place') placementDelivery = result.state;
       else cancellationDelivery = result.state;
@@ -258,13 +299,26 @@ async function serve(venue: Venue) {
           if (complete && placementStatus.finalized && (!cancelled || cancelStatus?.finalized || cancellationDelivery === 'blockhash-expired')) {
             const net = BigInt(report.summary.matchedFillInventoryChangeBaseLots ?? '0');
             const cap = BigInt(pilotLimits.maxInventoryBaseLots);
-          if (net !== orders.position || net < -cap || net > cap) throw new Error('Matched maker fills disagree with the durable order position or exceed the pilot cap.');
+            const makerNet = placed.intents.reduce((total, intent) => {
+              const filled = BigInt(orders.order(intent.clientOrderId)?.filledBaseLots ?? '0');
+              return total + (intent.side === 'buy' ? filled : -filled);
+            }, 0n);
+            if (net !== makerNet || net < -cap || net > cap) throw new Error('Matched maker fills disagree with the journal or exceed the pilot cap.');
             const frames = stream?.id === placed.capture ? stream.frames :
               (await loadPhoenixLiveFills(join(root, placed.capture, 'fills.ndjson')).catch(() => undefined))?.frames ?? [];
+            const books = stream?.id === placed.capture ? stream.books :
+              await readCalibrationBooks(join(root, placed.capture, 'book.ndjson')).catch(() => []);
+            const accountFrames: TraderFrame[] = stream?.id === placed.capture ? stream.traderFrames :
+              priorJournal.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+                .filter(row => row.kind === 'trader-frame' && row.capture === placed.capture);
             calibration = report.orders.map(row => {
-              const closedAt = row.observed.cancellationVenueAt ?? row.observed.fills.at(-1)?.venueAt;
-              return comparePilotFill(row, placed.rules, placed.entry, frames, row.observed.acknowledgementVenueAt!,
-                closedAt!, row.observed.filledBaseLots!);
+              const seen = row.observed;
+              const ackSlot = seen.acknowledgement!.slot;
+              const receipt = accountFrames.find(frame => Number(frame.slot) === ackSlot &&
+                frame.orders.some(order => order.orderSequenceNumber === seen.orderSequenceNumber && order.change !== 'closed'));
+              return comparePilotQueues(row, placed.rules, books, frames, { openAt: seen.acknowledgementVenueAt!,
+                ackSlot, ackReceivedAt: receipt?.receivedAt ?? null, closeAt: (seen.cancellationVenueAt ?? seen.fills.at(-1)?.venueAt)!,
+                actualLots: seen.filledBaseLots, firstVenueFillAt: seen.fills[0]?.venueAt ?? null });
             });
             const lastClose = Math.max(...report.orders.map(row => row.observed.cancellationVenueAt ?? row.observed.fills.at(-1)?.venueAt ?? 0));
             if (at >= lastClose + 5_000) {
@@ -305,11 +359,20 @@ async function serve(venue: Venue) {
     detail = 'Both orders reconciled. Check the ending SOL-PERP inventory.';
   }
 
-  app.get('/api/maker-pilot', async () => ({ wallet: venue.wallet, trader: venue.trader, limits: pilotLimits, placementStatus, cancelStatus,
+  function makerOrdersTerminal() {
+    return Boolean(placement?.intents.length === 2 && placement.intents.every(intent =>
+      intent.requestedBaseLots === '1' && ['filled', 'cancelled'].includes(orders.order(intent.clientOrderId)?.status ?? '')) &&
+      (settled || (placementStatus?.finalized && !placementStatus.failed &&
+        (!cancelled || cancelStatus?.finalized || cancellationDelivery === 'blockhash-expired'))));
+  }
+  const close = pilotClose(venue, orders, outbox, makerOrdersTerminal, stop.signal);
+  const closeTimer = setInterval(() => { void close.poll(); }, 2_000);
+  app.addHook('preClose', async () => { clearInterval(closeTimer); stop.abort(); await close.poll(); });
+  app.get('/api/maker-pilot', async () => ({ wallet: venue.wallet, trader: venue.trader, round, limits: pilotLimits, placementStatus, cancelStatus,
     placementDelivery, cancellationDelivery,
     placementSignature: placement?.signature, cancelSignature: cancelled?.signature, lastValidSlot: placement?.lastValidSlot,
     prepared: prepared && { intents: prepared.intents, lastValidSlot: prepared.lastValidSlot }, observation, calibration, settled, detail,
-    orderJournal: orders.snapshot(),
+    orderJournal: orders.snapshot(), ...close.state(),
     canCancel: !settled && !cancelled && Boolean(placement && observation?.report.orders.some(row => row.observed.status === 'open')) }));
   const guarded = (operation: () => Promise<unknown>) => async (_request: unknown, reply: FastifyReply) => {
     if (working) return reply.code(409).send({ error: 'A pilot action is already in progress.' });
@@ -319,27 +382,26 @@ async function serve(venue: Venue) {
     finally { working = false; }
   };
 
+  app.post('/api/maker-pilot/prepare-close', guarded(() => close.prepare()));
   app.post('/api/maker-pilot/prepare', guarded(async () => {
     if (placement) throw new Error('This wallet already has a pilot journal.');
     prepared = undefined;
-    await venue.reviewAccount();
+    const account = await venue.reviewAccount();
     const rules = await venue.readRules();
     const tape = startTape();
-    const live = await getPilotBook();
-    const slot = await venue.slot();
-    if (BigInt(live.book.slot) + 8n < slot || BigInt(live.book.slot) > slot + 15n) throw new Error('Phoenix and Solana disagree on the live market slot.');
+    const { entry: live, slot } = await placementBook(Date.now() + 8_000);
     const tick = BigInt(rules.tickSize) * 10n ** BigInt(rules.baseLotsDecimals);
-    const intents: PilotIntent[] = nextMakerPilotQuotes(orders, live.book, tick)
-      .map(order => ({ kind: 'intent', at: live.receivedAt, side: order.side, requestedBaseLots: String(order.baseLots),
-        clientOrderId: clientOrderId(tape.id + randomUUID(), live.receivedAt, live.book.slot, order.side),
-        limitPriceQuoteLotsPerSol: String(order.limitPriceQuoteLotsPerSol) }));
+    const intents = nextMakerPilotQuotes(orders, live.book, tick, tape.id, live.receivedAt);
     const lastValidSlot = slot + BigInt(pilotLimits.orderLifetimeSlots);
     const wire = await venue.place(intents, tick, lastValidSlot);
     const approval: Approval = { id: sha256(document(wire)), kind: 'place', expiresAt: live.receivedAt + pilotLimits.maxApprovalMs, ...wire };
     prepared = { approval, intents, lastValidSlot: String(lastValidSlot), rules, capture: tape.id, startAt: live.receivedAt };
     journal({ kind: 'prepared', at: Date.now(), intents, lastValidSlot: String(lastValidSlot), approvalId: approval.id,
       policy: makerPolicy.version, limits: pilotLimits, book: live.book });
-    return { approval, intents, lastValidSlot: String(lastValidSlot) };
+    const prices = intents.map(order => order.limitPriceQuoteLotsPerSol);
+    return { approval, intents, lastValidSlot: String(lastValidSlot),
+      makerFeeUsd: Math.max(...prices.map(price => estimatedTradingFee(price, rules.makerFee * account.makerMultiplier))),
+      closeFeeUsd: Math.max(...prices.map(price => estimatedTradingFee(price, rules.takerFee * account.takerMultiplier))) };
   }));
 
   app.post('/api/maker-pilot/prepare-cancel', guarded(async () => {
@@ -359,6 +421,7 @@ async function serve(venue: Venue) {
       approvalId: { type: 'string', pattern: '^[0-9a-f]{64}$' }, signed: { type: 'string', pattern: '^[A-Za-z0-9+/]+=*$', maxLength: 2_000 },
     } } },
   }, async (request, reply) => guarded(async () => {
+    if (close.matches(request.body.approvalId)) return close.submit(request.body.approvalId, request.body.signed);
     const target = placement ? cancelDraft : prepared;
     if (!target || request.body.approvalId !== target.approval.id || Date.now() >= target.approval.expiresAt ||
         (placement && (settled || cancelled))) throw new Error('This review expired or was already submitted.');

@@ -1,0 +1,22 @@
+{
+  "name": "@v0cap/sdk",
+  "version": "0.1.0",
+  "description": "Replay verified Phoenix perp paper rounds and evaluate versioned signals with Bun or Node.js.",
+  "type": "module",
+  "engines": { "node": ">=22.18.0" },
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/index.d.ts",
+      "import": "./dist/sdk/index.js"
+    }
+  },
+  "bin": { "v0cap-replay": "./dist/sdk/replay.js" },
+  "files": ["dist", "GUIDE.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "tsc -p tsconfig.json"
+  },
+  "dependencies": { "@ellipsis-labs/rise": "0.14.1" },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "^5.9.3" }
+}

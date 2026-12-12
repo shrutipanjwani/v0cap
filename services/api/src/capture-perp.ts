@@ -1,5 +1,5 @@
 import { fetchPhoenixMarketRules } from '@market-reps/execution/phoenix/tape';
-import { marketBase } from '@market-reps/arena-contract';
+import { isArenaMarket, marketBase } from '@market-reps/arena-contract';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -15,7 +15,7 @@ try {
   });
   const duration = Number(seconds);
   if (!output || extra !== undefined || !Number.isSafeInteger(duration) || duration < 30 || duration > 900) {
-    throw new Error('Usage: npm run capture:perp -- <new-folder> [seconds, 30-900] [perp-strategy.json] [--cohort drafts.json] [--market SOL-PERP|BTC-PERP] [--without-coingecko]');
+    throw new Error('Usage: npm run capture:perp -- <new-folder> [seconds, 30-900] [perp-strategy.json] [--cohort drafts.json] [--market SYMBOL-PERP] [--without-coingecko]');
   }
   const root = process.env.INIT_CWD || process.cwd();
   const source = config ? resolve(root, config) : new URL('../perp-strategy-example.json', import.meta.url);
@@ -24,9 +24,9 @@ try {
   const folder = resolve(root, output);
   const owner = randomUUID();
   const market = values.market;
-  if (market !== undefined && market !== 'SOL-PERP' && market !== 'BTC-PERP') throw new Error('Choose SOL-PERP or BTC-PERP.');
-  if (market === 'BTC-PERP' && candidates) throw new Error('Use Arena to lock BTC strategy variants.');
-  const marketRules = market ? { id: market as 'SOL-PERP' | 'BTC-PERP', rules: await fetchPhoenixMarketRules(marketBase(market)) } : undefined;
+  if (market !== undefined && !isArenaMarket(market)) throw new Error('Choose a canonical Phoenix market such as ETH-PERP.');
+  if (market && market !== 'SOL-PERP' && candidates) throw new Error('Use Arena to lock strategy variants for this market.');
+  const marketRules = market ? { id: market, rules: await fetchPhoenixMarketRules(marketBase(market)) } : undefined;
   const now = Date.now();
   const evidence = openEvidenceStore();
   const stop = new AbortController();

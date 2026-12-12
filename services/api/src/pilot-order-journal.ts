@@ -1,20 +1,15 @@
 import type { OrderJournal, OrderJournalEvent } from '@market-reps/execution';
-import { makerQuoter, pilotLimits } from '@market-reps/execution/phoenix';
+import { decideMakerOrders, makerQuoter, pilotLimits } from '@market-reps/execution/phoenix';
 import type { BookSnapshot } from '@market-reps/execution/phoenix/tape';
-import type { PilotIntent } from './phoenix-pilot-venue.ts';
+export { recordMakerIntents as recordPilotPlacement } from '@market-reps/execution/phoenix';
 import type { reconcileMakerOrders } from './phoenix-order-reconciliation.ts';
 
 type ReportOrder = ReturnType<typeof reconcileMakerOrders>['orders'][number];
 export type PilotCancellation = { submittedAt: number; orderSequenceNumbers: string[] };
 
-export function nextMakerPilotQuotes(journal: OrderJournal, book: BookSnapshot, tick: bigint) {
-  return makerQuoter(tick, BigInt(pilotLimits.quoteBaseLots), BigInt(pilotLimits.maxInventoryBaseLots)).decide(book, journal.position);
-}
-
-export function recordPilotPlacement(journal: OrderJournal, intents: PilotIntent[]) {
-  return journal.append(intents.map(intent => ({ kind: 'intent', orderId: intent.clientOrderId,
-    eventId: intent.clientOrderId + ':intent', receivedAt: intent.at, side: intent.side, requestedBaseLots: intent.requestedBaseLots,
-    limitPriceQuoteLotsPerUnit: intent.limitPriceQuoteLotsPerSol })));
+export function nextMakerPilotQuotes(journal: OrderJournal, book: BookSnapshot, tick: bigint, namespace: string, at: number) {
+  const strategy = makerQuoter(tick, BigInt(pilotLimits.quoteBaseLots), BigInt(pilotLimits.maxInventoryBaseLots));
+  return decideMakerOrders(strategy, journal, book, namespace, at);
 }
 
 export function recordPilotCancelRequest(journal: OrderJournal, cancellation: PilotCancellation) {

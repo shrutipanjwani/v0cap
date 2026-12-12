@@ -54,3 +54,14 @@
   .research-heading { margin-bottom: 20px; }
   .research-composer, .research-submit { padding: 13px; }
 }
+
+.market-trigger, .market-title button { padding: 6px 10px; border: 1px solid #aab4a6; color: #23312a; background: #faf8f1; border-radius: 4px; }
+.market-dialog { margin: auto; width: min(440px, 92vw); padding: 16px; border: 1px solid #aab4a6; border-radius: 6px; background: #faf8f1; color: #23312a; }
+.market-dialog::backdrop { background: rgb(15 22 18 / .45); }
+.market-title, .market-results button { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.market-dialog input { width: 100%; margin: 12px 0 8px; padding: 10px; }
+.market-results { max-height: min(52vh, 420px); overflow-y: auto; }
+.market-results button { width: 100%; text-align: left; background: transparent; color: inherit; padding: 9px; border: 0; border-bottom: 1px solid #d6d7cc; }
+.market-results button:hover, .market-results button[aria-pressed=true] { background: #e9ede4; }
+.market-results small { display: block; color: #546057; }
+.market-capability { margin-top: 10px; font-size: 12px; color: #546057; }

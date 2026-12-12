@@ -13,6 +13,7 @@
     "./phoenix-skill": "./skills/phoenix-execution/SKILL.md"
   },
   "dependencies": {
+    "@market-reps/arena-contract": "*",
     "@ellipsis-labs/rise": "0.14.1"
   },
   "devDependencies": {

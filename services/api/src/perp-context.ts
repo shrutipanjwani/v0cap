@@ -7,13 +7,12 @@ function numeric(value: unknown) {
   return (typeof value === 'number' || (typeof value === 'string' && value.trim())) && Number.isFinite(Number(value)) ? Number(value) : null;
 }
 
-export async function capturePerpContext(signal: AbortSignal, key: string | undefined, market: ArenaMarket = 'SOL-PERP'): Promise<CrossVenuePerpContext> {
-  const coin = market === 'BTC-PERP' ? 'bitcoin' : 'solana';
-  const tag = market === 'BTC-PERP' ? { market } : {};
+export async function capturePerpContext(signal: AbortSignal, key: string | undefined, market: ArenaMarket = 'SOL-PERP', coin: string | null = market === 'SOL-PERP' ? 'solana' : market === 'BTC-PERP' ? 'bitcoin' : null): Promise<CrossVenuePerpContext> {
+  const tag = market === 'SOL-PERP' ? {} : { market };
   const missing = () => ({ status: 'unavailable', source: 'CoinGecko', receivedAt: Date.now(), ...tag }) as const;
-  if (!key) return missing();
+  if (!key || !coin) return missing();
   try {
-    const response = await fetch(endpoint + '?coin_ids=' + coin + '&contract_type=perpetual', { headers: { 'x-cg-pro-api-key': key }, redirect: 'error',
+    const response = await fetch(endpoint + '?coin_ids=' + encodeURIComponent(coin) + '&contract_type=perpetual', { headers: { 'x-cg-pro-api-key': key }, redirect: 'error',
       signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) });
     if (!response.ok) return missing();
     const ticks = await response.json() as Ticker[];
