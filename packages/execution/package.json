@@ -1,0 +1,22 @@
+{
+  "name": "@market-reps/execution",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "exports": {
+    ".": "./index.ts",
+    "./phoenix": "./phoenix/index.ts",
+    "./phoenix/tape": "./phoenix/tape.ts",
+    "./phoenix-skill": "./skills/phoenix-execution/SKILL.md"
+  },
+  "dependencies": {
+    "@ellipsis-labs/rise": "0.14.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

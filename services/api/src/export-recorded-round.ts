@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { crossVenueBasisMetric, labRulePayload } from '@market-reps/arena-contract';
-import type { DecisionTrace, LabDraft, RecordedRound } from '@market-reps/arena-contract';
+import type { LabDraft, RecordedRound } from '@market-reps/arena-contract';
 import { loadStrategyLab, parsePerpStrategySpec } from './strategy-evaluation.ts';
 
 const folder = process.argv[2];
@@ -16,34 +16,17 @@ const drafts: LabDraft[] = [{ kind: 'momentum', threshold: 2 }, {
   conditions: [{ metric: crossVenueBasisMetric, operator: 'lte', threshold: 5 }],
 }];
 const replay = await loadStrategyLab(folder, spec);
-const rulesHash = hash({ spec, rules: drafts.map(labRulePayload) });
-const ruleHashes = drafts.map(draft => hash(labRulePayload(draft)));
-const traces = new Map<number, Map<number, DecisionTrace[]>>();
-const report = replay.evaluate(drafts, rulesHash, 0, undefined, (window, variant, decisions) => {
-  const variants = traces.get(window) ?? new Map<number, DecisionTrace[]>();
-  variants.set(variant, decisions);
-  traces.set(window, variants);
-});
+const variants = drafts.map((draft, index) => ({ draft, name: names[index] }));
+const rulesHash = hash({ spec, rules: drafts.map(draft => labRulePayload(draft)) });
+const report = replay.evaluate(drafts, rulesHash, 0);
+const comparisons = report.windows.map(window => replay.compareWindow(variants, window.startAt, 0, 1));
 
-const events: RecordedRound['events'] = [];
-report.windows.forEach((window, index) => {
-  window.decisions.forEach((decision, variant) => {
-    for (const trace of traces.get(window.startAt)?.get(variant) ?? []) {
-      const order = trace.order;
-      const partial = order && order.fill.filledSol > 0 && order.fill.filledSol < order.fill.requestedSol;
-      if (order?.side === 'sell' && !partial) continue;
-      const outcome = order ? (partial ? 'partial' : order.fill.filledSol ? 'filled' : 'unfilled') :
-        decision.result === 'unscored' ? 'unpriced' : 'skipped';
-      events.push({ id: `${index}-${variant}-${order?.side ?? 'signal'}`, variant, window: index, outcome,
-        ruleHash: ruleHashes[variant], reason: decision.reason, trace });
-    }
-  });
-});
-
-if (!events.some(event => event.outcome === 'partial') || !events.some(event => event.outcome === 'skipped' &&
-  event.trace.signals.filter(reading => reading.source.startsWith('Phoenix')).every(reading => reading.passed) &&
-  event.trace.signals.some(reading => reading.source.startsWith('CoinGecko') && !reading.passed))) {
-  throw new Error('The demo needs an observed partial fill and a CoinGecko-gated decision.');
+if (!comparisons.some(({ sides: [control, challenger] }) => {
+  const entry = control.decision.entry;
+  return control.signalPass && challenger.signalPass === false && entry && entry.filledSol > 0 && entry.filledSol < entry.requestedSol &&
+    challenger.signals.some(reading => reading.source.startsWith('CoinGecko') && !reading.passed);
+})) {
+  throw new Error('The demo needs a shared tick showing a partial fill and a CoinGecko gate.');
 }
 
 const round: RecordedRound = {
@@ -54,9 +37,9 @@ const round: RecordedRound = {
   notionalUsd: spec.notionalUsd, bookMaxAgeMs: report.bookMaxAgeMs, context: report.context,
   variants: report.series.map(({ netPnlUsd, drawdownUsd, closed, cumulativeUsd }, index) => ({
     name: names[index], netPnlUsd, drawdownUsd, closed, cumulativeUsd,
-    fills: events.filter(event => event.variant === index && event.trace.order?.side === 'buy' && event.trace.order.fill.filledSol > 0).length,
+    fills: report.windows.filter(window => (window.decisions[index].entry?.filledSol ?? 0) > 0).length,
   })),
-  events: events.sort((left, right) => (left.trace.order?.fill.arrivalAt ?? left.trace.at) - (right.trace.order?.fill.arrivalAt ?? right.trace.at)),
+  comparisons,
 };
 
 process.stdout.write(JSON.stringify(round) + '\n');

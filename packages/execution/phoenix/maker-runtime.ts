@@ -1,36 +1,24 @@
 import { baseUnitsToBaseLotsWithMarketParams, usdToQuoteLots } from '@ellipsis-labs/rise';
-import type { ReplayMarketRules } from '@market-reps/arena-contract';
-import { parseBookSnapshot } from './book-tape.ts';
-import type { BookSnapshot } from './book-tape.ts';
+import { clientOrderId } from '../order-evidence.ts';
+import type { QuoteLifecycleEvent } from '../order-evidence.ts';
+import type { OrderIntent, OrderSide } from '../strategy.ts';
 import { midpoint } from './displayed-fill.ts';
-import { clientOrderId } from './maker-order-evidence.ts';
-import type { QuoteLifecycleEvent } from './maker-order-evidence.ts';
-import type { PhoenixPrint } from './phoenix-flow.ts';
-import type { MarketStrategy, OrderIntent, OrderSide } from './strategy-runtime.ts';
-
-export const makerPolicy = {
-  version: 'phoenix-sol-maker-shadow-v1', bookMaxAgeMs: 1_000, feedMaxIdleMs: 5_000,
-  orderLatencyMs: 250, refreshMs: 2_500, expireMs: 12_000,
-  quoteBaseLots: '100', maxInventoryBaseLots: '300', halfSpreadTicks: '1', maxInventorySkewTicks: '2',
-} as const;
-
-export const pilotLimits = { quoteBaseLots: '5', maxInventoryBaseLots: '5', maxQuoteNotionalUsdc: '10',
-  maxNetworkFeeLamports: '10000', orderLifetimeSlots: 90, maxApprovalMs: 28_000, observationMs: 150_000 } as const;
-
-export const paperPilotPolicy = { ...makerPolicy, version: 'phoenix-sol-maker-paper-pilot-v1',
-  quoteBaseLots: pilotLimits.quoteBaseLots, maxInventoryBaseLots: pilotLimits.maxInventoryBaseLots,
-  maxQuoteNotionalUsdc: pilotLimits.maxQuoteNotionalUsdc, orderLifetimeSlots: pilotLimits.orderLifetimeSlots } as const;
+import { makerPublicPrint, makerQueueFill } from './maker-matching.ts';
+import { makerPolicy, paperPilotPolicy } from './maker-policy.ts';
+import { isPhoenixSymbol, parseBookSnapshot } from './market.ts';
+import type { BookSnapshot, PhoenixMakerRules, PhoenixPrint } from './market.ts';
+import { makerQuoter } from './quoter.ts';
 
 export type MakerEvent =
   | { kind: 'book'; at: number; book: BookSnapshot }
   | { kind: 'fills'; at: number; fills: PhoenixPrint[] }
-  | { kind: 'ready' | 'pulse' | 'fill-gap' | 'book-gap' | 'end'; at: number };
+  | { kind: 'ready' | 'pulse' | 'fill-gap' | 'book-gap' | 'timer' | 'end'; at: number };
 
 export type MakerQueueModel = 'displayed-depth' | 'zero-queue' | 'trade-through';
 
 export function parseMakerEvent(line: string): MakerEvent {
   const row = JSON.parse(line) as MakerEvent;
-  if (!row || !['book', 'fills', 'ready', 'pulse', 'fill-gap', 'book-gap', 'end'].includes(row.kind)) {
+  if (!row || !['book', 'fills', 'ready', 'pulse', 'fill-gap', 'book-gap', 'timer', 'end'].includes(row.kind)) {
     throw new Error('Unknown maker shadow packet.');
   }
   if (row.kind === 'book' && !parseBookSnapshot(row.book as unknown as Record<string, unknown>)) {
@@ -46,56 +34,30 @@ export function parseMakerEvent(line: string): MakerEvent {
 
 type IdentifiedIntent = OrderIntent & { clientOrderId: string; lastValidSlot?: number };
 type Resting = { id: number; acceptedAt: number; order: IdentifiedIntent; ahead: bigint; remaining: bigint };
-const sides = ['buy', 'sell'] as const;
 const min = (a: bigint, b: bigint) => a < b ? a : b;
 const max = (a: bigint, b: bigint) => a > b ? a : b;
-const maximum = BigInt(makerPolicy.maxInventoryBaseLots);
-const size = BigInt(makerPolicy.quoteBaseLots);
 const summarizeOrder = ({ side, policy, baseLots, limitPriceQuoteLotsPerSol }: OrderIntent) =>
   ({ side, policy, baseLots: String(baseLots), limitPriceQuoteLotsPerSol: String(limitPriceQuoteLotsPerSol) });
 
-export function makerQuoter(tick: bigint, quoteSize = size, maxPosition = maximum): MarketStrategy<BookSnapshot, bigint, OrderIntent[]> {
-  return { decide(book, position) {
-    const mid = midpoint(book);
-    if (!mid || book.bids[0][0] >= book.asks[0][0]) return [];
-    const center = (mid / tick - position * BigInt(makerPolicy.maxInventorySkewTicks) / maxPosition) * tick;
-    const edge = BigInt(makerPolicy.halfSpreadTicks) * tick;
-    const bid = min(center - edge, usdToQuoteLots(book.bids[0][0]));
-    const ask = max(center + edge, usdToQuoteLots(book.asks[0][0]));
-    return sides.flatMap(side => {
-      const price = side === 'buy' ? bid : ask;
-      const capacity = side === 'buy' ? maxPosition - position : maxPosition + position;
-      const baseLots = min(quoteSize, capacity);
-      return baseLots > 0n && price > 0n ? [{ side, policy: 'post-only', baseLots, limitPriceQuoteLotsPerSol: price }] : [];
-    });
-  } };
-}
-
-export function makerPublicPrint(trade: PhoenixPrint, rules: ReplayMarketRules, tick: bigint) {
-  if (!['PlaceMarketOrder', 'PlaceLimitOrder'].includes(trade.instruction)) return;
-  const lots = baseUnitsToBaseLotsWithMarketParams(Math.abs(trade.takerBase), rules);
-  if (lots <= 0n) return;
-  const priceNumerator = usdToQuoteLots(Math.abs(trade.takerQuote)) * 10n ** BigInt(rules.baseLotsDecimals);
-  if (priceNumerator % (lots * tick) !== 0n) return;
-  return { lots, price: priceNumerator / lots, side: trade.takerBase > 0 ? 'sell' as const : 'buy' as const };
-}
-
-export function makerQueueFill(lots: bigint, ahead: bigint, capacity: bigint, through: boolean) {
-  const available = through ? lots : max(0n, lots - ahead);
-  return { filled: min(capacity, available), ahead: through ? 0n : max(0n, ahead - lots) };
-}
-
-export function createMakerShadow(rules: ReplayMarketRules, namespace = 'SOL-PERP',
+export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PERP',
   policy: typeof makerPolicy | typeof paperPilotPolicy = makerPolicy,
-  { queueModel = 'displayed-depth', quoteNotBefore = 0 }: { queueModel?: MakerQueueModel; quoteNotBefore?: number } = {}) {
+  { queueModel = 'displayed-depth', quoteNotBefore = 0, budget, gapsBeforeTimers = false }: {
+    queueModel?: MakerQueueModel; quoteNotBefore?: number; budget?: { quoteUsd: number; inventoryUsd: number }; gapsBeforeTimers?: boolean;
+  } = {}) {
   const scale = 10n ** BigInt(rules.baseLotsDecimals);
   const tick = BigInt(rules.tickSize) * scale;
-  if (rules.symbol !== 'SOL' || tick <= 0n) throw new Error('The shadow quoter requires Phoenix SOL market rules.');
+  if (!isPhoenixSymbol(rules.symbol) || tick <= 0n) throw new Error('The shadow quoter requires valid Phoenix market rules.');
   const inventoryCap = BigInt(policy.maxInventoryBaseLots);
-  const openCapacity = (side: OrderSide, position: bigint) => side === 'buy' ? inventoryCap - position : inventoryCap + position;
-  const strategy = makerQuoter(tick, BigInt(policy.quoteBaseLots), inventoryCap);
+  const inventoryBudget = budget ? usdToQuoteLots(budget.inventoryUsd) * scale : undefined;
+  const openCapacity = (order: OrderIntent) => {
+    const cap = inventoryBudget === undefined ? inventoryCap : min(inventoryCap, inventoryBudget / order.limitPriceQuoteLotsPerSol);
+    return max(0n, order.side === 'buy' ? cap - position : cap + position);
+  };
+  const strategy = makerQuoter(tick, BigInt(policy.quoteBaseLots), inventoryCap, budget && { ...budget, baseLotsDecimals: rules.baseLotsDecimals });
   const paperPilot = policy.version === paperPilotPolicy.version;
-  if (paperPilot && rules.baseLotsDecimals !== 2) throw new Error('The paper pilot needs one SOL base lot to equal 0.01 SOL.');
+  if (paperPilot && (rules.symbol !== 'SOL' || rules.baseLotsDecimals !== 2)) {
+    throw new Error('The legacy paper pilot needs one SOL base lot to equal 0.01 SOL.');
+  }
   const decisions: unknown[] = [];
   const observed: unknown[] = [];
   const lifecycle: QuoteLifecycleEvent[] = [];
@@ -162,7 +124,7 @@ export function createMakerShadow(rules: ReplayMarketRules, namespace = 'SOL-PER
       const levels = side === 'buy' ? book.bids : book.asks;
       const displayed = levels.find(([price]) => usdToQuoteLots(price) === limit);
       const ahead = displayed && queueModel !== 'zero-queue' ? baseUnitsToBaseLotsWithMarketParams(displayed[1], rules) : 0n;
-      const remaining = min(openCapacity(side, position), order.baseLots);
+      const remaining = min(openCapacity(order), order.baseLots);
       if (remaining <= 0n) { endOrder(at, order, 'inventory-limit'); continue; }
       const quote = { id: ++quoteId, acceptedAt: at, order, ahead, remaining };
       quotes.set(side, quote);
@@ -204,7 +166,7 @@ export function createMakerShadow(rules: ReplayMarketRules, namespace = 'SOL-PER
     if (through) throughPrints++;
     else atPricePrints++;
     const before = quote.ahead;
-    const capacity = min(quote.remaining, openCapacity(side, position));
+    const capacity = min(quote.remaining, openCapacity(quote.order));
     const zeroAhead = min(capacity, lots);
     const { filled, ahead } = queueModel === 'trade-through' && !through ? { filled: 0n, ahead: before } :
       makerQueueFill(lots, before, capacity, through);
@@ -231,6 +193,11 @@ export function createMakerShadow(rules: ReplayMarketRules, namespace = 'SOL-PER
     const { at } = event;
     if (ended || !Number.isSafeInteger(at) || at <= 0 || at < lastAt) throw new Error('Invalid event order in Phoenix maker shadow.');
     lastAt = at;
+    if (gapsBeforeTimers && (event.kind === 'book-gap' || event.kind === 'fill-gap' || event.kind === 'end')) {
+      if (event.kind === 'fill-gap') feedAt = undefined;
+      if (event.kind === 'book-gap') latestBook = undefined;
+      withdraw(at, event.kind === 'end' ? 'end-of-tape' : event.kind);
+    }
     advance(at, event.kind === 'book' ? event.book.slot : undefined);
     if (event.kind === 'end') {
       withdraw(at, 'end-of-tape');
@@ -274,7 +241,7 @@ export function createMakerShadow(rules: ReplayMarketRules, namespace = 'SOL-PER
     }
   }
 
-  return { ingest, finish() {
+  return { ingest, lifecycleSince: (offset: number) => lifecycle.slice(offset), finish() {
     if (!ended) throw new Error('The shadow input has no end marker.');
     return { decisions, observed, lifecycle, stats: { quoteActivations: quoteId, publicPrints, repeatedPrints, unsupportedPrints,
       atPricePrints, throughPrints, ambiguousTiming, modeledFills, eligiblePrintBaseLots: String(eligiblePrintLots),

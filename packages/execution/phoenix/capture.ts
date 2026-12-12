@@ -1,17 +1,21 @@
 import { appendFileSync, closeSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { BOOK_TAPE_FORMAT, BOOK_TAPE_MARKET, PHOENIX_BOOK_SNAPSHOT, PHOENIX_BOOK_SOURCE, PHOENIX_HTTP_MAX_ROUND_TRIP_MS, cursorRegressed, parseBookSnapshot } from './book-tape.ts';
+import { BOOK_TAPE_FORMAT, BOOK_TAPE_MARKET, PHOENIX_BOOK_SOURCE, PHOENIX_HTTP_MAX_ROUND_TRIP_MS, cursorRegressed, parseBookSnapshot, phoenixBookSnapshot } from './book-tape.ts';
 import type { BookSnapshot, TapeEndReason, TapeEvent, TapeGapReason, TapeHeader, TapePayload } from './book-tape.ts';
-import { recordLiveFills } from './phoenix-live-fills.ts';
-import type { PhoenixLiveFillFrame } from './phoenix-live-fills.ts';
+import { recordLiveFills } from './live-fills.ts';
+import type { PhoenixLiveFillFrame } from './live-fills.ts';
+import { isPhoenixSymbol } from './market.ts';
 
 const bookTimeoutMs = 5_000;
 const maxTapeBytes = 64 * 1024 * 1024;
 const supplementAfterMs = 350;
 const snapshotIntervalMs = 225;
 
-function receiveBooks(signal: AbortSignal, onBook: (book: BookSnapshot, receivedAt: number) => TapeGapReason | undefined, fills?: ReturnType<typeof recordLiveFills>) {
+export type PhoenixAccountObserver = { authority: string; onState: (message: Record<string, unknown>, receivedAt: number) => void };
+
+function receiveBooks(symbol: string, signal: AbortSignal, onBook: (book: BookSnapshot, receivedAt: number) => TapeGapReason | undefined,
+  fills?: ReturnType<typeof recordLiveFills>, account?: PhoenixAccountObserver) {
   return new Promise<TapeGapReason | 'stopped'>((resolveConnection, reject) => {
     if (signal.aborted) {
       resolveConnection('stopped');
@@ -36,8 +40,9 @@ function receiveBooks(signal: AbortSignal, onBook: (book: BookSnapshot, received
     }
 
     socket.addEventListener('open', () => {
-      socket.send(JSON.stringify({ type: 'subscribe', subscription: { channel: 'l2Book', coin: BOOK_TAPE_MARKET } }));
-      if (fills) socket.send(JSON.stringify({ type: 'subscribe', subscription: { channel: 'fills', marketSymbol: BOOK_TAPE_MARKET } }));
+      socket.send(JSON.stringify({ type: 'subscribe', subscription: { channel: 'l2Book', coin: symbol } }));
+      if (fills) socket.send(JSON.stringify({ type: 'subscribe', subscription: { channel: 'fills', marketSymbol: symbol } }));
+      if (account) socket.send(JSON.stringify({ type: 'subscribe', subscription: { channel: 'traderState', authority: account.authority, traderPdaIndex: 0 } }));
     }, options);
     socket.addEventListener('close', () => finish('socket-closed'), options);
     socket.addEventListener('error', () => finish('socket-error'), options);
@@ -54,7 +59,17 @@ function receiveBooks(signal: AbortSignal, onBook: (book: BookSnapshot, received
         return;
       }
 
-      try { if (fills?.frame(message, receivedAt)) return; }
+      try {
+        if (account) {
+          const subscription = message.subscription as { channel?: string } | undefined;
+          if (subscription?.channel === 'traderState') return;
+          if (message.channel === 'traderState') {
+            if (message.authority === account.authority && message.traderPdaIndex === 0) account.onState(message, receivedAt);
+            return;
+          }
+        }
+        if (fills?.frame(message, receivedAt)) return;
+      }
       catch (error) { closeConnection(); reject(error); return; }
 
       if (message.type === 'subscriptionError' || message.channel === 'error' ||
@@ -64,7 +79,7 @@ function receiveBooks(signal: AbortSignal, onBook: (book: BookSnapshot, received
       }
       if (message.channel !== 'l2Book') return;
       const book = parseBookSnapshot(message);
-      if (message.coin !== BOOK_TAPE_MARKET || message.bypassExecutionBand === true || !book || book.transport) {
+      if (message.coin !== symbol || message.bypassExecutionBand === true || !book || book.transport) {
         finish('invalid-book');
         return;
       }
@@ -86,7 +101,8 @@ function receiveBooks(signal: AbortSignal, onBook: (book: BookSnapshot, received
   });
 }
 
-async function supplementBooks(signal: AbortSignal, bookAge: () => number, onBook: (book: BookSnapshot, receivedAt: number) => void) {
+async function supplementBooks(symbol: string, signal: AbortSignal, bookAge: () => number, onBook: (book: BookSnapshot, receivedAt: number) => void) {
+  const snapshotUrl = phoenixBookSnapshot(symbol);
   let nextRequest = 0;
   while (!signal.aborted) {
     const wait = Math.max(1, supplementAfterMs - bookAge(), nextRequest - performance.now());
@@ -101,13 +117,13 @@ async function supplementBooks(signal: AbortSignal, bookAge: () => number, onBoo
     nextRequest = performance.now() + snapshotIntervalMs;
     let snapshot: BookSnapshot | undefined;
     try {
-      const response = await fetch(PHOENIX_BOOK_SNAPSHOT, {
+      const response = await fetch(snapshotUrl, {
         cache: 'no-store', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PHOENIX_HTTP_MAX_ROUND_TRIP_MS)]),
       });
       if (response.status === 429 || response.status >= 500) nextRequest = performance.now() + 2_000;
       if (!response.ok || Number(response.headers.get('age')) > 0) continue;
       const value = await response.json();
-      if (value?.symbol !== BOOK_TAPE_MARKET || value.bypassExecutionBand === true) continue;
+      if (value?.symbol !== symbol || value.bypassExecutionBand === true) continue;
       snapshot = parseBookSnapshot({ ...value, transport: 'http', requestedAt, timestamp: null, slotIndex: null });
     } catch {
       continue;
@@ -118,7 +134,9 @@ async function supplementBooks(signal: AbortSignal, bookAge: () => number, onBoo
 }
 
 export async function capturePhoenixTape(path: string, durationMs: number, externalSignal?: AbortSignal, dense = false,
-  liveFillsPath?: string, observer?: { book: (event: TapeEvent) => void; fills: (event: PhoenixLiveFillFrame) => void }) {
+  liveFillsPath?: string, observer?: { book: (event: TapeEvent) => void; fills: (event: PhoenixLiveFillFrame) => void },
+  symbol = BOOK_TAPE_MARKET, account?: PhoenixAccountObserver) {
+  if (!isPhoenixSymbol(symbol)) throw new Error('Choose a Phoenix market symbol.');
   mkdirSync(dirname(path), { recursive: true });
   const file = openSync(path, 'wx', 0o600);
   const startedAt = Date.now();
@@ -141,8 +159,8 @@ export async function capturePhoenixTape(path: string, durationMs: number, exter
   }
 
   const header: TapeHeader = {
-    kind: 'header', format: BOOK_TAPE_FORMAT, source: PHOENIX_BOOK_SOURCE, symbol: BOOK_TAPE_MARKET,
-    startedAt, durationMs, bookTimeoutMs, ...(dense ? { snapshotSource: PHOENIX_BOOK_SNAPSHOT } : {}),
+    kind: 'header', format: BOOK_TAPE_FORMAT, source: PHOENIX_BOOK_SOURCE, symbol,
+    startedAt, durationMs, bookTimeoutMs, ...(dense ? { snapshotSource: phoenixBookSnapshot(symbol) } : {}),
   };
 
   function write(payload: TapePayload, receivedAt = Date.now()) {
@@ -178,21 +196,21 @@ export async function capturePhoenixTape(path: string, durationMs: number, exter
   let snapshotWork: Promise<{ error: unknown } | void> | undefined;
   let liveFills: ReturnType<typeof recordLiveFills> | undefined;
   try {
-    if (liveFillsPath) liveFills = recordLiveFills(liveFillsPath, observer?.fills);
+    if (liveFillsPath) liveFills = recordLiveFills(liveFillsPath, observer?.fills, symbol);
     const line = `${JSON.stringify(header)}\n`;
     appendFileSync(file, line);
     bytes = Buffer.byteLength(line);
-    if (dense) snapshotWork = supplementBooks(signal, () => performance.now() - lastBookAt, recordBook).catch(error => {
+    if (dense) snapshotWork = supplementBooks(symbol, signal, () => performance.now() - lastBookAt, recordBook).catch(error => {
       stop.abort();
       return { error };
     });
 
     while (!signal.aborted) {
-      const reason = await receiveBooks(signal, (book, receivedAt) => {
+      const reason = await receiveBooks(symbol, signal, (book, receivedAt) => {
         if (cursorRegressed(book, lastSocketBook)) return 'cursor-regressed';
         lastSocketBook = book;
         recordBook(book, receivedAt);
-      }, liveFills);
+      }, liveFills, account);
       if (reason === 'stopped' || signal.aborted) break;
       if (!gapOpen && (!dense || performance.now() - lastBookAt > bookTimeoutMs)) {
         if (!write({ kind: 'gap', reason, lastBookOffsetMs })) break;

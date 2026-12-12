@@ -26,8 +26,10 @@ async function read<T>(endpoint: string, token: string, signal: AbortSignal): Pr
   return response.json() as Promise<T>;
 }
 
-export default function CapitalReadinessPanel({ endpoint, token, version, changedRules, trialCommitment }: {
-  endpoint: string; token: string; version: number; changedRules: boolean; trialCommitment?: string;
+const sharedCheckIds = new Set(['funding-verified', 'sessions', 'session-span', 'paired-windows', 'shared-coverage']);
+
+export default function CapitalReadinessPanel({ endpoint, token, version, live, changedRules, trialCommitment, paperOnly }: {
+  endpoint: string; token: string; version: number; live: boolean; changedRules: boolean; trialCommitment?: string; paperOnly: boolean;
 }) {
   const [readiness, setReadiness] = useState<CapitalReadiness>();
   const [ring, setRing] = useState<PrivacyRingsStatus>();
@@ -35,6 +37,8 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
   const [error, setError] = useState('');
   const [ringError, setRingError] = useState('');
   const settlement = readiness?.devnetSettlement ?? ring?.settlement;
+  const checks = readiness?.variants[0]?.checks ?? [];
+  const shared = checks.filter(check => sharedCheckIds.has(check.id) && !check.passed);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -45,7 +49,7 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
       if (!controller.signal.aborted) setError('Capital Readiness could not load.');
     });
     return () => controller.abort();
-  }, [endpoint, token, version]);
+  }, [endpoint, token, version, live]);
 
   async function verifyRing() {
     setChecking(true);
@@ -58,7 +62,7 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
   return (
     <section className="thesis-progress capital-readiness" aria-labelledby="capital-heading">
       <div className="capital-header">
-        <div><h3 id="capital-heading">Capital Readiness</h3>
+        <div><h3 id="capital-heading">What still blocks funding</h3>
           {readiness && <p>{usd.format(readiness.notionalUsd)} locked entry target · {readiness.completedSessions} funding-reconciled {readiness.completedSessions === 1 ? 'session' : 'sessions'} · {readiness.comparableWindows}/{readiness.windows} comparable windows</p>}
         </div>
         <span className="thesis-lock-badge">Funding locked</span>
@@ -68,20 +72,26 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
       {readiness && !readiness.variants.length && <p>Lock a forward trial to begin the qualification record.</p>}
       {changedRules && <p>These checks apply to the frozen rules. Revised proposals need their own forward evidence.</p>}
       {!!readiness?.variants.length && <>
-        <p>Paper qualification uses the same funding-reconciled ledgers as Private rounds, including modeled taker fees and actual Phoenix funding.</p>
+        <p className="thesis-note">Only funding-reconciled forward rounds count toward this gate.</p>
         {!!readiness.awaitingFunding && <p>{readiness.awaitingFunding} locked {readiness.awaitingFunding === 1 ? 'round awaits' : 'rounds await'} funding reconciliation.</p>}
+        {shared.length > 0 && <div className="capital-variant">
+          <h4>Shared evidence requirements</h4>
+          <CheckTable checks={shared} />
+        </div>}
         <div className="capital-variants">
           {readiness.variants.map(variant => {
-            const open = variant.checks.filter(check => !check.passed);
+            const specific = variant.checks.filter(check => !sharedCheckIds.has(check.id));
+            const open = specific.filter(check => !check.passed);
+            const passed = variant.checks.filter(check => check.passed);
             return (
             <article className="capital-variant" key={variant.ruleFingerprint}>
               <h4>{variant.name}</h4>
-              <p>{variant.status === 'paper-qualified' ? 'Paper qualified' : 'Building evidence'} · {variant.checks.length - open.length}/{variant.checks.length} checks passed</p>
+              <p>{variant.status === 'paper-qualified' ? 'Paper qualified' : 'Building evidence'} · {passed.length}/{variant.checks.length} checks passed</p>
               {open.length > 0 && <div className="open-capital-checks">
-                <h5>Open paper checks</h5><CheckTable checks={open} />
+                <h5>Open strategy checks</h5><CheckTable checks={open} />
               </div>}
-              {variant.checks.length > open.length && <details className="capital-passed-checks">
-                <summary>Passed checks</summary><CheckTable checks={variant.checks.filter(check => check.passed)} />
+              {passed.length > 0 && <details className="capital-passed-checks">
+                <summary>Passed checks</summary><CheckTable checks={passed} />
               </details>}
             </article>
             );
@@ -99,10 +109,10 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
         </details>}
       </>}
       {!!readiness?.fundingBlockers.length && <div className="capital-ring">
-        <h4>Live funding requirements</h4>
-        <ul>{readiness.fundingBlockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul>
+        <h4>Release and live execution requirements</h4>
+        <ul>{readiness.fundingBlockers.filter(blocker => blocker !== 'Reconcile Phoenix funding for the active locked round.').map(blocker => <li key={blocker}>{blocker}</li>)}</ul>
       </div>}
-      <div className="capital-ring">
+      {!paperOnly && <div className="capital-ring">
         <h4>Privacy Rings</h4>
         <ol>
           <li><strong>Verify deployment.</strong> Check the devnet programs, state tree, and native SOL interface at a finalized slot.
@@ -122,7 +132,7 @@ export default function CapitalReadinessPanel({ endpoint, token, version, change
             <DevnetCollateralReview key={trialCommitment + ':' + readiness?.evidenceId} endpoint={endpoint} token={token} readiness={readiness} trialCommitment={trialCommitment} />
           </li>
         </ol>
-      </div>
+      </div>}
     </section>
   );
 }

@@ -5,10 +5,10 @@ import {
 } from '@solana/kit';
 import { baseLots, createPhoenixClient, decodeTrader, deriveTraderAddresses, OrderFlags, PHOENIX_PROGRAM_ADDRESS,
   Side, symbol, ticks, usdToQuoteLots, type Authority } from '@ellipsis-labs/rise';
-import { PHOENIX_BOOK_SNAPSHOT, parseBookSnapshot } from './book-tape.ts';
-import type { BookSnapshot } from './book-tape.ts';
-import type { QuoteLifecycleEvent } from './maker-order-evidence.ts';
-import { pilotLimits } from './phoenix-maker.ts';
+import { PHOENIX_BOOK_SNAPSHOT, parseBookSnapshot } from '@market-reps/execution/phoenix/tape';
+import type { BookSnapshot } from '@market-reps/execution/phoenix/tape';
+import type { QuoteLifecycleEvent } from '@market-reps/execution';
+import { pilotLimits } from '@market-reps/execution/phoenix';
 export { pilotLimits };
 
 const phoenixUrl = 'https://perp-api.phoenix.trade';

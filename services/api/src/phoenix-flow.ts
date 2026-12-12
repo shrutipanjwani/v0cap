@@ -2,45 +2,30 @@ import { appendFileSync, closeSync, fsyncSync, openSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PerpFlowEvidence } from '@market-reps/arena-contract';
+import { measurePerpFlow, normalizePhoenixFill } from '@market-reps/execution/phoenix';
+import type { PhoenixPrint } from '@market-reps/execution/phoenix';
 
-const endpoint = 'https://perp-api.phoenix.trade/v1/trades/SOL/fills';
-const legacyEndpoint = `${endpoint}?limit=100`;
+export { normalizePhoenixFill };
+export type { PhoenixPrint };
+
+const fillsUrl = (symbol: string) => 'https://perp-api.phoenix.trade/v1/trades/' + encodeURIComponent(symbol) + '/fills';
 const pollIntervalMs = 2_000;
 const maxPollAgeMs = 5_000;
-const voluntaryOrders = new Set(['PlaceMarketOrder', 'PlaceLimitOrder']);
-export type PhoenixPrint = { eventAt: number; signature: string; takerBase: number; takerQuote: number; instruction: string };
 type Print = PhoenixPrint;
 type FlowPoll = { kind: 'poll'; receivedAt: number } & ({ status: 'ok'; fills: Print[]; hasMore: boolean; fromAt?: number; untilAt?: number } |
   { status: 'unavailable'; reason?: 'timeout' | 'rate-limit' | 'upstream' | 'invalid' });
-type Header = { kind: 'header'; format: 'phoenix-sol-fills-v1' | 'phoenix-sol-fills-v2'; source: typeof endpoint | typeof legacyEndpoint; startedAt: number };
+type Header = { kind: 'header'; format: 'phoenix-sol-fills-v1' | 'phoenix-sol-fills-v2' | 'phoenix-perp-fills-v1'; source: string; symbol?: string; startedAt: number };
 type End = { kind: 'end'; endedAt: number };
 
-export function normalizePhoenixFill(row: Record<string, unknown>): Print {
-  const { marketSymbol, baseQty, quoteQty, timestamp, transactionSignature, instructionType } = row;
-  const takerBase = typeof baseQty === 'string' ? Number(baseQty) : NaN;
-  const takerQuote = typeof quoteQty === 'string' ? Number(quoteQty) : NaN;
-  const eventAt = typeof timestamp === 'string' && /^\d{4}-\d\d-\d\dT/.test(timestamp) ? Date.parse(timestamp) : Number(timestamp);
-  if (marketSymbol !== 'SOL' || typeof transactionSignature !== 'string' || !transactionSignature || typeof instructionType !== 'string' ||
-      !Number.isSafeInteger(eventAt) || eventAt <= 0 || !Number.isFinite(takerBase) || takerBase === 0 || !Number.isFinite(takerQuote) ||
-      takerQuote === 0 || Math.sign(takerBase) === Math.sign(takerQuote)) throw new Error('Invalid Phoenix fill.');
-  return { eventAt, signature: transactionSignature, takerBase, takerQuote, instruction: instructionType };
-}
-
-export function measurePerpFlow(fills: Print[], from: number, receivedAt: number, knownAt = receivedAt): PerpFlowEvidence {
-  const eligible = fills.filter(fill => fill.eventAt > from && fill.eventAt <= knownAt && voluntaryOrders.has(fill.instruction));
-  const volumeUsd = eligible.reduce((sum, fill) => sum + Math.abs(fill.takerQuote), 0);
-  const buyUsd = eligible.reduce((sum, fill) => sum + (fill.takerBase > 0 ? Math.abs(fill.takerQuote) : 0), 0);
-  return { status: 'usable', receivedAt, tradeCount: eligible.length, volumeUsd, buyShare: volumeUsd ? buyUsd / volumeUsd : 0 };
-}
-
-export async function capturePhoenixFlow(path: string, durationMs: number, flowWindowMs: number, signal: AbortSignal) {
+export async function capturePhoenixFlow(path: string, durationMs: number, flowWindowMs: number, signal: AbortSignal, symbol = 'SOL') {
+  const endpoint = fillsUrl(symbol);
   const fd = openSync(path, 'wx', 0o600);
   const stop = AbortSignal.any([signal, AbortSignal.timeout(durationMs)]);
   let successfulPolls = 0;
   const failures: Partial<Record<'timeout' | 'rate-limit' | 'upstream' | 'invalid', number>> = {};
   const write = (row: Header | FlowPoll | End) => appendFileSync(fd, JSON.stringify(row) + '\n');
   try {
-    write({ kind: 'header', format: 'phoenix-sol-fills-v2', source: endpoint, startedAt: Date.now() });
+    write({ kind: 'header', format: symbol === 'SOL' ? 'phoenix-sol-fills-v2' : 'phoenix-perp-fills-v1', source: endpoint, startedAt: Date.now(), ...(symbol !== 'SOL' && { symbol }) });
     while (!stop.aborted) {
       let due = performance.now() + pollIntervalMs;
       const untilAt = Date.now();
@@ -63,7 +48,7 @@ export async function capturePhoenixFlow(path: string, durationMs: number, flowW
         const result = await response.json() as { data?: Record<string, unknown>[]; hasMore?: boolean };
         const receivedAt = Date.now();
         if (!Array.isArray(result.data) || result.data.length > 100 || typeof result.hasMore !== 'boolean') throw new Error('Invalid Phoenix fill page.');
-        const fills = result.data.map(normalizePhoenixFill).sort((a, b) => b.eventAt - a.eventAt);
+        const fills = result.data.map(row => normalizePhoenixFill(row, symbol)).sort((a, b) => b.eventAt - a.eventAt);
         if (fills.some(fill => fill.eventAt < fromAt || fill.eventAt >= untilAt)) throw new Error('Phoenix returned fills outside the requested range.');
         poll = { kind: 'poll', status: 'ok', receivedAt, fills, hasMore: result.hasMore, fromAt, untilAt };
         successfulPolls++;
@@ -82,12 +67,14 @@ export async function capturePhoenixFlow(path: string, durationMs: number, flowW
   return { successfulPolls, failures };
 }
 
-export async function loadPhoenixFlow(path: string) {
+export async function loadPhoenixFlow(path: string, symbol = 'SOL') {
+  const endpoint = fillsUrl(symbol);
+  const legacyEndpoint = endpoint + '?limit=100';
   const raw = await readFile(path, 'utf8');
   const [header, ...polls] = raw.trimEnd().split('\n').map(line => JSON.parse(line)) as [Header, ...(FlowPoll | End)[]];
   const end = polls.pop();
-  const ranged = header?.format === 'phoenix-sol-fills-v2';
-  if (header?.kind !== 'header' || (ranged ? header.source !== endpoint : header.format !== 'phoenix-sol-fills-v1' || header.source !== legacyEndpoint) ||
+  const ranged = header?.format === 'phoenix-sol-fills-v2' || header?.format === 'phoenix-perp-fills-v1';
+  if (header?.kind !== 'header' || (header.symbol ?? 'SOL') !== symbol || (ranged ? header.source !== endpoint : header.format !== 'phoenix-sol-fills-v1' || header.source !== legacyEndpoint) ||
       !Number.isSafeInteger(header.startedAt) || end?.kind !== 'end' || !Number.isSafeInteger(end.endedAt) || end.endedAt < header.startedAt) {
     throw new Error('Phoenix fills tape is incomplete.');
   }

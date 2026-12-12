@@ -5,6 +5,7 @@ import {
   createPhoenixClient, feeRateToMicro, QUOTE_LOTS_PER_USD, SelfTradeBehavior, Side, usdToQuoteLots,
 } from '@ellipsis-labs/rise';
 import type { Observation, OrderReview, OrderReviewRequest } from '@market-reps/arena-contract';
+import { phoenixRulesSnapshot } from '@market-reps/execution/phoenix/tape';
 import { compare } from './decision.ts';
 
 const symbol = 'SOL';
@@ -22,7 +23,7 @@ type MarketRules = {
   capturedAt: number;
 };
 
-const recordedRules: MarketRules = JSON.parse(await readFile(new URL('../order-review-market.json', import.meta.url), 'utf8'));
+const recordedRules: MarketRules = JSON.parse(await readFile(phoenixRulesSnapshot, 'utf8'));
 const liveMaxAge = 30_000;
 
 export class OrderReviewError extends Error {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { OrderSide } from './strategy-runtime.ts';
+import type { OrderSide } from './strategy.ts';
 
 export type QuoteLifecycleEvent =
   | { kind: 'intent'; at: number; clientOrderId: string; side: OrderSide; limitPriceQuoteLotsPerSol: string; requestedBaseLots: string }
@@ -15,8 +15,14 @@ export const clientOrderId = (namespace: string, at: number, slot: number, side:
   String(BigInt('0x' + sha256(JSON.stringify([makerLifecycleProtocol, namespace, at, slot, side])).slice(0, 32)));
 
 export function paperQuoteOutcomes(lifecycle: QuoteLifecycleEvent[]) {
+  const orders = new Map<string, QuoteLifecycleEvent[]>();
+  for (const event of lifecycle) {
+    const events = orders.get(event.clientOrderId);
+    if (events) events.push(event);
+    else orders.set(event.clientOrderId, [event]);
+  }
   return lifecycle.filter(event => event.kind === 'intent').map(intent => {
-    const events = lifecycle.filter(event => event.clientOrderId === intent.clientOrderId);
+    const events = orders.get(intent.clientOrderId)!;
     const accepted = events.find(event => event.kind === 'paper-accepted');
     const finished = events.find(event => event.kind === 'paper-ended');
     const fills = events.filter(event => event.kind === 'paper-fill');

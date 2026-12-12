@@ -2,7 +2,7 @@ import { appendFileSync, closeSync, fsyncSync, mkdirSync, openSync } from 'node:
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openEvidenceStore } from './evidence.ts';
-import { capturePhoenixTape } from './phoenix-capture.ts';
+import { capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
 import { collectPoolTrades, spotPools } from './spot-trades.ts';
 import type { SpotTapeHeader, SpotTapeEnd, SpotPoll } from './spot-trades.ts';
 

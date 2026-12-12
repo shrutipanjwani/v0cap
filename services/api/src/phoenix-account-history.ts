@@ -1,6 +1,6 @@
 import { QUOTE_LOTS_PER_USD } from '@ellipsis-labs/rise';
 import { isAddress } from '@solana/kit';
-import type { QuoteLifecycleEvent } from './maker-order-evidence.ts';
+import type { QuoteLifecycleEvent } from '@market-reps/execution';
 import { accountProtocol, parseAccountEvidence } from './phoenix-order-reconciliation.ts';
 
 const protocol = 'v0cap-phoenix-account-history-v1';

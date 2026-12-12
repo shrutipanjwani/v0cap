@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { QUOTE_LOTS_PER_USD } from '@ellipsis-labs/rise';
-import { labVariantRef } from '@market-reps/arena-contract';
-import type { LabKind, ThesisTrial } from '@market-reps/arena-contract';
+import { arenaMarkets, labVariantRef, marketBase } from '@market-reps/arena-contract';
+import type { ArenaMarket, LabKind, ThesisTrial } from '@market-reps/arena-contract';
+import { phoenixRulesSnapshot } from '@market-reps/execution/phoenix/tape';
 import { hasVerifiedForwardLock, isVerifiedPrivateRound } from './capital-readiness.ts';
 import { readRecordedReplayRules } from './fill-replay.ts';
 import { encodeSimulatedFill, fundingReplayPolicy, runFundedReplay } from './funded-replay.ts';
@@ -19,6 +20,7 @@ const protocol = 'v0cap-phoenix-replay-seal-v1';
 const fundedProtocol = 'v0cap-phoenix-replay-seal-v2';
 const requiredInputs = ['round-lock.json', 'phoenix-market-rules.json', 'phoenix.ndjson', 'phoenix-fills.ndjson', 'perp-context.json'] as const;
 const liveFills = 'phoenix-live-fills.ndjson';
+const orderedMarket = 'market-events.ndjson';
 const fundingHistory = 'phoenix-funding-history.json';
 const sha256Pattern = /^[a-f0-9]{64}$/;
 const sha256 = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
@@ -27,7 +29,7 @@ type FrozenRound = Omit<ThesisTrial, 'report' | 'error'> & { execution: NonNulla
 type ReplayManifest = {
   protocol: typeof protocol | typeof fundedProtocol;
   evaluator: 'strategy-lab-replay-v1';
-  market: 'SOL-PERP';
+  market: ArenaMarket;
   engine: Awaited<ReturnType<typeof identifyEngine>>;
   inputs: Record<string, FileIdentity>;
   tapeId: string;
@@ -49,14 +51,16 @@ async function identifyCode(directory: string, extension: string) {
 
 async function identifyEngine() {
   const contracts = fileURLToPath(import.meta.resolve('@market-reps/arena-contract'));
+  const execution = fileURLToPath(import.meta.resolve('@market-reps/execution'));
   const rise = fileURLToPath(import.meta.resolve('@ellipsis-labs/rise'));
-  const [api, contract, sdk, dependencies] = await Promise.all([
+  const [api, contract, runtime, sdk, dependencies] = await Promise.all([
     identifyCode(import.meta.dirname, extname(import.meta.filename)),
     identifyCode(dirname(contracts), extname(contracts)),
+    identifyCode(dirname(execution), extname(execution)),
     identifyCode(dirname(rise), extname(rise)),
     readFile(new URL('../../../package-lock.json', import.meta.url)).then(sha256),
   ]);
-  return { node: process.version, apiSha256: api, contractSha256: contract, riseSha256: sdk, dependencyLockSha256: dependencies };
+  return { node: process.version, apiSha256: api, contractSha256: contract, executionSha256: runtime, riseSha256: sdk, dependencyLockSha256: dependencies };
 }
 
 async function readRegularFile(path: string) {
@@ -83,14 +87,14 @@ async function createOutput<T>(directory: string, write: () => Promise<T>) {
 
 async function openFrozenReplay(folder: string, manifest: ReplayManifest) {
   const lock = JSON.parse(await readFile(join(folder, 'round-lock.json'), 'utf8')) as FrozenRound;
-  if (lock.status !== 'complete' || lock.commitment !== manifest.roundCommitment || !hasVerifiedForwardLock(lock) ||
+  if (lock.status !== 'complete' || lock.commitment !== manifest.roundCommitment || !hasVerifiedForwardLock(lock) || (lock.execution.market ?? 'SOL-PERP') !== manifest.market ||
       !lock.variants.some(rule => rule.draft.kind === manifest.strategy.kind &&
         labVariantRef(rule.draft) === (manifest.strategy.reference ?? manifest.strategy.kind) &&
         rule.ruleFingerprint === manifest.strategy.fingerprint)) {
     throw new Error('The selected strategy does not match the original forward lock.');
   }
   const rules = await readRecordedReplayRules(join(folder, 'phoenix-market-rules.json'));
-  const replay = await loadStrategyLab(folder, lock.execution, rules);
+  const replay = await loadStrategyLab(folder, lock.execution, rules, manifest.market, lock.exitCoverage ? lock.endsAt : undefined);
   if (replay.tapeId !== manifest.tapeId || replay.captureStartedAt < lock.lockedAt) {
     throw new Error('The Phoenix tape does not match the archived round or predates its lock.');
   }
@@ -102,14 +106,14 @@ export async function sealReplay(tape: string, archivedRound: string, reference:
   if (!isVerifiedPrivateRound(round)) throw new Error('Use a completed Arena round with verified forward evidence.');
   const selected = round.variants.find(variant => labVariantRef(variant.draft) === reference);
   if (!selected?.ruleFingerprint) throw new Error('The selected strategy is absent from the frozen round.');
-  const { id, status, lockedAt, endsAt, commitment, execution, variants } = round;
-  const lock: FrozenRound = { id, status, lockedAt, endsAt, commitment, execution, variants };
+  const { id, status, lockedAt, endsAt, commitment, execution, variants, exitCoverage } = round;
+  const lock: FrozenRound = { id, status, lockedAt, endsAt, commitment, execution, variants, ...(exitCoverage && { exitCoverage }) };
   const data = new Map<string, Buffer>([
     ['round-lock.json', Buffer.from(JSON.stringify(lock) + '\n')],
-    ['phoenix-market-rules.json', await readRegularFile(fileURLToPath(new URL('../order-review-market.json', import.meta.url)))],
+    ['phoenix-market-rules.json', await readRegularFile(execution.marketRules ? join(tape, 'phoenix-market-rules.json') : fileURLToPath(phoenixRulesSnapshot))],
   ]);
   for (const name of requiredInputs.slice(2)) data.set(name, await readRegularFile(join(tape, name)));
-  for (const input of [liveFills, phoenixBasisFile]) {
+  for (const input of [liveFills, phoenixBasisFile, orderedMarket]) {
     try { data.set(input, await readRegularFile(join(tape, input))); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
@@ -126,7 +130,7 @@ export async function sealReplay(tape: string, archivedRound: string, reference:
     for (const [name, bytes] of data) await writePrivate(destination, name, bytes);
     const { rules, replay } = await openFrozenReplay(destination, manifest);
     if (funding) {
-      const history = parsePhoenixFunding(data.get(fundingHistory)!.toString('utf8'), rules.baseLotsDecimals);
+      const history = parsePhoenixFunding(data.get(fundingHistory)!.toString('utf8'), rules.baseLotsDecimals, marketBase(manifest.market));
       if (history.from > replay.captureStartedAt || history.through < replay.features().to) {
         throw new Error('The Phoenix funding history must cover the entire archived market tape.');
       }
@@ -143,10 +147,10 @@ export async function runSealedReplay(bundle: string, expectedSha256: string, de
   const manifest = JSON.parse(raw.toString('utf8')) as ReplayManifest;
   const inputs = manifest.inputs && Object.keys(manifest.inputs);
   const funded = manifest.protocol === fundedProtocol;
-  if ((!funded && manifest.protocol !== protocol) || manifest.evaluator !== 'strategy-lab-replay-v1' || manifest.market !== 'SOL-PERP' ||
+  if ((!funded && manifest.protocol !== protocol) || manifest.evaluator !== 'strategy-lab-replay-v1' || !arenaMarkets.includes(manifest.market) ||
       !inputs || !requiredInputs.every(name => inputs.includes(name)) ||
       inputs.includes(fundingHistory) !== funded || manifest.fundingPolicy !== (funded ? fundingReplayPolicy : undefined) ||
-      inputs.some(name => !requiredInputs.some(required => required === name) && name !== liveFills && name !== fundingHistory && name !== phoenixBasisFile)) {
+      inputs.some(name => !requiredInputs.some(required => required === name) && name !== liveFills && name !== fundingHistory && name !== phoenixBasisFile && name !== orderedMarket)) {
     throw new Error('Unsupported replay manifest or input files.');
   }
   if (canonicalJson(manifest.engine) !== canonicalJson(await identifyEngine())) {
@@ -172,7 +176,7 @@ export async function runSealedReplay(bundle: string, expectedSha256: string, de
     const archivedReportSha256 = sha256(document(report));
     if (archivedReportSha256 !== manifest.archivedReportSha256) throw new Error('Replay did not reproduce the archived paired report.');
     const continuous = funded ? runFundedReplay(replay.continuous(drafts, reference), lock.execution,
-      parsePhoenixFunding(await readFile(join(snapshot, fundingHistory), 'utf8'), rules.baseLotsDecimals)) : undefined;
+      parsePhoenixFunding(await readFile(join(snapshot, fundingHistory), 'utf8'), rules.baseLotsDecimals, marketBase(manifest.market))) : undefined;
     const decisions = continuous?.decisions ?? report.windows.map(window => {
       const decision = window.decisions.find(row => labVariantRef(row) === reference);
       if (!decision) throw new Error('A replay window is missing the selected strategy.');

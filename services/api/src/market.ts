@@ -1,5 +1,5 @@
 import type { BookLevel, MarketBar, Observation } from '@market-reps/arena-contract';
-import { isBookSide } from './book-levels.ts';
+import { isBookSide } from '@market-reps/execution/phoenix';
 
 const pool = '3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv';
 const spotPath = `networks/solana/pools/${pool}/ohlcv/minute?aggregate=1&limit=30&currency=usd&token=base`;

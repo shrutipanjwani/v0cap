@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import type { StrategySpec } from '@market-reps/arena-contract';
 import { openEvidenceStore } from './evidence.ts';
 import { createForwardLock } from './forward-protocol.ts';
-import { capturePhoenixTape } from './phoenix-capture.ts';
+import { capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
 import { reserveSpotStream, SpotBudgetError } from './spot-stream.ts';
 import { evaluateForward, parseStrategySpec } from './strategy-evaluation.ts';
 import { captureVerifiedSpot } from './verified-spot.ts';

@@ -1,16 +1,36 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { describeLabRule, researchStarters } from '@market-reps/arena-contract';
+import { arenaMarkets, describeLabRule, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
+import type { ArenaMarket } from '@market-reps/arena-contract';
 
-export default function ResearchStart({ busy, start }: {
+export function MarketPicker({ market, changeMarket, disabled }: {
+  market: ArenaMarket;
+  changeMarket: (market: ArenaMarket) => void;
+  disabled: boolean;
+}) {
+  return <label className="thesis-field">
+    Phoenix market
+    <select value={market} disabled={disabled} onChange={event => changeMarket(event.target.value as ArenaMarket)}>
+      {arenaMarkets.map(option => <option key={option} value={option}>{option}</option>)}
+    </select>
+  </label>;
+}
+
+export default function ResearchStart({ busy, start, market, changeMarket }: {
   busy: string;
   start: (title: string, notionalUsd: number, starterId?: string) => void;
+  market: ArenaMarket;
+  changeMarket: (market: ArenaMarket) => void;
 }) {
-  const [question, setQuestion] = useState(researchStarters[0].question);
+  const starters = marketResearchStarters(market);
+  const [presetId, setPresetId] = useState<string>();
+  const [customQuestion, setCustomQuestion] = useState<string>();
+  const preset = starters.find(option => option.id === presetId) ?? starters[market === 'BTC-PERP' ? 2 : 0];
+  const question = customQuestion ?? preset.question;
   const [size, setSize] = useState('25000');
   const input = useRef<HTMLTextAreaElement>(null);
-  const starter = researchStarters.find(candidate => candidate.question === question.trim());
+  const starter = starters.find(candidate => candidate.question === question.trim());
 
   return <>
     <header className="research-heading">
@@ -25,14 +45,14 @@ export default function ResearchStart({ busy, start }: {
         <div className="research-composer">
           <div className="research-field-title">
             <label htmlFor="research-question">Research question</label>
-            <span>Phoenix · SOL-PERP</span>
+            <MarketPicker market={market} changeMarket={changeMarket} disabled={!!busy} />
           </div>
           <textarea id="research-question" ref={input} required maxLength={120} rows={2} disabled={!!busy} value={question}
-            placeholder="When does a SOL selloff turn into a buy?" onChange={event => setQuestion(event.target.value)} />
+            placeholder={`When does a ${marketBase(market)} selloff turn into a buy?`} onChange={event => setCustomQuestion(event.target.value)} />
           <div className="research-presets" role="group" aria-label="Starting questions">
-            {researchStarters.map(option => <button type="button" key={option.id} disabled={!!busy}
-              aria-pressed={starter?.id === option.id} onClick={() => setQuestion(option.question)}>{option.label}</button>)}
-            <button type="button" disabled={!!busy} onClick={() => { setQuestion(''); input.current?.focus(); }}>Write my own</button>
+            {starters.map(option => <button type="button" key={option.id} disabled={!!busy}
+              aria-pressed={starter?.id === option.id} onClick={() => { setPresetId(option.id); setCustomQuestion(undefined); }}>{option.label}</button>)}
+            <button type="button" disabled={!!busy} onClick={() => { setCustomQuestion(''); input.current?.focus(); }}>Write my own</button>
           </div>
         </div>
         <div className="research-submit">

@@ -17,6 +17,8 @@
 .research-composer { padding: 20px; }
 .research-field-title, .research-plan-title { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
 .research-field-title label, .research-plan-title h2 { font-size: 14px; font-weight: 700; }
+.research-field-title .thesis-field, .thesis-market-switch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.research-field-title .thesis-field select { width: auto; }
 .research-field-title > span, .research-plan-title > span { color: var(--research-muted); font: 11px/1.4 var(--mono); }
 .research-composer textarea { display: block; width: 100%; min-height: 106px; margin-top: 13px; padding: 13px 14px; resize: vertical; color: var(--research-ink); font: 470 clamp(1.13rem, 2vw, 1.55rem)/1.35 'DM Sans Variable', sans-serif; border: 1px solid var(--research-line); border-radius: 4px; background: #fffdf7; }
 .research-composer textarea::placeholder { color: #5e675e; }

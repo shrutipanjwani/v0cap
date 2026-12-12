@@ -1,4 +1,5 @@
 import type { BookLevel } from './index.ts';
+import type { LabDecision, ThesisVariant } from './strategy-lab.ts';
 import type { CrossVenuePerpContext, StrategyFill } from './strategy-replay.ts';
 
 export type SignalReading = {
@@ -31,6 +32,40 @@ export type DecisionTrace = {
   };
 };
 
+export type UnpricedDecisionOrder = {
+  side: 'buy' | 'sell';
+  stage: 'pricing' | 'arrival';
+  at: number;
+  reason: 'outside-tape' | 'book-gap' | 'stale-book' | 'no-book' | 'missing-midpoint';
+  requestedBase: number;
+  limitUsd: number | null;
+  lastBook?: { frame: DecisionBook; ageMs: number };
+};
+
+export type PairedDecision = {
+  windowStartAt: number;
+  at: number | null;
+  book: DecisionBook | null;
+  bookMaxAgeMs?: number;
+  capBps?: number;
+  sides: [PairedSide, PairedSide];
+};
+
+export type PairedSide = {
+  variant: ThesisVariant;
+  decision: LabDecision;
+  signals: SignalReading[];
+  signalPass: boolean | null;
+  orders: NonNullable<DecisionTrace['order']>[];
+  decisionSignal?: { at: number; readings: SignalReading[] };
+  unpricedOrders?: UnpricedDecisionOrder[];
+};
+
+export function decisionsDiverge(left: LabDecision, right: LabDecision) {
+  return left.result !== right.result || left.entry?.decisionAt !== right.entry?.decisionAt ||
+    left.entry?.filledSol !== right.entry?.filledSol || left.exit?.filledSol !== right.exit?.filledSol;
+}
+
 export type RecordedRound = {
   instrument: { symbol: string; venue: string; base: string; quote: string };
   tapeId: string;
@@ -43,13 +78,5 @@ export type RecordedRound = {
   bookMaxAgeMs: number;
   context: CrossVenuePerpContext;
   variants: { name: string; netPnlUsd: number | null; drawdownUsd: number | null; fills: number; closed: number; cumulativeUsd: number[] }[];
-  events: {
-    id: string;
-    variant: number;
-    window: number;
-    outcome: 'skipped' | 'partial' | 'filled' | 'unfilled' | 'unpriced';
-    reason: string;
-    ruleHash: string;
-    trace: DecisionTrace;
-  }[];
+  comparisons: PairedDecision[];
 };

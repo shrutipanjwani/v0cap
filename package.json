@@ -1,7 +1,7 @@
 {
   "name": "market-reps",
   "private": true,
-  "workspaces": ["apps/web", "services/api", "packages/arena-contract"],
+  "workspaces": ["apps/web", "services/api", "packages/arena-contract", "packages/execution"],
   "engines": { "node": ">=22.18.0" },
   "scripts": {
     "dev": "npm run dev --workspace @market-reps/web",
@@ -18,11 +18,14 @@
     "probe:native-spot": "node --env-file-if-exists=.env services/api/src/probe-native-spot.ts",
     "inspect:tape": "node services/api/src/capture-tape.ts --inspect",
     "replay:fills": "node services/api/src/replay-fills.ts",
-    "maker": "node services/api/src/maker-shadow.ts",
+    "maker": "node packages/execution/maker.ts",
     "maker:audit": "node services/api/src/maker-fill-audit.ts",
     "maker:reconcile": "node services/api/src/maker-reconcile.ts",
-    "maker:study": "node services/api/src/maker-queue-study.ts",
+    "maker:study": "node packages/execution/queue-study.ts",
     "maker:pilot": "node --env-file-if-exists=.env services/api/src/maker-pilot.ts",
+    "execution:verify": "node packages/execution/verify.ts",
+    "execution:paper": "node packages/execution/paper-stream.ts",
+    "execution:directional": "node services/api/src/directional-paper.ts",
     "replay:sealed": "node services/api/src/replay-sealed.ts",
     "replay:strategy": "node services/api/src/replay-strategy.ts",
     "typecheck": "npm run typecheck --workspaces --if-present"

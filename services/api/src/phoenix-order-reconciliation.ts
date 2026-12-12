@@ -1,7 +1,7 @@
 import { isAddress } from '@solana/kit';
-import type { QuoteLifecycleEvent } from './maker-order-evidence.ts';
+import type { QuoteLifecycleEvent } from '@market-reps/execution';
 import { document } from './replay-artifact.ts';
-import type { OrderSide } from './strategy-runtime.ts';
+import type { OrderSide } from '@market-reps/execution';
 
 export const accountProtocol = 'v0cap-phoenix-order-observations-v1';
 const integerText = /^(0|[1-9]\d*)$/;

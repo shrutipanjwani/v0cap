@@ -1,3 +1,5 @@
+import { fetchPhoenixMarketRules } from '@market-reps/execution/phoenix/tape';
+import { marketBase } from '@market-reps/arena-contract';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -9,11 +11,11 @@ import { recordPerp } from './record-perp.ts';
 
 try {
   const { positionals: [output, seconds = '180', config, extra], values } = parseArgs({
-    allowPositionals: true, options: { cohort: { type: 'string' } },
+    allowPositionals: true, options: { cohort: { type: 'string' }, market: { type: 'string' }, 'without-coingecko': { type: 'boolean' } },
   });
   const duration = Number(seconds);
   if (!output || extra !== undefined || !Number.isSafeInteger(duration) || duration < 30 || duration > 900) {
-    throw new Error('Usage: npm run capture:perp -- <new-folder> [seconds, 30-900] [perp-strategy.json] [--cohort drafts.json]');
+    throw new Error('Usage: npm run capture:perp -- <new-folder> [seconds, 30-900] [perp-strategy.json] [--cohort drafts.json] [--market SOL-PERP|BTC-PERP] [--without-coingecko]');
   }
   const root = process.env.INIT_CWD || process.cwd();
   const source = config ? resolve(root, config) : new URL('../perp-strategy-example.json', import.meta.url);
@@ -21,6 +23,10 @@ try {
   const candidates = values.cohort ? parsePerpCohort(JSON.parse(readFileSync(resolve(root, values.cohort), 'utf8'))) : undefined;
   const folder = resolve(root, output);
   const owner = randomUUID();
+  const market = values.market;
+  if (market !== undefined && market !== 'SOL-PERP' && market !== 'BTC-PERP') throw new Error('Choose SOL-PERP or BTC-PERP.');
+  if (market === 'BTC-PERP' && candidates) throw new Error('Use Arena to lock BTC strategy variants.');
+  const marketRules = market ? { id: market as 'SOL-PERP' | 'BTC-PERP', rules: await fetchPhoenixMarketRules(marketBase(market)) } : undefined;
   const now = Date.now();
   const evidence = openEvidenceStore();
   const stop = new AbortController();
@@ -29,7 +35,7 @@ try {
   process.once('SIGTERM', interrupt);
   try {
     if (!evidence.claimForwardCapture(owner, now, now + duration * 1_000 + 15_000)) throw new Error('A shared forward collector is already running.');
-    const report = await recordPerp(folder, spec, duration, stop.signal, evidence, candidates);
+    const report = await recordPerp(folder, spec, duration, stop.signal, evidence, candidates, !values['without-coingecko'], marketRules);
     console.log(JSON.stringify(report));
     if (!report.successfulPolls) process.exitCode = 1;
   } finally {

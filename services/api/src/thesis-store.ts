@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DevnetReleaseTerms, FundedRound, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import type { ArenaMarket, DevnetReleaseTerms, FundedRound, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import { matchesFundedRound } from './funded-round.ts';
 type Record = { owner: string; agent?: { hash: string; expiresAt: number; selection?: { id: string; origin: string } }; thesis: Thesis; reviewedRoundId?: string;
   devnetReleaseApproval?: { terms: DevnetReleaseTerms; approvedAt: number; signature: string } };
@@ -83,6 +83,30 @@ export function openTheses(directory: string) {
     }
   }
 
+  const replayBaselinePath = (thesis: Thesis, trial: ThesisTrial) => join(directory, 'replay-baselines', thesis.id, trial.id + '.json');
+
+  function replayBaseline(thesis: Thesis, trial: ThesisTrial): Thesis['replay'] {
+    try {
+      return JSON.parse(readFileSync(replayBaselinePath(thesis, trial), 'utf8')) as NonNullable<Thesis['replay']>;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const replay = thesis.replay;
+      if (replay && replay.report.lockedAt <= trial.lockedAt && replay.report.tapeId !== trial.report?.tapeId) return replay;
+    }
+  }
+
+  function preserveReplayBaseline(thesis: Thesis, trial: ThesisTrial) {
+    const baseline = replayBaseline(thesis, trial);
+    if (!baseline) return;
+    const file = replayBaselinePath(thesis, trial);
+    mkdirSync(join(directory, 'replay-baselines', thesis.id), { recursive: true, mode: 0o700 });
+    const temporary = file + '.' + randomUUID();
+    writeFileSync(temporary, JSON.stringify(baseline), { flag: 'wx', mode: 0o600, flush: true });
+    try { linkSync(temporary, file); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    finally { unlinkSync(temporary); }
+  }
+
   function get(id: string) {
     if (!/^[a-f0-9-]{36}$/.test(id)) return;
     try { return JSON.parse(readFileSync(join(directory, id + '.json'), 'utf8')) as Record; }
@@ -98,12 +122,15 @@ export function openTheses(directory: string) {
   }
 
   return {
+    ids: () => readdirSync(directory).filter(file => /^[a-f0-9-]{36}\.json$/.test(file)).map(file => file.slice(0, -5)),
     get,
     update,
     archive,
     completedTrials,
     fundedRound,
     saveFundedRound,
+    replayBaseline,
+    preserveReplayBaseline,
     selectedSkip(thesisId: string, id: string) {
       if (!/^[a-f0-9]{64}$/.test(id)) return;
       try {
@@ -134,10 +161,10 @@ export function openTheses(directory: string) {
       record.reviewedRoundId = roundId;
       save(record);
     },
-    create(title: string, notionalUsd: number, variants: Thesis['variants'] = []) {
+    create(title: string, notionalUsd: number, variants: Thesis['variants'] = [], market: ArenaMarket = 'SOL-PERP') {
       const id = randomUUID();
       const token = credential();
-      const record: Record = { owner: digest(token), thesis: { id, title, notionalUsd, version: 0, variants, updates: [] } };
+      const record: Record = { owner: digest(token), thesis: { id, title, market, notionalUsd, version: 0, variants, updates: [] } };
       return { thesis: update(record, 'Thesis saved.'), token };
     },
     authenticate(id: string, authorization: string | undefined) {

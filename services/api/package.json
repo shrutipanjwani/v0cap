@@ -20,6 +20,7 @@
   "dependencies": {
     "@ellipsis-labs/rise": "0.14.1",
     "@market-reps/arena-contract": "*",
+    "@market-reps/execution": "*",
     "@solana/kit": "8.6.0",
     "fastify": "^5.0.0"
   },

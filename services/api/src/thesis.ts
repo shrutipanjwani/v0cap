@@ -1,27 +1,34 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { access as fileAccess, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAddress } from '@solana/kit';
-import { crossVenueBasisMetric, describeLabRule, labMetricCatalogVersion, labMetrics, labRulePayload, labSignals, labVariantRef, researchStarters } from '@market-reps/arena-contract';
-import type { DevnetReleaseReview, DevnetReleaseTerms, DevnetSettlementReceipt, FundedRound, LabDraft, LabMetricQuery, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import { fetchPhoenixMarketRules } from '@market-reps/execution/phoenix/tape';
+import { arenaMarkets, crossVenueBasisMetric, describeLabRule, labMetricCatalogVersion, labMetrics, labRulePayload, labSignals, labVariantRef, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
+import type { ArenaMarket, DevnetReleaseReview, DevnetReleaseTerms, DevnetSettlementReceipt, LabDraft, LabMetricQuery, PaperCampaignLock, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { evaluateCapitalReadiness, hasVerifiedForwardLock, isVerifiedPrivateRound } from './capital-readiness.ts';
 import { devnetReleaseMessage, verifyDevnetReleaseApproval } from './devnet-release.ts';
 import { openEvidenceStore } from './evidence.ts';
 import { maxReplayNotionalUsd } from './fill-replay.ts';
-import { FundingHistoryPending, reconcileFundedRound } from './funded-round.ts';
+import { exitTailMs, forwardRoundCommitment } from './forward-protocol.ts';
+import { FundingHistoryPending } from './funded-round.ts';
+import { openFundingReconciliation } from './funding-reconciliation.ts';
 import { parseLabDraft, parseMetricQueries } from './lab-authoring.ts';
+import { finishCampaignRun, lockPaperCampaign, reviewPaperCampaign, schedulePaperCampaigns } from './paper-campaign.ts';
 import { recordPerp } from './record-perp.ts';
 import { createPrivacyRingsProbe, devnetGenesis, privacyProgram } from './privacy-rings.ts';
 import { verifiedDevnetSettlement } from './privacy-rehearsal-state.ts';
 import { checkPhoenixDevnet } from './phoenix-devnet.ts';
+import { compareSolExecution } from './sol-execution-study.ts';
 import { loadStrategyLab, parsePerpStrategySpec } from './strategy-evaluation.ts';
 import { openTheses } from './thesis-store.ts';
 import { handleThesisMcp, thesisMcpProtocols } from './thesis-mcp-protocol.ts';
 
 type Params = { id: string };
 type ThesisRequest = FastifyRequest<{ Params: Params }>;
+type StoredThesis = NonNullable<ReturnType<ReturnType<typeof openTheses>['get']>>;
+type ForwardSettings = Pick<PaperCampaignLock, 'durationSeconds' | 'variants' | 'execution' | 'includeCoinGecko'>;
 const root = '/api/theses';
 const commitment = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const arenaOrigin = new URL(process.env.V0CAP_ARENA_ORIGIN || 'https://v0cap.trade').origin;
@@ -34,32 +41,64 @@ function evidenceOrigin(origin: string | undefined) {
   return arenaOrigin;
 }
 
-function skipLink(origin: string, id: string) {
-  return new URL('/workspace?skip=' + id + '#saved-thesis', origin).href;
+function skipLink(origin: string, id: string, market?: ArenaMarket) {
+  return new URL('/workspace?skip=' + id + (market === 'BTC-PERP' ? '&market=BTC-PERP' : '') + '#saved-thesis', origin).href;
 }
+
+function freezeVariants(variants: Thesis['variants'], market: ArenaMarket): ThesisTrial['variants'] {
+  return variants.map(({ name, draft, hypothesis }) => {
+    const rulePayload = JSON.stringify(labRulePayload(draft, market));
+    return { name, draft, ...(hypothesis && { hypothesis }), rulePayload, ruleFingerprint: createHash('sha256').update(rulePayload).digest('hex') };
+  });
+}
+
+const usesCoinGecko = (variants: Thesis['variants']) => variants.some(variant =>
+  variant.draft.conditions?.some(rule => rule.metric === crossVenueBasisMetric));
 
 export async function registerTheses(app: FastifyInstance, evidence: ReturnType<typeof openEvidenceStore>) {
   const directory = process.env.V0CAP_THESIS_DIR || fileURLToPath(new URL('../../../.market-reps/theses', import.meta.url));
   const recorded = process.env.MARKET_REPS_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/sol-perp-live-01', import.meta.url));
+  const recordedBtc = process.env.MARKET_REPS_BTC_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/btc-perp-live-01', import.meta.url));
   const defaults = parsePerpStrategySpec(JSON.parse(await readFile(new URL('../perp-strategy-example.json', import.meta.url), 'utf8')));
   const store = openTheses(directory);
   const captures = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const streams = new Set<() => void>();
   const privacyRingsStatus = createPrivacyRingsProbe();
   const releaseReviews = new Map<string, DevnetReleaseTerms>();
-  const accounting = new Map<string, Promise<FundedRound>>();
+  const funding = openFundingReconciliation(directory, store, app.log);
+  const campaigns = schedulePaperCampaigns(store, app.log, recoverRecording, (record, lock) => launchForward(record, lock, lock.id));
+
+  function recoverRecording(record: StoredThesis) {
+    const { thesis } = record;
+    const trial = thesis.trial;
+    if (trial?.status !== 'recording' || captures.has(trial.id) || evidence.hasForwardCapture(trial.id, Date.now())) return;
+    const archived = store.completedTrials(thesis).find(item => item.id === trial.id && item.commitment === trial.commitment && isVerifiedPrivateRound(item));
+    thesis.trial = archived ?? { ...trial, status: 'failed', error: 'Recording was interrupted before the report was saved.' };
+    finishCampaignRun(thesis.campaign, thesis.trial);
+    store.update(record, archived ? 'Recovered a completed Phoenix paper round.' : thesis.trial.error!);
+    if (archived) funding.queue(thesis.id, archived);
+  }
 
   function assessReadiness(thesis: Thesis, settlement?: DevnetSettlementReceipt) {
     return evaluateCapitalReadiness(thesis, store.completedTrials(thesis), settlement, trial => store.fundedRound(thesis.id, trial));
   }
 
-  function researchTape(thesis: Thesis, roundId: unknown) {
-    if (roundId === undefined) return recorded;
-    const round = store.completedTrials(thesis).find(trial => trial.id === roundId && isVerifiedPrivateRound(trial));
-    return round && join(directory, 'tapes', round.id);
+  async function researchTape(thesis: Thesis, roundId: unknown) {
+    const market = thesis.market ?? 'SOL-PERP';
+    const completed = () => store.completedTrials(thesis)
+      .filter(trial => trial.report?.market === market && isVerifiedPrivateRound(trial));
+    if (roundId !== undefined) {
+      const round = completed().find(trial => trial.id === roundId);
+      return round && join(directory, 'tapes', round.id);
+    }
+    const shared = market === 'BTC-PERP' ? recordedBtc : recorded;
+    if (await fileAccess(join(shared, 'phoenix.ndjson')).then(() => true, () => false)) return shared;
+    const recent = completed().sort((left, right) => right.lockedAt - left.lockedAt)[0];
+    return recent && join(directory, 'tapes', recent.id);
   }
 
   function matchesRelease(thesis: Thesis, reference: Pick<DevnetReleaseTerms, 'trialCommitment' | 'evidenceId' | 'ruleFingerprint'>) {
+    if (thesis.market === 'BTC-PERP') return;
     const readiness = assessReadiness(thesis);
     const candidate = readiness.variants.find(variant => variant.ruleFingerprint === reference.ruleFingerprint);
     if (thesis.trial?.commitment !== reference.trialCommitment || readiness.evidenceId !== reference.evidenceId || !candidate) return;
@@ -76,35 +115,64 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       reply.code(403).send({ error: 'The thesis owner must approve this action in v0cap.' });
       return;
     }
-    const trial = access.record.thesis.trial;
-    if (trial?.status === 'recording' && !captures.has(trial.id) && !evidence.hasForwardCapture(trial.id, Date.now())) {
-      trial.status = 'failed';
-      trial.error = 'Recording was interrupted before the report was saved.';
-      store.update(access.record, trial.error);
-    }
+    recoverRecording(access.record);
     return access;
   }
 
+  app.addHook('onReady', async () => { funding.start(); campaigns.start(); });
+  app.addHook('onClose', async () => funding.close());
   app.addHook('preClose', async () => {
+    campaigns.close();
     for (const close of streams) close();
     for (const { controller } of captures.values()) controller.abort();
     await Promise.allSettled([...captures.values()].map(capture => capture.done));
   });
 
-  app.post<{ Body: { title?: unknown; notionalUsd?: unknown; starterId?: unknown } }>(root, async (request, reply) => {
+  app.post<{ Body: { title?: unknown; notionalUsd?: unknown; starterId?: unknown; market?: unknown } }>(root, async (request, reply) => {
     const title = typeof request.body?.title === 'string' ? request.body.title.trim() : '';
     const size = request.body?.notionalUsd;
     if (!title || title.length > 120 || typeof size !== 'number' || !Number.isFinite(size) || size < 0.01 || size > maxReplayNotionalUsd) {
       return reply.code(400).send({ error: 'Enter a thesis title and a valid USD order size.' });
     }
-    const selected = researchStarters.find(starter => starter.id === request.body?.starterId);
+    const market = request.body?.market ?? 'SOL-PERP';
+    if (!arenaMarkets.some(value => value === market)) return reply.code(400).send({ error: 'Choose SOL-PERP or BTC-PERP.' });
+    const selected = marketResearchStarters(market as ArenaMarket).find(starter => starter.id === request.body?.starterId);
     if (request.body?.starterId !== undefined && (!selected || selected.question !== title)) {
       return reply.code(400).send({ error: 'Select a supported starting question or start from your own idea.' });
     }
-    return reply.code(201).send(store.create(title, size, selected?.variants));
+    return reply.code(201).send(store.create(title, size, selected?.variants, market as ArenaMarket));
   });
 
   app.get<{ Params: Params }>(root + '/:id', async (request, reply) => authorize(request, reply)?.record.thesis);
+
+  app.get<{ Params: Params; Querystring: { commitment?: string; windowStartAt?: string; baseline?: string; challenger?: string; roundId?: string } }>(
+    root + '/:id/paired-decision', async (request, reply) => {
+      const access = authorize(request, reply, true);
+      if (!access) return;
+      reply.header('Cache-Control', 'private, no-store');
+      const { thesis } = access.record;
+      const { commitment: reviewed, windowStartAt, baseline, challenger, roundId } = request.query;
+      const round = roundId === undefined ? undefined : store.completedTrials(thesis).find(item => item.id === roundId && item.report?.market === (thesis.market ?? 'SOL-PERP') && isVerifiedPrivateRound(item));
+      const saved = roundId === undefined ? thesis.replay : round;
+      const report = saved?.report;
+      if (!report || report.commitment !== reviewed) return reply.code(409).send({ error: 'This report changed. Open the latest replay evidence.' });
+      const window = report.windows.find(item => item.startAt === Number(windowStartAt));
+      const variants = saved.variants;
+      const left = variants.findIndex(variant => labVariantRef(variant.draft) === baseline);
+      const right = variants.findIndex(variant => labVariantRef(variant.draft) === challenger);
+      if (!window || left < 0 || right < 0 || left === right) return reply.code(400).send({ error: 'Choose one recorded window and two different rules.' });
+      const spec = round?.execution ?? { ...defaults, notionalUsd: thesis.notionalUsd };
+      const sourceRound = roundId ?? thesis.replay?.sourceRoundId;
+      const priorTape = sourceRound === undefined && store.completedTrials(thesis).find(item => item.report?.tapeId === report.tapeId);
+      const tape = await researchTape(thesis, sourceRound ?? (priorTape ? priorTape.id : undefined));
+      const source = tape && await loadStrategyLab(tape, spec, round?.execution?.marketRules, thesis.market, report.entryCutoffAt).catch(() => undefined);
+      if (!source || source.tapeId !== report.tapeId) return reply.code(404).send({ error: 'The exact market tape for this report is unavailable.' });
+      const pair = source.compareWindow(variants, window.startAt, left, right);
+      if (JSON.stringify(pair.sides.map(side => side.decision)) !== JSON.stringify([window.decisions[left], window.decisions[right]])) {
+        return reply.code(409).send({ error: 'The recorded window could not be reproduced by the current replay engine.' });
+      }
+      return pair;
+    });
 
   app.get<{ Params: Params }>(root + '/:id/readiness', async (request, reply) => {
     const access = authorize(request, reply);
@@ -117,7 +185,25 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   });
 
   const roundsFor = (thesis: Thesis) => store.completedTrials(thesis)
-    .filter(isVerifiedPrivateRound).sort((left, right) => right.lockedAt - left.lockedAt);
+    .filter(isVerifiedPrivateRound).filter(trial => trial.report.market === (thesis.market ?? 'SOL-PERP')).sort((left, right) => right.lockedAt - left.lockedAt);
+
+  app.get<{ Params: Params & { roundId: string }; Querystring: { commitment?: string } }>(
+    root + '/:id/rounds/:roundId/execution-comparison', async (request, reply) => {
+      const access = authorize(request, reply, true);
+      if (!access) return;
+      reply.header('Cache-Control', 'private, no-store');
+      const { thesis } = access.record;
+      const round = roundsFor(thesis).find(item => item.id === request.params.roundId && item.report.market === 'SOL-PERP');
+      if (!round) return reply.code(404).send({ error: 'Select a saved SOL-PERP paper round.' });
+      if (request.query.commitment !== round.commitment) {
+        return reply.code(409).send({ error: 'The selected forward lock changed. Reopen the saved round.' });
+      }
+      try { return await compareSolExecution(join(directory, 'tapes', round.id), round); }
+      catch (error) {
+        request.log.warn({ err: error }, 'SOL execution comparison could not be reproduced');
+        return reply.code(409).send({ error: 'The saved SOL tape could not reproduce this execution comparison.' });
+      }
+    });
 
   app.post<{ Params: Params; Body: SkipSelection }>(root + '/:id/selected-evidence', {
     schema: { body: { type: 'object', additionalProperties: false, required: ['commitment', 'windowStartAt', 'variantRef'], properties: {
@@ -150,7 +236,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const origin = evidenceOrigin(request.headers.origin);
     const skip = store.selectSkip(record, payload, origin);
     if (!skip) return reply.code(409).send({ error: 'Connect your agent or renew its key, then select the skip again.' });
-    return { evidence: skip, url: skipLink(origin, skip.id), expiresAt: record.agent!.expiresAt };
+    return { evidence: skip, url: skipLink(origin, skip.id, skip.market), expiresAt: record.agent!.expiresAt };
   });
 
   app.get<{ Params: Params }>(root + '/:id/selected-evidence', async (request, reply) => {
@@ -160,7 +246,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const selection = agent && agent.expiresAt > Date.now() ? agent.selection : undefined;
     const evidence = selection && store.selectedSkip(access.record.thesis.id, selection.id);
     if (!selection || !evidence) return reply.code(404).send({ error: 'Select Ask why on a skipped entry in this thesis first.' });
-    return { evidence, url: skipLink(selection.origin, evidence.id), expiresAt: agent!.expiresAt };
+    return { evidence, url: skipLink(selection.origin, evidence.id, evidence.market), expiresAt: agent!.expiresAt };
   });
 
   app.get<{ Params: Params & { selectionId: string } }>(root + '/:id/selected-evidence/:selectionId', async (request, reply) => {
@@ -189,6 +275,8 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const baseline = (round === latest ? earlier.find(item => item.id === reviewedRoundId) : undefined) ?? earlier[0];
     return { version: thesis.version, latestId: latest?.id, reviewedId: reviewedRoundId, round, baseline,
       funded: round && store.fundedRound(thesis.id, round), baselineFunded: baseline && store.fundedRound(thesis.id, baseline),
+      replayBaseline: round && store.replayBaseline(thesis, round),
+      campaignReview: thesis.campaign && reviewPaperCampaign(thesis.campaign, rounds, item => store.fundedRound(thesis.id, item)),
       history: rounds.map(item => ({ id: item.id, lockedAt: item.lockedAt, comparableWindows: item.report.comparableWindows })) } satisfies PrivateRounds;
   });
 
@@ -198,26 +286,9 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const { thesis } = access.record;
     const round = roundsFor(thesis).find(item => item.id === request.body?.roundId);
     if (!round) return reply.code(404).send({ error: 'This completed private round is unavailable.' });
-    const existing = store.fundedRound(thesis.id, round);
-    if (existing) return existing;
-    const key = thesis.id + ':' + round.id;
-    let run = accounting.get(key);
-    if (!run) {
-      run = reconcileFundedRound(join(directory, 'tapes', round.id), round).then(result => {
-        const latest = store.get(thesis.id);
-        if (!latest) throw new Error('The thesis no longer exists.');
-        const saved = store.fundedRound(thesis.id, round);
-        if (saved) return saved;
-        if (store.saveFundedRound(thesis.id, round, result)) {
-          store.update(latest, 'Phoenix funding reconciled against every variant in the locked round.');
-        }
-        return result.evidence;
-      }).finally(() => accounting.delete(key));
-      accounting.set(key, run);
-    }
-    try { return await run; }
+    try { return await funding.reconcile(thesis.id, round); }
     catch (error) {
-      if (error instanceof FundingHistoryPending) return reply.code(409).send({ error: error.message });
+      if (error instanceof FundingHistoryPending) return reply.code(409).send({ error: error.message, retryAt: error.retryAt });
       request.log.warn({ err: error }, 'Phoenix funding reconciliation failed');
       return reply.code(503).send({ error: 'Phoenix funding or the archived tape could not be verified. The capital gate is still locked.' });
     }
@@ -305,6 +376,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const access = authorize(request, reply, true);
     if (!access) return;
     const { thesis } = access.record;
+    if (thesis.market === 'BTC-PERP') return;
     const readiness = assessReadiness(thesis);
     const candidate = readiness.variants.find(variant => variant.ruleFingerprint === request.body?.ruleFingerprint);
     if (!candidate || request.body?.evidenceId !== readiness.evidenceId) {
@@ -409,15 +481,15 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const { variants } = record.thesis;
     const reference = labVariantRef(draft);
     const existing = variants.find(variant => labVariantRef(variant.draft) === reference);
-    const payload = JSON.stringify(labRulePayload(draft));
+    const payload = JSON.stringify(labRulePayload(draft, record.thesis.market));
     if (variants.some(variant => variant !== existing && variant.name.toLowerCase() === name.toLowerCase())) {
       return reply.code(409).send({ error: 'Give each variant a distinct name.' });
     }
-    if (variants.some(variant => variant !== existing && JSON.stringify(labRulePayload(variant.draft)) === payload)) {
+    if (variants.some(variant => variant !== existing && JSON.stringify(labRulePayload(variant.draft, record.thesis.market)) === payload)) {
       return reply.code(409).send({ error: 'These exact rules are already in the thesis.' });
     }
     if (!existing && variants.length >= 5) return reply.code(409).send({ error: 'Remove a proposal in v0cap before adding another variant.' });
-    if (existing?.name === name && existing.hypothesis === hypothesis && JSON.stringify(labRulePayload(existing.draft)) === payload) return record.thesis;
+    if (existing?.name === name && existing.hypothesis === hypothesis && JSON.stringify(labRulePayload(existing.draft, record.thesis.market)) === payload) return record.thesis;
     const proposal = { name, draft, ...(hypothesis && { hypothesis }) };
     record.thesis.variants = existing ? variants.map(variant => variant === existing ? proposal : variant) : [...variants, proposal];
     return store.update(record, `${name} ${existing ? 'revised' : 'proposed'}. ${describeLabRule(proposal.draft)}`);
@@ -436,13 +508,14 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   app.get<{ Params: Params; Querystring: { symbol?: string; window?: string; roundId?: string } }>(root + '/:id/features', async (request, reply) => {
     const access = authorize(request, reply);
     if (!access) return;
-    if (request.query.symbol !== 'SOL-PERP' || request.query.window !== 'recorded') {
-      return reply.code(400).send({ error: 'Use SOL-PERP with the recorded window.' });
+    const market = access.record.thesis.market ?? 'SOL-PERP';
+    if ((request.query.symbol !== undefined && request.query.symbol !== market) || request.query.window !== 'recorded') {
+      return reply.code(400).send({ error: 'Use the recorded window for ' + market + ' on this thesis.' });
     }
     const spec = { ...defaults, notionalUsd: access.record.thesis.notionalUsd };
-    const tape = researchTape(access.record.thesis, request.query.roundId);
-    if (!tape) return reply.code(404).send({ error: 'This completed round is unavailable for research.' });
-    const source = await loadStrategyLab(tape, spec).catch(() => undefined);
+    const tape = await researchTape(access.record.thesis, request.query.roundId);
+    if (!tape) return reply.code(404).send({ error: 'No matching tape is available. Lock a paper round to capture one for this market.' });
+    const source = await loadStrategyLab(tape, spec, undefined, access.record.thesis.market).catch(() => undefined);
     if (!source) return reply.code(503).send({ error: 'The recorded Phoenix feature tape is unavailable.' });
     return { ...source.features(), availableRules: labSignals, metricCatalog: { version: labMetricCatalogVersion, metrics: labMetrics } };
   });
@@ -455,9 +528,9 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     catch (cause) {
       return reply.code(400).send({ error: cause instanceof Error ? cause.message : 'Invalid metric inspection.' });
     }
-    const tape = researchTape(access.record.thesis, request.body.roundId);
-    if (!tape) return reply.code(404).send({ error: 'This completed round is unavailable for research.' });
-    const source = await loadStrategyLab(tape, { ...defaults, notionalUsd: access.record.thesis.notionalUsd }).catch(() => undefined);
+    const tape = await researchTape(access.record.thesis, request.body.roundId);
+    if (!tape) return reply.code(404).send({ error: 'No matching tape is available. Lock a paper round to capture one for this market.' });
+    const source = await loadStrategyLab(tape, { ...defaults, notionalUsd: access.record.thesis.notionalUsd }, undefined, access.record.thesis.market).catch(() => undefined);
     if (!source) return reply.code(503).send({ error: 'The recorded Phoenix feature tape is unavailable.' });
     return source.inspectMetrics(queries);
   });
@@ -469,9 +542,9 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (variants.length < 2) return reply.code(409).send({ error: 'Propose at least two variants.' });
     const spec = { ...defaults, notionalUsd };
     const lockedAt = Date.now();
-    const tape = researchTape(access.record.thesis, request.body?.roundId);
-    if (!tape) return reply.code(404).send({ error: 'This completed round is unavailable for research.' });
-    const source = await loadStrategyLab(tape, spec).catch(() => undefined);
+    const tape = await researchTape(access.record.thesis, request.body?.roundId);
+    if (!tape) return reply.code(404).send({ error: 'No matching tape is available. Lock a paper round to capture one for this market.' });
+    const source = await loadStrategyLab(tape, spec, undefined, access.record.thesis.market).catch(() => undefined);
     if (!source) return reply.code(503).send({ error: 'The recorded Phoenix replay tape is unavailable.' });
     const currentAccess = authorize(request, reply);
     if (!currentAccess) return;
@@ -481,12 +554,14 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     }
     const hash = commitment({ protocol: 'strategy-lab-replay-v1', tapeId: source.tapeId, spec, variants, lockedAt });
     const report = source.evaluate(variants.map(variant => variant.draft), hash, lockedAt);
-    record.thesis.replay = { variants, report };
+    if (record.thesis.trial) store.preserveReplayBaseline(record.thesis, record.thesis.trial);
+    record.thesis.replay = { variants, report, ...(request.body?.roundId && { sourceRoundId: request.body.roundId }) };
     store.update(record, `Recorded replay completed with ${report.comparableWindows} comparable windows.`);
     return record.thesis.replay;
   });
 
-  app.post<{ Params: Params; Body: { durationSeconds?: number; reviewedVersion?: number; repeatTrialId?: string; includeCoinGecko?: boolean } }>(root + '/:id/forward', async (request, reply) => {
+  app.post<{ Params: Params; Body: { durationSeconds?: number; reviewedVersion?: number; repeatTrialId?: string; includeCoinGecko?: boolean;
+    reviewedReplayCommitment?: string } }>(root + '/:id/forward', async (request, reply) => {
     const access = authorize(request, reply, true);
     if (!access) return;
     const { record } = access;
@@ -504,40 +579,125 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       return reply.code(409).send({ error: 'The previously reviewed forward lock could not be verified.' });
     }
     const sourceVariants = prior?.variants ?? thesis.variants;
-    if (sourceVariants.length < 2 || thesis.trial?.status === 'recording') {
-      return reply.code(409).send({ error: 'A forward lock requires at least two variants and no active trial on this thesis.' });
+    const reviewedReplay = request.body?.reviewedReplayCommitment;
+    if (reviewedReplay !== undefined && (prior || thesis.replay?.report.commitment !== reviewedReplay ||
+      JSON.stringify(thesis.replay.variants) !== JSON.stringify(sourceVariants))) {
+      return reply.code(409).send({ error: 'The replay or reviewed rules changed. Replay the current proposals before locking.' });
+    }
+    if (sourceVariants.length < 2 || thesis.trial?.status === 'recording' || thesis.campaign?.status === 'active') {
+      return reply.code(409).send({ error: 'A forward lock requires at least two variants and no active trial or paper campaign on this thesis.' });
     }
     if (request.body?.includeCoinGecko !== undefined && typeof request.body.includeCoinGecko !== 'boolean') {
       return reply.code(400).send({ error: 'includeCoinGecko must be a boolean.' });
     }
-    const needsCoinGecko = sourceVariants.some(variant => variant.draft.conditions?.some(rule => rule.metric === crossVenueBasisMetric));
+    const market = thesis.market ?? 'SOL-PERP';
+    const needsCoinGecko = usesCoinGecko(sourceVariants);
     if (needsCoinGecko && request.body?.includeCoinGecko === false) {
       return reply.code(400).send({ error: 'The cross-venue basis rule requires a shared CoinGecko snapshot.' });
     }
-    const includeCoinGecko = request.body?.includeCoinGecko ?? (needsCoinGecko || !sourceVariants.some(variant =>
+    const includeCoinGecko = request.body?.includeCoinGecko ?? (needsCoinGecko || market === 'SOL-PERP' && !sourceVariants.some(variant =>
       variant.draft.conditions?.some(rule => rule.metric === 'realized_volatility_bps' || rule.metric === 'mark_to_index_basis_bps')));
-    const id = randomUUID();
-    const lockedAt = Date.now();
-    const endsAt = lockedAt + duration * 1_000;
-    if (!evidence.claimForwardCapture(id, lockedAt, endsAt + 30_000)) {
-      return reply.code(409).send({ error: 'The shared Phoenix recorder is busy. Try again after its current window.' });
+    if (prior && (prior.execution?.market ?? 'SOL-PERP') !== market) {
+      return reply.code(409).send({ error: 'The previously reviewed lock belongs to a different market.' });
+    }
+    const sharedStream = !prior || prior.execution?.market !== undefined;
+    const marketRules = sharedStream ? prior?.execution?.marketRules ?? await fetchPhoenixMarketRules(marketBase(market)).catch(() => undefined) : undefined;
+    if (sharedStream && !marketRules) return reply.code(503).send({ error: 'Phoenix market rules are unavailable. The trial has not started.' });
+    if (store.get(thesis.id)?.thesis.version !== thesis.version) {
+      return reply.code(409).send({ error: 'The thesis changed while loading market rules. Review it and try again.' });
     }
     const spec = prior?.execution ? parsePerpStrategySpec(prior.execution) : { ...defaults, notionalUsd: thesis.notionalUsd };
-    const variants = sourceVariants.map(({ name, draft, hypothesis }) => {
-      const rulePayload = JSON.stringify(labRulePayload(draft));
-      return { name, draft, ...(hypothesis && { hypothesis }), rulePayload, ruleFingerprint: createHash('sha256').update(rulePayload).digest('hex') };
-    });
-    const execution = { ...spec, bookMaxAgeMs: 1_000 } as const;
-    const trial: ThesisTrial = { id, status: 'recording', lockedAt, endsAt, variants, execution,
-      commitment: commitment({ protocol: 'v0cap-forward-v2', execution, variants, id, lockedAt, endsAt }) };
+    const execution = { ...spec, bookMaxAgeMs: 1_000, ...(marketRules && { market, marketRules }) } as const;
+    if (!launchForward(record, { durationSeconds: duration, variants: freezeVariants(sourceVariants, market), execution, includeCoinGecko })) {
+      return reply.code(409).send({ error: 'The shared Phoenix recorder is busy. Try again after its current window.' });
+    }
+    return reply.code(202).send(thesis);
+  });
+
+  app.post<{ Params: Params; Body: { durationSeconds?: number; roundLimit?: number; intervalHours?: number; reviewedVersion?: number;
+    repeatTrialId?: string } }>(root + '/:id/campaign', async (request, reply) => {
+    const access = authorize(request, reply, true);
+    if (!access) return;
+    const { record } = access;
+    const { thesis } = record;
+    const { durationSeconds = 900, roundLimit = 3, intervalHours = 12, repeatTrialId, reviewedVersion } = request.body ?? {};
+    if (!Number.isSafeInteger(durationSeconds) || durationSeconds < 60 || durationSeconds > 900 ||
+        !Number.isSafeInteger(roundLimit) || roundLimit < 2 || roundLimit > 5 ||
+        !Number.isSafeInteger(intervalHours) || intervalHours < 1 || intervalHours > 24) {
+      return reply.code(400).send({ error: 'Choose 2–5 rounds, 1–24 hours apart, and a 60–900 second capture.' });
+    }
+    if (reviewedVersion !== thesis.version || thesis.campaign?.status === 'active' || thesis.trial?.status === 'recording') {
+      return reply.code(409).send({ error: 'Review the latest thesis and wait for any active round or campaign to finish.' });
+    }
+    const market = thesis.market ?? 'SOL-PERP';
+    const prior = repeatTrialId === undefined ? undefined : thesis.trial;
+    if (repeatTrialId !== undefined && (!prior || prior.id !== repeatTrialId || !hasVerifiedForwardLock(prior) ||
+        (prior.execution?.market ?? 'SOL-PERP') !== market)) {
+      return reply.code(409).send({ error: 'The previous lock for this market could not be verified.' });
+    }
+    const variants = prior?.variants ?? freezeVariants(thesis.variants, market);
+    if (variants.length !== 2 || new Set(variants.map(variant => variant.ruleFingerprint)).size !== 2 ||
+        new Set(variants.map(variant => labVariantRef(variant.draft))).size !== 2) {
+      return reply.code(400).send({ error: 'Review exactly two distinct strategy rules for this campaign.' });
+    }
+    let execution = prior?.execution;
+    if (!execution) {
+      const marketRules = await fetchPhoenixMarketRules(marketBase(market)).catch(() => undefined);
+      if (!marketRules) return reply.code(503).send({ error: 'Phoenix market rules are unavailable. The campaign has not started.' });
+      execution = { ...defaults, notionalUsd: thesis.notionalUsd, bookMaxAgeMs: 1_000, market, marketRules };
+    }
+    if (store.get(thesis.id)?.thesis.version !== reviewedVersion) {
+      return reply.code(409).send({ error: 'The thesis changed while loading market rules. Review it and try again.' });
+    }
+    thesis.campaign = lockPaperCampaign({ durationSeconds, intervalHours, roundLimit, execution, variants, includeCoinGecko: usesCoinGecko(variants) });
+    store.update(record, `Paper campaign locked for up to ${roundLimit} Phoenix ${market} rounds.`);
+    campaigns.track(thesis.id);
+    return reply.code(202).send(thesis);
+  });
+
+  app.post<{ Params: Params; Body: { campaignId?: string } }>(root + '/:id/campaign/stop', async (request, reply) => {
+    const access = authorize(request, reply, true);
+    if (!access) return;
+    const { record } = access;
+    const campaign = record.thesis.campaign;
+    if (!campaign || request.body?.campaignId !== campaign.lock.id || campaign.status !== 'active') {
+      return reply.code(409).send({ error: 'This paper campaign is no longer active.' });
+    }
+    campaign.status = 'stopped';
+    return store.update(record, 'Paper campaign stopped. Any round already recording will finish.');
+  });
+
+  function launchForward(record: StoredThesis, settings: ForwardSettings, campaignId?: string) {
+    const { thesis } = record;
+    const { durationSeconds, variants, execution, includeCoinGecko } = settings;
+    const market = execution.market ?? 'SOL-PERP';
+    const marketRules = execution.marketRules;
+    const campaign = campaignId && thesis.campaign;
+    const id = randomUUID();
+    const lockedAt = Date.now();
+    if (campaignId && (!campaign || campaign.lock.id !== campaignId || campaign.status !== 'active' ||
+        campaign.runs.length >= campaign.lock.roundLimit || lockedAt >= campaign.lock.expiresAt)) return false;
+    const endsAt = lockedAt + durationSeconds * 1_000;
+    const spec = parsePerpStrategySpec(execution);
+    const tail = exitTailMs(spec);
+    if (!evidence.claimForwardCapture(id, lockedAt, endsAt + tail + 30_000)) return false;
+    const trial: ThesisTrial = { id, status: 'recording', lockedAt, endsAt, variants, execution, exitCoverage: 'scheduled-exits-v1', commitment: '' };
+    trial.commitment = forwardRoundCommitment(trial);
     try {
+      if (store.get(thesis.id)?.thesis.version !== thesis.version) {
+        evidence.releaseForwardCapture(id);
+        return false;
+      }
       if (thesis.previousTrial) store.archive(thesis, thesis.previousTrial);
       if (thesis.trial?.status === 'complete') {
         store.archive(thesis, thesis.trial);
         thesis.previousTrial = thesis.trial;
       }
+      store.preserveReplayBaseline(thesis, trial);
       thesis.trial = trial;
-      store.update(record, `${trial.variants.length} variants locked for a ${duration}s Phoenix forward trial.`);
+      if (campaign) campaign.runs.push({ id, startedAt: lockedAt, status: 'recording' });
+      store.update(record, campaign ? `Paper campaign round ${campaign.runs.length} is recording.` :
+        `${trial.variants.length} variants locked for a ${durationSeconds}s Phoenix ${market} forward trial.`);
     } catch (error) {
       evidence.releaseForwardCapture(id);
       throw error;
@@ -547,23 +707,28 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const done = (async () => {
       const folder = join(directory, 'tapes', id);
       try {
-        await recordPerp(folder, spec, duration, controller.signal, evidence, undefined, includeCoinGecko);
+        await recordPerp(folder, spec, durationSeconds, controller.signal, evidence, undefined, includeCoinGecko, marketRules && { id: market, rules: marketRules }, tail);
         if (controller.signal.aborted) throw new Error('Interrupted capture');
-        const source = await loadStrategyLab(folder, spec);
+        const source = await loadStrategyLab(folder, spec, marketRules, market, endsAt);
         const report = source.evaluate(trial.variants.map(variant => variant.draft), trial.commitment, trial.lockedAt);
         if (report.startedAt < trial.lockedAt) throw new Error('Capture started before the lock');
         const latest = store.get(thesis.id);
         if (latest?.thesis.trial?.id === id) {
-          latest.thesis.trial = { ...trial, status: 'complete', report };
-          store.archive(latest.thesis, latest.thesis.trial);
+          const completed = { ...trial, status: 'complete', report } as const;
+          if (campaignId && !isVerifiedPrivateRound(completed)) throw new Error('The campaign round did not produce a verified forward report.');
+          store.archive(latest.thesis, completed);
+          latest.thesis.trial = completed;
+          finishCampaignRun(latest.thesis.campaign, completed);
           store.update(latest, `Forward trial completed with ${report.comparableWindows} comparable windows.`);
+          funding.queue(thesis.id, completed);
         }
       } catch (error) {
-        request.log.warn({ err: error }, 'Thesis forward trial could not be completed');
+        app.log.warn({ err: error, roundId: id }, 'Thesis forward trial could not be completed');
         const latest = store.get(thesis.id);
         if (latest?.thesis.trial?.id === id) {
           const message = controller.signal.aborted ? 'Forward recording was interrupted.' : 'Phoenix capture or replay did not complete.';
           latest.thesis.trial = { ...trial, status: 'failed', error: message };
+          finishCampaignRun(latest.thesis.campaign, latest.thesis.trial);
           store.update(latest, message);
         }
       } finally {
@@ -572,6 +737,6 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       }
     })();
     captures.set(id, { controller, done });
-    return reply.code(202).send(thesis);
-  });
+    return true;
+  }
 }

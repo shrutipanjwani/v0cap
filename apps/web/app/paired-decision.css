@@ -1,0 +1,71 @@
+.paired-decision {
+  --pair-line: #d7d8ce;
+  --pair-paper: #f3f3eb;
+  --pair-muted: #59635b;
+  --pair-pass: #305947;
+  --pair-block: #8a4529;
+  --pair-ask-fill: #f0e4d9;
+  --pair-bid-fill: #e1ebe0;
+  min-width: 0;
+  font: 13px/1.45 'DM Sans Variable', sans-serif;
+}
+
+.lab .paired-decision {
+  --pair-line: #40483b;
+  --pair-paper: #242a21;
+  --pair-muted: #b4baad;
+  --pair-pass: #b9d8ae;
+  --pair-block: #f3af93;
+  --pair-ask-fill: #49352c;
+  --pair-bid-fill: #334330;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--pair-line);
+  border-radius: 5px;
+}
+
+.pair-line { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; }
+.pair-line h3 { font-size: 15px; }
+.pair-line time, .pair-note { color: var(--pair-muted); font-size: 11px; }
+.pair-line time, .pair-note time { font-family: var(--mono); }
+.pair-pass { color: var(--pair-pass); }
+.pair-block { color: var(--pair-block); }
+.pair-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 11px; border-block: 1px solid var(--pair-line); }
+.pair-side { min-width: 0; padding: 10px 10px 10px 0; }
+.pair-side + .pair-side { border-left: 1px solid var(--pair-line); padding: 10px 0 10px 10px; }
+.paired-decision h4 { margin: 0; font-size: 13px; font-weight: 670; }
+.pair-side h4 code { margin-right: 8px; color: var(--pair-muted); font-weight: 500; }
+.pair-side p { margin-top: 5px; font-size: 11px; }
+.pair-side dl { margin: 8px 0 6px; }
+.pair-side dl div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 3px 0; }
+.pair-side dt { color: var(--pair-muted); font-size: 11px; }
+.pair-side dd { font: 11px/1.5 var(--mono); }
+.pair-orders { display: grid; gap: 7px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 11px; }
+.pair-orders li { padding-top: 6px; border-top: 1px solid var(--pair-line); }
+.pair-orders small, .pair-rules thead small { display: block; font-size: 10px; }
+.pair-rules thead time { white-space: nowrap; }
+.pair-rules, .pair-book, .pair-action { margin-top: 13px; }
+.pair-rules p, .pair-book p { margin-top: 4px; }
+.paired-decision table { width: 100%; margin-top: 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.paired-decision table :is(th, td) { padding: 4px 6px; text-align: right; }
+.paired-decision table :is(th, td):first-child { padding-left: 0; }
+.paired-decision table thead { border-bottom: 1px solid var(--pair-line); color: var(--pair-muted); font-size: 11px; }
+.pair-rules table th:first-child { text-align: left; }
+.pair-rules tbody { font-size: 11px; }
+.pair-rules tbody tr { border-bottom: 1px solid var(--pair-line); }
+.pair-rules tbody td small { display: block; color: var(--pair-muted); white-space: nowrap; }
+.pair-book select, .saved-pair-controls select { max-width: 100%; border: 1px solid var(--pair-line, #40483b); border-radius: 3px; background: var(--pair-paper, #242a21); color: inherit; padding: 5px; font-size: 11px; }
+.pair-book tbody { font: 11px/1.25 var(--mono); }
+.pair-book .pair-ask td:first-child { color: var(--pair-block); }
+.pair-book .pair-bid td:first-child { color: var(--pair-pass); }
+.pair-cap-band { display: block; color: var(--pair-muted); font: 9px/1.15 'DM Sans Variable', sans-serif; }
+.pair-ask { --pair-band: var(--pair-ask-fill); }
+.pair-bid { --pair-band: var(--pair-bid-fill); }
+.pair-book tr td:nth-child(2) { background: linear-gradient(to left, var(--pair-band) var(--pair-depth), transparent var(--pair-depth)); }
+.pair-book .pair-spread td { text-align: center; border-block: 1px solid var(--pair-line); background: var(--pair-paper); color: var(--pair-muted); }
+.pair-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding-top: 10px; border-top: 1px solid var(--pair-line); }
+.saved-pair-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 10px; }
+.saved-pair-controls label { display: grid; min-width: 0; gap: 3px; color: #c2c8bb; font-size: 12px; }
+.saved-pair-divergences { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.saved-pair-divergences button { border: 1px solid #40483b; border-radius: 3px; padding: 4px 7px; background: transparent; color: inherit; font: 11px/1.4 var(--mono); }
+.saved-pair-divergences button[aria-pressed='true'], .saved-pair-divergences button:hover { background: #313a2c; }

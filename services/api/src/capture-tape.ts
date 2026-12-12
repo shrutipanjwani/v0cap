@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
-import { readBookTape } from './book-tape.ts';
-import type { TapeEndReason, TapeGapReason, TapeHeader } from './book-tape.ts';
-import { capturePhoenixTape } from './phoenix-capture.ts';
+import { readBookTape } from '@market-reps/execution/phoenix/tape';
+import type { TapeEndReason, TapeGapReason, TapeHeader } from '@market-reps/execution/phoenix/tape';
+import { capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
 
 async function inspectTape(path: string) {
   let header: TapeHeader | undefined;

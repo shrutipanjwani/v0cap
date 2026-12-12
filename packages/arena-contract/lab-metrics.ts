@@ -24,7 +24,7 @@ export const labMetrics = {
     meaning: 'Phoenix mark divided by its oracle index minus one, in bps. Both prices come from one fresh Phoenix market-stats frame.' },
   [crossVenueBasisMetric]: { name: 'Cross-venue basis range', unit: 'bps', source: 'CoinGecko derivatives snapshot', lookbacksMs: [],
     defaultLookbackMs: null, minimum: 0, maximum: 5_000,
-    meaning: 'Highest minus lowest CoinGecko SOL perp basis, in bps, across at least three venues. Snapshot and ticker activity must be within 15 minutes.' },
+    meaning: 'Highest minus lowest CoinGecko perp basis for the selected market, in bps, across at least three venues. Snapshot and ticker activity must be within 15 minutes.' },
 } as const;
 
 export type LabMetricId = keyof typeof labMetrics;

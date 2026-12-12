@@ -1,0 +1,39 @@
+---
+name: phoenix-execution
+description: Author and review deterministic Phoenix SOL-PERP and BTC-PERP strategies in v0cap, including market evidence, order-book fills, queue assumptions, funding and locked paper trials.
+---
+
+# Phoenix execution in v0cap
+
+## Author and replay a strategy
+
+1. Read the saved thesis with `get_thesis`, then use `get_phoenix_features` for supported rules, units, data and lookbacks.
+2. Use `inspect_phoenix_metrics` for coverage and observed distributions before choosing thresholds.
+3. Submit a baseline and named challengers with `submit_variant` and run them with `run_paired_replay`.
+Keep sizing, execution limits and the tape fixed when isolating the effect of a signal.
+4. Report net results, comparable windows, partial fills, remaining exposure and observed rule skips.
+Label skipped, filled, partially filled and missing-evidence windows separately.
+Use `get_selected_evidence` for an Arena selection and return its link.
+5. Have the trader review and lock independently timed forward trials in Arena, then use `get_capital_readiness` for the exact remaining evidence requirements.
+
+## Phoenix and Solana checks
+
+- Use only market observations received by the decision or order-arrival time appropriate to the calculation.
+Respect the locked freshness cutoff, tape gaps and source coverage.
+Keep lookaheads in research labels.
+- Use the market's captured tick and lot sizes and explicit rounding.
+For capped IOC simulation, walk executable depth within the limit and carry partial and unfilled lots into the result.
+For post-only orders, model arrival against the opposite best price and track expiries and cancellation outcomes.
+- Phoenix splines have priority over FIFO liquidity at the same price.
+Label displayed depth, zero queue and trade through as scenarios.
+Use matched account acks, fills and cancels to calibrate the model and report any unobserved queue position. [Phoenix matching rules](https://www.phoenix.trade/learn/what-is-an-on-chain-order-book#matching-rules-on-phoenix)
+- Use pinned maker and taker rates for the instrument and account profile.
+Include actual funding events for the exposure held through each funding boundary and preserve position state across replay windows.
+Distinguish fees, funding, modeled slippage and unfilled size. [Phoenix fees and funding](https://www.phoenix.trade/learn/phoenix-fees)
+- When reviewing wallet-approved execution, distinguish prepared, submitted, landed and finalized transactions.
+Check the signed message, network, blockhash validity, fee bounds, transaction status and venue order evidence.
+Reconcile by quote ID and verify outstanding orders and inventory before preparing another approval. [Solana transaction pipeline](https://solana.com/developers/docs/core/transactions/transaction-pipeline)
+
+The agent tools inspect and draft paper strategies.
+Live orders use a separate wallet-approved pilot.
+Treat Phoenix order and fill records as publicly observable.

@@ -1,6 +1,5 @@
 import { BPS_DENOMINATOR, QUOTE_LOTS_PER_USD, baseUnitsToBaseLotsWithMarketParams, usdToQuoteLots } from '@ellipsis-labs/rise';
-import type { BookLevel, ReplayMarketRules } from '@market-reps/arena-contract';
-import type { BookSnapshot } from './book-tape.ts';
+import type { BookLevel, BookSnapshot, PhoenixMarketUnits } from './market.ts';
 
 export const quoteUsd = (atoms: bigint) => Number(atoms) / Number(QUOTE_LOTS_PER_USD);
 export const roundUp = (n: bigint, d: bigint) => (n + d - 1n) / d;
@@ -16,7 +15,7 @@ export function cappedPrice(mid: bigint, capBps: number, tick: bigint, side: 'bu
   return (side === 'buy' ? limit / denominator : roundUp(limit, denominator)) * tick;
 }
 
-export function visibleDepth(levels: BookLevel[], cap: bigint, tick: bigint, side: 'buy' | 'sell', rules: ReplayMarketRules) {
+export function visibleDepth(levels: BookLevel[], cap: bigint, tick: bigint, side: 'buy' | 'sell', rules: PhoenixMarketUnits) {
   const depth = new Map<bigint, bigint>();
   for (const [price, amount] of levels) {
     const quote = usdToQuoteLots(price);
@@ -38,4 +37,13 @@ export function fillDisplayedDepth(depth: Map<bigint, bigint>, requested: bigint
     turnover += used * price / scale;
   }
   return { filled: requested - remaining, remaining, turnover, fee: roundUp(turnover * feeRate, QUOTE_LOTS_PER_USD) };
+}
+
+export function refreshDisplayedDepth(previous: Map<bigint, bigint>, current: Map<bigint, bigint>, available: Map<bigint, bigint>) {
+  const result = new Map<bigint, bigint>();
+  for (const [price, size] of current) {
+    const updated = (available.get(price) ?? 0n) + size - (previous.get(price) ?? 0n);
+    result.set(price, updated > 0n ? updated : 0n);
+  }
+  return result;
 }

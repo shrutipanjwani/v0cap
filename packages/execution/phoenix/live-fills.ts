@@ -1,16 +1,16 @@
 import { appendFileSync, closeSync, fsyncSync, openSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { measurePerpFlow, normalizePhoenixFill } from './phoenix-flow.ts';
-import type { PhoenixPrint } from './phoenix-flow.ts';
+import { measurePerpFlow, normalizePhoenixFill } from './trades.ts';
+import type { PhoenixPrint } from './market.ts';
 
 export type PhoenixLiveFillFrame = { receivedAt: number } & ({ kind: 'ready' | 'pulse' | 'gap' | 'end' } | { kind: 'fills'; fills: PhoenixPrint[] });
 type Frame = PhoenixLiveFillFrame;
 const format = 'phoenix-sol-live-fills-v1';
 const maxIdleMs = 5_000;
 
-export function recordLiveFills(path: string, onFrame?: (frame: Frame) => void) {
+export function recordLiveFills(path: string, onFrame?: (frame: Frame) => void, symbol = 'SOL') {
   const file = openSync(path, 'wx', 0o600);
-  appendFileSync(file, JSON.stringify({ kind: 'header', format }) + '\n');
+  appendFileSync(file, JSON.stringify({ kind: 'header', format, ...(symbol === 'SOL' ? {} : { symbol }) }) + '\n');
   let ready = false;
   const write = (frame: Frame) => {
     appendFileSync(file, JSON.stringify(frame) + '\n');
@@ -19,8 +19,8 @@ export function recordLiveFills(path: string, onFrame?: (frame: Frame) => void) 
   return {
     frame(message: Record<string, unknown>, receivedAt: number) {
       const subscription = message.subscription as { channel?: string; marketSymbol?: string } | undefined;
-      if (subscription?.channel === 'fills' && subscription.marketSymbol === 'SOL') {
-        if (message.channel === 'subscriptionStatus' && message.status === 'subscribed') {
+      if (subscription?.channel === 'fills' && subscription.marketSymbol === symbol) {
+        if (message.type === 'subscriptionConfirmed' || (message.channel === 'subscriptionStatus' && message.status === 'subscribed')) {
           ready = true;
           write({ kind: 'ready', receivedAt });
         } else if (message.channel === 'error' || message.type === 'subscriptionError' || message.status === 'unsubscribed') {
@@ -30,14 +30,14 @@ export function recordLiveFills(path: string, onFrame?: (frame: Frame) => void) 
         return true;
       }
       if (message.channel === 'fills') {
-        if (!ready || message.symbol !== 'SOL' || !Array.isArray(message.fills) || !message.fills.length) return true;
+        if (!ready || message.symbol !== symbol || !Array.isArray(message.fills) || !message.fills.length) return true;
         let fills: PhoenixPrint[];
-        try { fills = message.fills.map(normalizePhoenixFill); }
+        try { fills = message.fills.map(row => normalizePhoenixFill(row, symbol)); }
         catch { write({ kind: 'gap', receivedAt }); ready = false; return true; }
         write({ kind: 'fills', receivedAt, fills });
         return true;
       }
-      if (ready && message.channel === 'l2Book' && message.coin === 'SOL') write({ kind: 'pulse', receivedAt });
+      if (ready && message.channel === 'l2Book' && message.coin === symbol) write({ kind: 'pulse', receivedAt });
       return false;
     },
     disconnected() {
@@ -51,15 +51,17 @@ export function recordLiveFills(path: string, onFrame?: (frame: Frame) => void) 
   };
 }
 
-export async function loadPhoenixLiveFills(path: string) {
+export async function loadPhoenixLiveFills(path: string, expectedSymbol = 'SOL') {
   const raw = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined;
     throw error;
   });
   if (!raw) return undefined;
-  const [header, ...frames] = raw.trimEnd().split('\n').map(line => JSON.parse(line)) as [{ kind: string; format: string }, ...Frame[]];
+  const [header, ...frames] = raw.trimEnd().split('\n').map(line => JSON.parse(line)) as [{ kind: string; format: string; symbol?: string }, ...Frame[]];
   const end = frames.pop();
-  if (header?.kind !== 'header' || header.format !== format || end?.kind !== 'end') throw new Error('Phoenix live fills tape is incomplete.');
+  if (header?.kind !== 'header' || header.format !== format || (header.symbol ?? 'SOL') !== expectedSymbol || end?.kind !== 'end') {
+    throw new Error('Phoenix live fills tape is incomplete or belongs to a different market.');
+  }
   let previous = 0;
   for (const frame of frames) {
     if (!Number.isSafeInteger(frame.receivedAt) || frame.receivedAt < previous || frame.receivedAt > end.receivedAt ||

@@ -1,4 +1,5 @@
-import { describeLabRule, labMetrics, labSignals, labVariantRef, summarizeLabExecution } from '@market-reps/arena-contract';
+import { readFile } from 'node:fs/promises';
+import { arenaMarkets, describeLabRule, labMetrics, labSignals, labVariantRef, summarizeLabExecution } from '@market-reps/arena-contract';
 import type { LabReport, Thesis } from '@market-reps/arena-contract';
 
 type ThesisApi = <T>(path?: string, body?: unknown) => Promise<T>;
@@ -10,9 +11,11 @@ const metricProperties = {
 };
 const roundId = { type: 'string', description: 'Use this thesis’s completed forward tape for research. Omit to use the shared recording.' };
 const tools = [
-  { name: 'get_phoenix_features', description: 'Read the recorded SOL perpetual market evidence, supported entry rules, and versioned metric catalog with units and allowed lookbacks.',
-    inputSchema: { type: 'object', properties: { symbol: { const: 'SOL-PERP' }, window: { const: 'recorded' }, roundId },
-      required: ['symbol', 'window'], additionalProperties: false } },
+  { name: 'get_phoenix_execution_skill', description: 'Read the v0cap Phoenix execution guide before proposing or reviewing Phoenix perp strategies, paper fills, and funding evidence.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+  { name: 'get_phoenix_features', description: 'Read the recorded evidence for the saved thesis market, supported entry rules, and versioned metric catalog with units and allowed lookbacks.',
+    inputSchema: { type: 'object', properties: { symbol: { enum: arenaMarkets }, window: { const: 'recorded' }, roundId },
+      required: ['window'], additionalProperties: false } },
   { name: 'inspect_phoenix_metrics', description: 'Check coverage and sampled quantiles for candidate metrics at the saved size on the research tape. Use this for draft design before an independent forward trial.',
     inputSchema: { type: 'object', properties: {
       roundId, queries: { type: 'array', minItems: 1, maxItems: 8, items: {
@@ -34,14 +37,14 @@ const tools = [
     inputSchema: { type: 'object', properties: { roundId }, additionalProperties: false } },
   { name: 'get_thesis', description: 'Read the current proposals and paper trial status for the connected thesis.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'get_selected_evidence', description: 'Read the skipped SOL-PERP paper entry the trader selected with Ask why in Arena. Use this first when they ask why an entry skipped or refer to this decision, this skip, or what they selected. Returns the stored reason, rule, window, recorded conditions and the owner-only Arena link.',
+  { name: 'get_selected_evidence', description: 'Read the skipped paper entry the trader selected with Ask why in Arena. Use this first when they ask why an entry skipped or refer to this decision, this skip, or what they selected. Returns the stored reason, rule, window, recorded conditions and the owner-only Arena link.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
   { name: 'get_capital_readiness', description: 'Read the frozen cohort qualification checks and remaining funding prerequisites.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
 ];
 
 function summarize(report: LabReport) {
-  return { tapeId: report.tapeId, commitment: report.commitment, bookMaxAgeMs: report.bookMaxAgeMs,
+  return { market: report.market, tapeId: report.tapeId, commitment: report.commitment, bookMaxAgeMs: report.bookMaxAgeMs,
     windows: report.windows.length, comparableWindows: report.comparableWindows,
     series: report.series.map(({ draft, netPnlUsd, feesUsd, drawdownUsd, closed, flat }) => ({
       reference: labVariantRef(draft), draft, rule: describeLabRule(draft), netPnlUsd, feesUsd, drawdownUsd, closed, flat,
@@ -50,11 +53,15 @@ function summarize(report: LabReport) {
 
 async function call(api: ThesisApi, name: unknown, args: Record<string, unknown>) {
   switch (name) {
+    case 'get_phoenix_execution_skill':
+      return readFile(new URL(import.meta.resolve('@market-reps/execution/phoenix-skill')), 'utf8');
     case 'get_selected_evidence': return api('/selected-evidence');
     case 'get_phoenix_features':
-      if (args.symbol !== 'SOL-PERP' || args.window !== 'recorded') throw new Error('Use SOL-PERP with the recorded window.');
+      if (args.window !== 'recorded' || (args.symbol !== undefined && !arenaMarkets.some(market => market === args.symbol))) {
+        throw new Error('Use the recorded window for the thesis market.');
+      }
       if (args.roundId !== undefined && typeof args.roundId !== 'string') throw new Error('Choose a completed round ID.');
-      return api('/features?symbol=SOL-PERP&window=recorded' + (args.roundId === undefined ? '' : '&roundId=' + encodeURIComponent(args.roundId)));
+      return api('/features?window=recorded' + (typeof args.symbol === 'string' ? '&symbol=' + encodeURIComponent(args.symbol) : '') + (args.roundId === undefined ? '' : '&roundId=' + encodeURIComponent(args.roundId)));
     case 'inspect_phoenix_metrics': return api('/metric-inspections', args);
     case 'submit_variant': {
       const { id, version, variants } = await api<Thesis>('/variants', args);
@@ -66,8 +73,8 @@ async function call(api: ThesisApi, name: unknown, args: Record<string, unknown>
     }
     case 'get_capital_readiness': return api('/readiness');
     case 'get_thesis': {
-      const { id, title, version, notionalUsd, variants, trial, replay } = await api<Thesis>();
-      return { id, title, version, notionalUsd, variants, capitalStatus: 'Paper evidence only',
+      const { id, title, market, version, notionalUsd, variants, trial, replay } = await api<Thesis>();
+      return { id, title, market: market ?? 'SOL-PERP', version, notionalUsd, variants, capitalStatus: 'Paper evidence only',
         replay: replay && summarize(replay.report), trial: trial && { id: trial.id, status: trial.status, variants: trial.variants,
           lockedAt: trial.lockedAt, commitment: trial.commitment, execution: trial.execution,
           report: trial.report && summarize(trial.report), error: trial.error } };
@@ -96,14 +103,14 @@ export async function handleThesisMcp(body: unknown, api: ThesisApi) {
       const requested = params?.protocolVersion;
       return success(id, { protocolVersion: requested && thesisMcpProtocols.includes(requested) ? requested : thesisMcpProtocols[0],
         capabilities: { tools: {} }, serverInfo: { name: 'v0cap', version: '0.1.0' },
-        instructions: 'When the trader asks why an entry was skipped or refers to what they selected in Arena, call get_selected_evidence first. Cite its Arena URL and explain the recorded reason and any recorded observed values and thresholds. If conditions are unavailable, report the saved reason without inferring values or hypothetical fills. For strategy work, read the thesis and Phoenix catalog, inspect coverage, and propose named challengers with explicit hypotheses. The owner reviews and locks forward trials in v0cap.' });
+        instructions: 'When the trader asks why an entry was skipped or refers to what they selected in Arena, call get_selected_evidence first. Cite its Arena URL and explain the recorded reason and any recorded observed values and thresholds. If conditions are unavailable, report the saved reason without inferring values or hypothetical fills. For strategy work, read get_phoenix_execution_skill, then the thesis and Phoenix catalog. Inspect coverage and propose named challengers with explicit hypotheses. The owner reviews and locks forward trials in v0cap.' });
     }
     case 'ping': return success(id, {});
     case 'tools/list': return success(id, { tools });
     case 'tools/call':
       try {
         const result = await call(api, params?.name, params?.arguments ?? {});
-        return success(id, { content: [{ type: 'text', text: JSON.stringify(result) }] });
+        return success(id, { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }] });
       } catch (error) {
         return success(id, { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : 'v0cap request failed.' }] });
       }

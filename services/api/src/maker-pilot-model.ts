@@ -1,9 +1,9 @@
 import { baseUnitsToBaseLotsWithMarketParams, usdToQuoteLots } from '@ellipsis-labs/rise';
 import type { ReplayMarketRules } from '@market-reps/arena-contract';
-import type { BookSnapshot } from './book-tape.ts';
-import type { PhoenixLiveFillFrame } from './phoenix-live-fills.ts';
+import type { BookSnapshot } from '@market-reps/execution/phoenix/tape';
+import type { PhoenixLiveFillFrame } from '@market-reps/execution/phoenix/tape';
 import type { PilotIntent } from './phoenix-pilot-venue.ts';
-import { makerPublicPrint, makerQueueFill, makerPolicy } from './phoenix-maker.ts';
+import { makerPublicPrint, makerQueueFill, makerPolicy } from '@market-reps/execution/phoenix';
 
 export function comparePilotFill(intent: PilotIntent, rules: ReplayMarketRules, entry: { book: BookSnapshot; receivedAt: number },
   frames: PhoenixLiveFillFrame[], openAt: number, closeAt: number, actualLots: string) {

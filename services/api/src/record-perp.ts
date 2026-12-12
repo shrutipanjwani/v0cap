@@ -1,19 +1,23 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { PerpCohortCandidate, PerpStrategySpec } from '@market-reps/arena-contract';
+import { marketBase } from '@market-reps/arena-contract';
+import type { ArenaMarket, PerpCohortCandidate, PerpStrategySpec, ReplayMarketRules } from '@market-reps/arena-contract';
 import { openEvidenceStore } from './evidence.ts';
 import { createPerpForwardLock } from './forward-protocol.ts';
 import { createPerpCohortLock } from './perp-cohort.ts';
 import { capturePerpContext } from './perp-context.ts';
 import { capturePhoenixBasis, phoenixBasisFile } from './phoenix-basis.ts';
-import { capturePhoenixTape } from './phoenix-capture.ts';
+import { captureOrderedPhoenixMarket, capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
 import { capturePhoenixFlow } from './phoenix-flow.ts';
 
 export async function recordPerp(folder: string, spec: PerpStrategySpec, duration: number, signal: AbortSignal,
-  evidence: ReturnType<typeof openEvidenceStore>, candidates?: PerpCohortCandidate[], includeCoinGecko = true) {
+  evidence: ReturnType<typeof openEvidenceStore>, candidates?: PerpCohortCandidate[], includeCoinGecko = true, market?: { id: ArenaMarket; rules: ReplayMarketRules }, exitTailMs = 0) {
+  const symbol = marketBase(market?.id);
   const now = Date.now();
   mkdirSync(dirname(folder), { recursive: true });
   mkdirSync(folder, { mode: 0o700 });
+  if (market) writeFileSync(join(folder, 'phoenix-market-rules.json'), JSON.stringify(market.rules) + '\n',
+    { flag: 'wx', mode: 0o600, flush: true });
   const lock = createPerpForwardLock(spec, Date.now());
   writeFileSync(join(folder, 'trial-lock.json'), JSON.stringify(lock) + '\n', { flag: 'wx', mode: 0o600, flush: true });
   if (candidates) {
@@ -23,14 +27,16 @@ export async function recordPerp(folder: string, spec: PerpStrategySpec, duratio
   const configured = includeCoinGecko ? process.env.COINGECKO_ANALYST_API_KEY || process.env.COINGECKO_PRO_API_KEY : undefined;
   const limit = Number(process.env.MARKET_REPS_DAILY_LIVE_CAPTURES || 120);
   const credits = configured && Number.isSafeInteger(limit) && limit >= 1 && !evidence.reserveLiveCapture(now, 15_000, limit) ? 1 : 0;
+  const decisionMs = duration * 1_000;
+  const captureMs = decisionMs + exitTailMs;
   const results = await Promise.allSettled([
-    capturePhoenixTape(join(folder, 'phoenix.ndjson'), duration * 1_000, signal, true, join(folder, 'phoenix-live-fills.ndjson')),
-    capturePhoenixFlow(join(folder, 'phoenix-fills.ndjson'), duration * 1_000, spec.flowWindowMs, signal),
-    capturePerpContext(signal, credits ? configured : undefined).then(context => {
+    market ? captureOrderedPhoenixMarket(folder, symbol, captureMs, signal) : capturePhoenixTape(join(folder, 'phoenix.ndjson'), captureMs, signal, true, join(folder, 'phoenix-live-fills.ndjson')),
+    capturePhoenixFlow(join(folder, 'phoenix-fills.ndjson'), decisionMs, spec.flowWindowMs, signal, symbol),
+    capturePerpContext(signal, credits ? configured : undefined, market?.id).then(context => {
       writeFileSync(join(folder, 'perp-context.json'), JSON.stringify(context) + '\n', { flag: 'wx', mode: 0o600, flush: true });
       return context;
     }),
-    capturePhoenixBasis(join(folder, phoenixBasisFile), duration * 1_000, signal),
+    capturePhoenixBasis(join(folder, phoenixBasisFile), decisionMs, signal, symbol),
   ] as const);
   const [book, fills, context, basis] = results;
   if (book.status === 'rejected') throw book.reason;

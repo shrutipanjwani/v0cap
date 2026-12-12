@@ -8,6 +8,35 @@ export type ReplaySetup = {
   maxBookAgeMs: number;
 };
 
+export type ExecutionStudyResult = {
+  requestedBase: number;
+  filledBase: number;
+  exitedBase: number;
+  peakLeftoverBase: number;
+  windowsWithLeftover: number;
+  blockedOrders: number;
+  feesUsd: number;
+  realizedNetUsd: number | null;
+  markedNetUsd: number | null;
+};
+
+export type ExecutionStudy = {
+  protocol: 'sol-paper-execution-comparison-v1';
+  market: 'SOL-PERP';
+  tapeId: string;
+  commitment: string;
+  notionalUsd: number;
+  cutoffMs: number;
+  capBps: number;
+  holdMs: number;
+  slices: number;
+  intervalMs: number;
+  variants: { reference: string; name: string; fingerprint: string; immediate: ExecutionStudyResult; sliced: ExecutionStudyResult;
+    slicedExit: ExecutionStudyResult; windows: {
+      startAt: number; signalAt: number | null; immediate?: ExecutionStudyResult; sliced?: ExecutionStudyResult; slicedExit?: ExecutionStudyResult;
+    }[] }[];
+};
+
 export type ReplayMarketRules = {
   symbol: string;
   source: string;

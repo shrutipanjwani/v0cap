@@ -1,3 +1,5 @@
+import { marketBase } from './strategy-lab.ts';
+import type { ArenaMarket } from './strategy-lab.ts';
 import type { ThesisVariant } from './strategy-lab.ts';
 import { crossVenueBasisMetric } from './lab-metrics.ts';
 
@@ -25,3 +27,8 @@ export const researchStarters: { id: string; label: string; question: string; va
     }],
   },
 ];
+
+export function marketResearchStarters(market: ArenaMarket) {
+  if (market === 'SOL-PERP') return researchStarters;
+  return researchStarters.map(starter => ({ ...starter, question: starter.question.replace('SOL', marketBase(market)) }));
+}

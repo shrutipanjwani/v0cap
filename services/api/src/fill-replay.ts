@@ -1,29 +1,16 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { QUOTE_LOTS_PER_USD, feeRateToMicro, usdToQuoteLots } from '@ellipsis-labs/rise';
 import type { ExecutionReplayReport, MissingReplayBook, ReplayMarketRules, ReplayPolicy, ReplaySetup } from '@market-reps/arena-contract';
-import { readBookTape } from './book-tape.ts';
-import type { TapeEvent } from './book-tape.ts';
-import { cappedPrice, fillDisplayedDepth, midpoint, quoteUsd, visibleDepth } from './displayed-fill.ts';
+import { readBookTape, validatePhoenixReplayRules } from '@market-reps/execution/phoenix/tape';
+import type { TapeEvent } from '@market-reps/execution/phoenix/tape';
+import { cappedPrice, fillDisplayedDepth, midpoint, quoteUsd, refreshDisplayedDepth, visibleDepth } from '@market-reps/execution/phoenix';
+
+export { readRecordedReplayRules } from '@market-reps/execution/phoenix/tape';
 
 export const defaultReplaySetup = {
   side: 'buy', notionalUsd: 200_000, capBps: 3, slices: 6, intervalMs: 8_000, latencyMs: 250, maxBookAgeMs: 1_000,
 } satisfies ReplaySetup;
 export const maxReplayNotionalUsd = Number.MAX_SAFE_INTEGER / Number(QUOTE_LOTS_PER_USD);
-
-export async function readRecordedReplayRules(path: string | URL = new URL('../order-review-market.json', import.meta.url)): Promise<ReplayMarketRules> {
-  const rules = JSON.parse(await readFile(path, 'utf8')) as ReplayMarketRules;
-  validateReplayMarketRules(rules);
-  return rules;
-}
-
-function validateReplayMarketRules(rules: ReplayMarketRules) {
-  if (!rules || !Number.isSafeInteger(rules.capturedAt) || rules.capturedAt <= 0 || typeof rules.source !== 'string' || !rules.source ||
-      !Number.isSafeInteger(rules.tickSize) || rules.tickSize <= 0 || !Number.isSafeInteger(rules.baseLotsDecimals) ||
-      rules.baseLotsDecimals < 0 || rules.baseLotsDecimals > 6 || !Number.isFinite(rules.takerFee) || rules.takerFee < 0 || rules.takerFee >= 1) {
-    throw new Error('Saved Phoenix rules have unsupported precision or fees.');
-  }
-}
 
 type BookEvent = Extract<TapeEvent, { kind: 'book' }>;
 type Coverage = { book: BookEvent } | { missing: MissingReplayBook };
@@ -63,7 +50,7 @@ export async function replayFills(path: string, setup: ReplaySetup, rules: Repla
       !Number.isSafeInteger(maxBookAgeMs) || maxBookAgeMs < 1 || maxBookAgeMs > 60_000) {
     throw new Error('Invalid replay parameters. Run replay:fills with --help for the supported ranges.');
   }
-  validateReplayMarketRules(rules);
+  validatePhoenixReplayRules(rules);
 
   const scale = 10n ** BigInt(rules.baseLotsDecimals);
   const tick = BigInt(rules.tickSize) * scale;
@@ -148,13 +135,7 @@ export async function replayFills(path: string, setup: ReplaySetup, rules: Repla
     if (decision) {
       const nextDepth = visibleDepth(setup.side === 'buy' ? record.asks : record.bids, decision.cap, tick, setup.side, rules);
       for (const policy of policies) {
-        const available = new Map<bigint, bigint>();
-        for (const [price, size] of nextDepth) {
-          const displayedChange = size - (published.get(price) ?? 0n);
-          const updated = (policy.available.get(price) ?? 0n) + displayedChange;
-          available.set(price, updated > 0n ? updated : 0n);
-        }
-        policy.available = available;
+        policy.available = refreshDisplayedDepth(published, nextDepth, policy.available);
       }
       published = nextDepth;
     }

@@ -1,12 +1,13 @@
 import type { FundedOrder, FundedRoundWindow, PerpStrategySpec } from '@market-reps/arena-contract';
+import { startDirectionalLoop } from '@market-reps/execution';
+import type { DirectionalEvent, DirectionalIntent, DirectionalLeg } from '@market-reps/execution';
+import { quoteUsd } from '@market-reps/execution/phoenix';
 import type { parsePhoenixFunding } from './phoenix-funding-tape.ts';
 import type { ContinuousMarketReplay, SimulatedMatch } from './strategy-evaluation.ts';
 
 export const fundingReplayPolicy = 'phoenix-hourly-funding-single-capped-exit-v1';
 type FundingHistory = ReturnType<typeof parsePhoenixFunding>;
-type Order = { leg: 'entry' | 'exit'; decisionAt: number; arrivalAt: number; match?: SimulatedMatch };
-
-export function encodeSimulatedFill(windowStartedAt: number, leg: Order['leg'], match: SimulatedMatch) {
+export function encodeSimulatedFill(windowStartedAt: number, leg: DirectionalLeg, match: SimulatedMatch) {
   const { requestedBaseLots, filledBaseLots, notionalQuoteLots, feeQuoteLots, limitPriceQuoteLotsPerSol, ...marketEvidence } = match;
   return { windowStartedAt, leg, ...marketEvidence, requestedBaseLots: String(requestedBaseLots), filledBaseLots: String(filledBaseLots),
     notionalQuoteLots: String(notionalQuoteLots), feeQuoteLots: String(feeQuoteLots), limitPriceQuoteLotsPerSol: String(limitPriceQuoteLotsPerSol) };
@@ -21,18 +22,16 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
   const funding = [];
   const windows: FundedRoundWindow[] = [];
   const events = history.events.filter(event => event.at >= market.firstAt);
+  const engine = startDirectionalLoop(market.firstAt, { ...execution, entryCutoffAt: market.entryCutoffAt }, market.priceOrder);
+  const dispatch = (event: DirectionalEvent, at: number) => engine.ingest(engine.next(event, at));
   let entryIndex = 0;
   let fundingIndex = 0;
-  let position = 0n;
   let openCost = 0n;
   let realizedPricePnl = 0n;
   let tradingFees = 0n;
   let tradeCash = 0n;
   let paid = 0n;
   let received = 0n;
-  let exitDueAt = Infinity;
-  let lastFundingAt: number | undefined;
-  let pending: Order | undefined;
   let closedPositions = 0;
   let entryAttempts = 0;
   let pricedEntries = 0;
@@ -51,6 +50,7 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
     if (realizedPeak - net > realizedDrawdown) realizedDrawdown = realizedPeak - net;
   }
   function observeExit() {
+    const position = engine.position;
     if (position === 0n) closedPositions++;
     else {
       failedExits++;
@@ -61,38 +61,45 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
   const through = history.through;
   for (let startAt = market.firstAt; startAt < through; startAt += market.windowMs) {
     const endAt = Math.min(startAt + market.windowMs, through);
-    const openingPosition = position;
+    const openingPosition = engine.position;
     const actions = [];
-    let entryAttempted = false;
     let skippedEntrySignals = 0;
     let windowFunding = 0n;
     const orders: FundedOrder[] = [];
     const payments: FundedRoundWindow['funding'] = [];
 
-    function submit(leg: Order['leg'], decisionAt: number) {
-      const arrivalAt = decisionAt + execution.latencyMs;
-      const match = market.matchOrder(leg === 'entry' ? 'buy' : 'sell', decisionAt, leg === 'exit' ? position : undefined);
-      if (arrivalAt === lastFundingAt && match && match.filledBaseLots > 0n) {
-        throw new Error('A simulated fill and a Phoenix funding event share a timestamp. Settlement ordering is ambiguous.');
+    function matchArrival({ leg, decisionAt, arrivalAt, terms }: DirectionalIntent) {
+      const position = engine.position;
+      let exitMiss: FundedOrder['exitMiss'];
+      const recordMiss = leg === 'exit' && market.entryCutoffAt !== undefined;
+      const match = market.matchOrder(leg === 'entry' ? 'buy' : 'sell', decisionAt, leg === 'exit' ? position : undefined, recordMiss ? order => {
+        exitMiss = { reason: order.reason, stage: order.stage, at: order.at, remainingBaseLots: String(position),
+          ...(order.lastBook && { lastBookAgeMs: order.lastBook.ageMs }), ...(order.limitUsd !== null && { limitUsd: order.limitUsd }) };
+      } : undefined);
+      if (recordMiss && match && match.filledBaseLots < position) {
+        exitMiss = { reason: match.filledBaseLots === 0n ? 'no-liquidity-within-cap' : 'insufficient-depth', stage: 'arrival',
+          at: arrivalAt, remainingBaseLots: String(position - match.filledBaseLots), lastBookAgeMs: match.bookAgeMs,
+          limitUsd: quoteUsd(match.limitPriceQuoteLotsPerSol) };
       }
-      pending = { leg, decisionAt, arrivalAt, match };
-      actions.push({ at: decisionAt, action: leg + '-submitted', arrivalAt });
+      if (match && (String(match.requestedBaseLots) !== terms?.requestedBaseLots ||
+          String(match.limitPriceQuoteLotsPerSol) !== terms.limitPriceQuoteLotsPerUnit)) throw new Error('The directional fill differs from its frozen intent.');
+      return { match, exitMiss };
     }
 
     for (;;) {
       const nextEntry = market.entryTimes[entryIndex] ?? Infinity;
       const event = events[fundingIndex];
       const settlementAt = event?.at ?? Infinity;
-      const arrivalAt = pending?.arrivalAt ?? Infinity;
+      const arrivalAt = engine.nextArrivalAt;
+      const exitDueAt = engine.exitDueAt;
       const at = Math.min(nextEntry, settlementAt, arrivalAt, exitDueAt);
       if (at >= endAt && (at !== through || endAt !== through)) break;
 
       if (event && settlementAt === at) {
-        if (pending?.arrivalAt === at && pending.match && pending.match.filledBaseLots > 0n) {
-          throw new Error('A simulated fill and a Phoenix funding event share a timestamp. Settlement ordering is ambiguous.');
-        }
         const { fundingQuoteLotsPerBaseLot, ...published } = event;
-        const payment = -position * fundingQuoteLotsPerBaseLot;
+        const result = dispatch({ kind: 'funding', effectiveAt: at, rateQuoteLotsPerBaseLot: String(fundingQuoteLotsPerBaseLot) }, at);
+        if (result.kind !== 'funding') throw new Error('Funding did not reach the directional loop.');
+        const { position, payment } = result;
         if (payment < 0n) paid -= payment;
         else received += payment;
         windowFunding += payment;
@@ -100,14 +107,18 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
           paymentQuoteLots: String(payment), cumulativeFundingQuoteLots: String(received - paid), outsideBookTape: at > market.endedAt });
         payments.push({ at, positionBaseLots: String(position), paymentQuoteLots: String(payment), outsideBookTape: at > market.endedAt });
         observeRealized();
-        lastFundingAt = at;
         fundingIndex++;
-      } else if (pending && arrivalAt === at) {
-        const { leg, match, decisionAt, arrivalAt } = pending;
-        pending = undefined;
+      } else if (arrivalAt === at) {
+        const arrival = dispatch({ kind: 'timer', action: 'arrival' }, at);
+        if (arrival.kind !== 'arrival') throw new Error('Arrival did not reach the directional loop.');
+        const { leg, decisionAt, orderId } = arrival.intent;
+        const { match, exitMiss } = matchArrival(arrival.intent);
+        const account = dispatch({ kind: 'account', orderId, filledBaseLots: String(match?.filledBaseLots ?? 0n) }, at);
+        if (account.kind !== 'account') throw new Error('Paper account fill did not reach the directional loop.');
         orders.push({ leg, decisionAt, arrivalAt, requestedBaseLots: match ? String(match.requestedBaseLots) : null,
           filledBaseLots: String(match?.filledBaseLots ?? 0n), feeQuoteLots: String(match?.feeQuoteLots ?? 0n),
-          notionalQuoteLots: String(match?.notionalQuoteLots ?? 0n), slot: match?.slot ?? null, bookAgeMs: match?.bookAgeMs ?? null });
+          notionalQuoteLots: String(match?.notionalQuoteLots ?? 0n), slot: match?.slot ?? null, bookAgeMs: match?.bookAgeMs ?? null,
+          ...(exitMiss && { exitMiss }) });
         if (leg === 'entry') {
           entryAttempts++;
           if (match) {
@@ -119,21 +130,17 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
           }
         }
         if (!match || match.filledBaseLots === 0n) {
-          actions.push({ at, action: leg + '-unfilled', reason: match ? 'no-liquidity-within-cap' : 'no-usable-book-or-order-size' });
+          actions.push({ at, action: leg + '-unfilled', reason: exitMiss?.reason ?? (match ? 'no-liquidity-within-cap' : 'no-usable-book-or-order-size') });
           if (leg === 'exit') observeExit();
           continue;
         }
         const { filledBaseLots, notionalQuoteLots, feeQuoteLots } = match;
         tradingFees += feeQuoteLots;
         if (leg === 'entry') {
-          position += filledBaseLots;
           openCost += notionalQuoteLots;
           tradeCash -= notionalQuoteLots + feeQuoteLots;
-          exitDueAt = at + execution.holdMs;
         } else {
-          if (filledBaseLots > position) throw new Error('A simulated reduce-only exit exceeded inventory.');
-          const closedCost = openCost * filledBaseLots / position;
-          position -= filledBaseLots;
+          const closedCost = openCost * filledBaseLots / account.before;
           openCost -= closedCost;
           realizedPricePnl += notionalQuoteLots - closedCost;
           tradeCash += notionalQuoteLots - feeQuoteLots;
@@ -141,19 +148,19 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
         }
         observeRealized();
         fills.push(encodeSimulatedFill(startAt, leg, match));
-        actions.push({ at, action: leg + '-filled', positionBaseLots: String(position) });
+        actions.push({ at, action: leg + '-filled', positionBaseLots: String(account.after) });
       } else if (exitDueAt === at) {
-        exitDueAt = Infinity;
-        submit('exit', at);
+        const outcome = dispatch({ kind: 'timer', action: 'exit' }, at);
+        if (outcome.kind !== 'intent') throw new Error('Exit timer did not reach the directional loop.');
+        actions.push({ at, action: 'exit-submitted', arrivalAt: outcome.intent.arrivalAt });
       } else {
         entryIndex++;
-        if (position || pending || entryAttempted || at + execution.latencyMs > through) skippedEntrySignals++;
-        else {
-          entryAttempted = true;
-          submit('entry', at);
-        }
+        const outcome = at + execution.latencyMs > through ? undefined : dispatch({ kind: 'market', windowAt: startAt }, at);
+        if (outcome?.kind === 'intent') actions.push({ at, action: 'entry-submitted', arrivalAt: outcome.intent.arrivalAt });
+        else skippedEntrySignals++;
       }
     }
+    const position = engine.position;
     decisions.push({ startAt, endAt, openingPositionBaseLots: String(openingPosition), closingPositionBaseLots: String(position),
       fundingQuoteLots: String(windowFunding), skippedEntrySignals, actions,
       marketEvidence: startAt > market.endedAt ? 'outside-book-tape' : endAt > market.endedAt ? 'tape-ended-in-window' : 'within-book-tape' });
@@ -161,6 +168,7 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
       skippedEntrySignals, orders, funding: payments, realizedNetQuoteLots: String(realizedNet()),
       ...(market.observations.get(startAt) ?? { coveredObservations: 0, ruleSkips: 0 }) });
   }
+  const position = engine.position;
   const netFunding = received - paid;
   if (tradeCash + openCost !== realizedPricePnl - tradingFees ||
       funding.reduce((sum, event) => sum + BigInt(event.paymentQuoteLots), 0n) !== netFunding ||

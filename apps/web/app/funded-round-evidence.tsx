@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { labMetrics } from '@market-reps/arena-contract';
-import type { FundedRound, FundedRoundVariant, LabReport, ThesisTrial } from '@market-reps/arena-contract';
+import { labMetrics, marketBase } from '@market-reps/arena-contract';
+import type { FundedOrder, FundedRound, FundedRoundVariant, LabReport, ThesisTrial } from '@market-reps/arena-contract';
 import { labSeriesColor, ReplayCurve } from './strategy-lab-chart';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -11,6 +11,15 @@ const quantity = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 });
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const time = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 const unitValue = (lots: string, unit: string) => Number(lots) / Number(unit);
+const missLabels: Record<NonNullable<FundedOrder['exitMiss']>['reason'], string> = {
+  'outside-tape': 'The scheduled exit was outside the recorded book tape.',
+  'book-gap': 'The Phoenix book feed was in a recorded gap.',
+  'stale-book': 'The last Phoenix book exceeded the 1s cutoff.',
+  'no-book': 'No Phoenix book had arrived.',
+  'missing-midpoint': 'The exit could not be priced because the book had no two-sided midpoint.',
+  'no-liquidity-within-cap': 'No bid liquidity was available inside the locked price cap.',
+  'insufficient-depth': 'Bid depth inside the locked price cap ran out before the exit finished.',
+};
 
 export function fundedPnl(round: FundedRound, row: FundedRoundVariant) {
   return Number(row.filledEntryBaseLots) ? dollars.format(unitValue(row.realizedNetQuoteLots, round.quoteLotsPerUsd)) : 'No fills';
@@ -23,7 +32,7 @@ export function fundedEntryFill(row: FundedRoundVariant) {
 }
 
 export function formatFundedExposure(round: FundedRound, lots: string) {
-  return quantity.format(unitValue(lots, round.baseLotsPerSol)) + ' SOL';
+  return quantity.format(unitValue(lots, round.baseLotsPerSol)) + ' ' + marketBase(round.market);
 }
 
 export default function FundedRoundEvidence({ evidence, report, variants }: {
@@ -42,13 +51,14 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
   const bookWindows = baseline.windows.filter(item => item.endAt <= evidence.bookTapeThrough).length;
   const usd = (lots: string) => dollars.format(unitValue(lots, evidence.quoteLotsPerUsd));
   const funding = (lots: string) => fundingDollars.format(unitValue(lots, evidence.quoteLotsPerUsd));
-  const sol = (lots: string) => formatFundedExposure(evidence, lots);
+  const baseUnits = (lots: string) => formatFundedExposure(evidence, lots);
   const curve = evidence.variants.map((row, position) => ({ reference: row.reference,
     color: labSeriesColor(report, position), values: visibleWindows.map(point => unitValue(row.windows[point].realizedNetQuoteLots, evidence.quoteLotsPerUsd)) }));
 
   return <div className="thesis-result">
     <div className="lab-meta"><strong>Phoenix funding reconciled</strong><span>{bookWindows} complete book {bookWindows === 1 ? 'window' : 'windows'} · 1s cutoff</span></div>
-    <p className="thesis-note">Realized paper P&amp;L includes modeled taker fees and recorded Phoenix funding. Open inventory is shown in SOL and has no mark-to-market valuation.</p>
+    {report.entryCutoffAt !== undefined && <p>Entries stop at {time(report.entryCutoffAt)}. Phoenix book recorded through {time(evidence.bookTapeThrough)} for scheduled exits.</p>}
+    <p className="thesis-note">Realized paper P&amp;L includes modeled taker fees and recorded Phoenix funding. Open inventory is shown in {marketBase(report.market)} and has no mark-to-market valuation.</p>
     <div className="thesis-series">
       {evidence.variants.map((row, position) => {
         const traded = Number(row.filledEntryBaseLots) > 0;
@@ -60,10 +70,10 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
           {position > 0 && traded && Number(baseline.filledEntryBaseLots) > 0 && <small>{usd(String(vsBaseline))} vs baseline</small>}
           <small>{row.closedPositions} fully closed · {traded ? usd(row.realizedDrawdownQuoteLots) + ' realized drawdown' : row.entryAttempts ? 'No executable fills' : 'Stayed flat'}</small>
           <span className="thesis-fill-metric">{fundedEntryFill(row)}{row.pricedEntries > 0 && ' entry fill'}</span>
-          {row.pricedEntries > 0 && <small>{sol(row.filledEntryBaseLots)} of {sol(row.requestedEntryBaseLots)} requested · {row.partialEntries} partial</small>}
+          {row.pricedEntries > 0 && <small>{baseUnits(row.filledEntryBaseLots)} of {baseUnits(row.requestedEntryBaseLots)} requested · {row.partialEntries} partial</small>}
           <small>{funding(row.fundingPaidQuoteLots)} funding paid · {funding(row.fundingReceivedQuoteLots)} received</small>
           {traded && <small className={row.endingPositionBaseLots !== '0' ? 'thesis-exposure' : undefined}>
-            {sol(row.endingPositionBaseLots)} left open · {row.failedExits} incomplete {row.failedExits === 1 ? 'exit' : 'exits'}
+            {baseUnits(row.endingPositionBaseLots)} left open · {row.failedExits} incomplete {row.failedExits === 1 ? 'exit' : 'exits'}
           </small>}
         </button>;
       })}
@@ -80,7 +90,7 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
     </label>
     {window && <div className="thesis-window">
       <strong>{variants[selected].name} · {usd(window.realizedNetQuoteLots)} realized to date</strong>
-      <p>Position {sol(window.openingPositionBaseLots)} → {sol(window.closingPositionBaseLots)}</p>
+      <p>Position {baseUnits(window.openingPositionBaseLots)} → {baseUnits(window.closingPositionBaseLots)}</p>
       {window.coveredObservations > 0 ? <p>{window.ruleSkips} base triggers rejected by added rules · {window.skippedEntrySignals} entry signals skipped by position or window limits</p>
         : <p>{window.startAt > evidence.bookTapeThrough ? 'This window carries settlement evidence.' : 'No shared decision observations in this window.'}</p>}
       {window.coveredObservations > 0 && !window.orders.length && !window.skippedEntrySignals && !window.ruleSkips &&
@@ -93,11 +103,17 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
       {window.orders.map(order => <div className="thesis-order-fill" key={order.leg + ':' + order.arrivalAt}>
         <strong>{order.leg === 'entry' ? 'Entry' : 'Exit'} · {time(order.arrivalAt)}</strong>
         <p>{order.requestedBaseLots === null ? 'No usable book or order size at modeled arrival.'
-          : <>{sol(order.filledBaseLots)} of {sol(order.requestedBaseLots)} filled · {usd(order.notionalQuoteLots)} executed · {usd(order.feeQuoteLots)} fee · {order.bookAgeMs}ms book age · slot {order.slot}</>}</p>
+          : <>{baseUnits(order.filledBaseLots)} of {baseUnits(order.requestedBaseLots)} filled · {usd(order.notionalQuoteLots)} executed · {usd(order.feeQuoteLots)} fee · {order.bookAgeMs}ms book age · slot {order.slot}</>}</p>
+        {order.exitMiss ? <p className="thesis-exposure">{missLabels[order.exitMiss.reason]} {baseUnits(order.exitMiss.remainingBaseLots)} left open.
+          {' '}{order.exitMiss.stage === 'pricing' ? 'Pricing' : 'Arrival'} · {time(order.exitMiss.at)}
+          {order.exitMiss.lastBookAgeMs !== undefined && ` · ${order.exitMiss.lastBookAgeMs}ms last book age`}
+          {order.exitMiss.limitUsd !== undefined && ` · ${dollars.format(order.exitMiss.limitUsd)} minimum sell price`}</p>
+          : order.leg === 'exit' && order.requestedBaseLots === null && order.arrivalAt > evidence.bookTapeThrough &&
+          <p className="thesis-exposure">The exit arrived {order.arrivalAt - evidence.bookTapeThrough}ms after the recorded book tape ended.</p>}
       </div>)}
       {window.funding.map(event => <div className="thesis-order-fill" key={event.at}>
         <strong>Phoenix funding · {time(event.at)}</strong>
-        <p>{funding(event.paymentQuoteLots)} cash impact on {sol(event.positionBaseLots)} held{event.outsideBookTape && ' · after the book tape ended'}</p>
+        <p>{funding(event.paymentQuoteLots)} cash impact on {baseUnits(event.positionBaseLots)} held{event.outsideBookTape && ' · after the book tape ended'}</p>
       </div>)}
     </div>}
     <details className="evidence strategy-evidence">

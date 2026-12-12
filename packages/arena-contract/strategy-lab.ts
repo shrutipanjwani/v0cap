@@ -1,6 +1,14 @@
+import type { ReplayMarketRules } from './execution-replay.ts';
 import type { CrossVenuePerpContext, PerpStrategySpec, StrategyFill } from './strategy-replay.ts';
 import { crossVenueBasisMetric, labMetricCatalogVersion, labMetrics } from './lab-metrics.ts';
 import type { LabCondition } from './lab-metrics.ts';
+
+export const arenaMarkets = ['SOL-PERP', 'BTC-PERP'] as const;
+export type ArenaMarket = typeof arenaMarkets[number];
+
+export function marketBase(market: ArenaMarket = 'SOL-PERP') {
+  return market === 'BTC-PERP' ? 'BTC' : 'SOL';
+}
 
 export const labSignals = {
   momentum: { name: 'Momentum', threshold: 2, min: 0.1, max: 100, step: 0.1, unit: 'bps' },
@@ -21,8 +29,9 @@ export type LabReport = {
   tapeId: string;
   commitment: string;
   lockedAt: number;
-  market: 'SOL-PERP';
+  market: ArenaMarket;
   startedAt: number;
+  entryCutoffAt?: number;
   windowMs: number;
   bookMaxAgeMs: 1000;
   comparableWindows: number;
@@ -57,6 +66,8 @@ export type FundedOrder = {
   notionalQuoteLots: string;
   slot: number | null;
   bookAgeMs: number | null;
+  exitMiss?: { reason: 'outside-tape' | 'book-gap' | 'stale-book' | 'no-book' | 'missing-midpoint' | 'no-liquidity-within-cap' | 'insufficient-depth';
+    stage: 'pricing' | 'arrival'; at: number; remainingBaseLots: string; lastBookAgeMs?: number; limitUsd?: number };
 };
 
 export type FundedRoundWindow = {
@@ -99,6 +110,7 @@ export type FundedRoundVariant = {
 
 export type FundedRound = {
   protocol: 'v0cap-funded-round-v1';
+  market?: ArenaMarket;
   evidenceId: string;
   trialCommitment: string;
   tapeId: string;
@@ -115,11 +127,37 @@ export type ThesisTrial = {
   status: 'recording' | 'complete' | 'failed';
   lockedAt: number;
   endsAt: number;
+  exitCoverage?: 'scheduled-exits-v1';
   commitment: string;
   variants: (ThesisVariant & { ruleFingerprint?: string; rulePayload?: string })[];
-  execution?: PerpStrategySpec & { bookMaxAgeMs: 1000 };
+  execution?: PerpStrategySpec & { bookMaxAgeMs: 1000; market?: ArenaMarket; marketRules?: ReplayMarketRules };
   report?: LabReport;
   error?: string;
+};
+
+export type PaperCampaignLock = {
+  id: string;
+  lockedAt: number;
+  expiresAt: number;
+  durationSeconds: number;
+  intervalHours: number;
+  roundLimit: number;
+  execution: NonNullable<ThesisTrial['execution']>;
+  variants: ThesisTrial['variants'];
+  includeCoinGecko: boolean;
+  commitment: string;
+};
+
+export type PaperCampaign = {
+  lock: PaperCampaignLock;
+  status: 'active' | 'complete' | 'stopped' | 'expired';
+  runs: { id: string; startedAt: number; status: ThesisTrial['status']; error?: string }[];
+};
+
+export type PaperCampaignReview = {
+  id: string;
+  nextRunAt?: number;
+  rounds: { id: string; funded: boolean; variants: { filled: number; requested: number; ruleSkipWindows: number; realizedAfterFundingUsd: number | null }[] }[];
 };
 
 export type PrivateRounds = {
@@ -131,9 +169,13 @@ export type PrivateRounds = {
   funded?: FundedRound;
   baselineFunded?: FundedRound;
   baseline?: PrivateRounds['round'];
+  replayBaseline?: Thesis['replay'];
+  campaignReview?: PaperCampaignReview;
 };
 
-export function labRulePayload({ kind, threshold, conditions }: LabDraft) {
+export function labRulePayload({ kind, threshold, conditions }: LabDraft, market: ArenaMarket = 'SOL-PERP') {
+  if (market === 'BTC-PERP') return { protocol: 'phoenix-perp-entry-rule-v1', market, kind, threshold,
+    ...(conditions?.length && { catalog: labMetricCatalogVersion, conditions }) } as const;
   return conditions?.length
     ? { protocol: 'sol-perp-entry-rule-v2', market: 'SOL-PERP', kind, threshold,
       catalog: conditions.some(condition => condition.metric === crossVenueBasisMetric) ? labMetricCatalogVersion
@@ -170,13 +212,15 @@ export function summarizeLabExecution(report: LabReport, reference: string) {
 export type Thesis = {
   id: string;
   title: string;
+  market?: ArenaMarket;
   notionalUsd: number;
   version: number;
   variants: ThesisVariant[];
   updates: { version: number; at: number; message: string }[];
-  replay?: { variants: ThesisVariant[]; report: LabReport };
+  replay?: { variants: ThesisVariant[]; report: LabReport; sourceRoundId?: string };
   trial?: ThesisTrial;
   previousTrial?: ThesisTrial;
+  campaign?: PaperCampaign;
 };
 
 export type ReadinessCheck = {

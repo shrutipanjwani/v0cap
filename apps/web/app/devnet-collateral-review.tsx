@@ -29,7 +29,7 @@ export default function DevnetCollateralReview({ endpoint, token, readiness, tri
   endpoint: string; token: string; readiness?: CapitalReadiness; trialCommitment?: string;
 }) {
   const [wallet, setWallet] = useState('');
-  const [kind, setKind] = useState('');
+  const [fingerprint, setFingerprint] = useState('');
   const [wallets, setWallets] = useState<readonly Wallet[]>([]);
   const [destination, setDestination] = useState<PhoenixDevnetDestination>();
   const [review, setReview] = useState<DevnetReleaseReview>();
@@ -37,7 +37,7 @@ export default function DevnetCollateralReview({ endpoint, token, readiness, tri
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const authority = wallet || readiness?.devnetSettlement?.wallet || '';
-  const candidate = readiness?.variants.find(variant => variant.kind === kind) ?? readiness?.variants[0];
+  const candidate = readiness?.variants.find(variant => variant.ruleFingerprint === fingerprint) ?? readiness?.variants[0];
 
   useEffect(() => {
     const registry = getWallets();
@@ -72,8 +72,8 @@ export default function DevnetCollateralReview({ endpoint, token, readiness, tri
         {displayed.accountedLamports !== undefined && <p>Accounted collateral before release · {displayed.accountedLamports} lamports</p>}
       </div>}
       {candidate && readiness && trialCommitment && <div className="devnet-release-form">
-        <label className="thesis-field">Locked variant<select value={candidate.kind} onChange={event => { setKind(event.target.value); setReview(undefined); }}>
-          {readiness.variants.map(variant => <option key={variant.kind} value={variant.kind}>{variant.name}</option>)}
+        <label className="thesis-field">Locked variant<select value={candidate.ruleFingerprint} onChange={event => { setFingerprint(event.target.value); setReview(undefined); }}>
+          {readiness.variants.map(variant => <option key={variant.ruleFingerprint} value={variant.ruleFingerprint}>{variant.name}</option>)}
         </select></label>
         <label className="thesis-field">Devnet wallet address<input value={authority} onChange={event => { setWallet(event.target.value); setReview(undefined); }} /></label>
         <button type="button" className="review-link" disabled={busy || !authority} onClick={() => void act(async () => {

@@ -1,7 +1,7 @@
 import { appendFileSync, closeSync, fsyncSync, openSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { PHOENIX_BOOK_SOURCE } from './book-tape.ts';
+import { PHOENIX_BOOK_SOURCE } from '@market-reps/execution/phoenix/tape';
 
 export const phoenixBasisFile = 'phoenix-basis.ndjson';
 const format = 'phoenix-sol-market-stats-v1';
@@ -13,17 +13,17 @@ type Marker = { kind: 'gap' | 'end'; receivedAt: number };
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const price = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
-function normalize(frame: Record<string, unknown>): PricePair | undefined {
+function normalize(frame: Record<string, unknown>, symbol: string): PricePair | undefined {
   const { slot, slotIndex } = frame;
   if (!Array.isArray(frame.stats) || !integer(slot) || !integer(slotIndex)) return;
-  const row = frame.stats.find(item => item?.symbol === 'SOL');
+  const row = frame.stats.find(item => item?.symbol === symbol);
   if (!row) return;
   const { markPrice: mark, oraclePrice: index, markPriceSlot: markSlot, oraclePriceSlot: oracleSlot, timestamp } = row;
   if (!price(mark) || !price(index) || !integer(oracleSlot) || !integer(markSlot) || !integer(timestamp) || !timestamp) return;
   return { slot, slotIndex, oracleSlot, markSlot, eventAt: timestamp * 1_000, mark, index };
 }
 
-function connect(signal: AbortSignal, receive: (pair: PricePair | undefined, receivedAt: number) => void) {
+function connect(symbol: string, signal: AbortSignal, receive: (pair: PricePair | undefined, receivedAt: number) => void) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) return resolve();
     const socket = new WebSocket(PHOENIX_BOOK_SOURCE);
@@ -41,7 +41,7 @@ function connect(signal: AbortSignal, receive: (pair: PricePair | undefined, rec
     socket.addEventListener('close', () => finish(), options);
     socket.addEventListener('error', () => finish(), options);
     socket.addEventListener('open', () => socket.send(JSON.stringify({
-      type: 'subscribe', subscription: { channel: 'marketStatsV2', symbols: ['SOL'] },
+      type: 'subscribe', subscription: { channel: 'marketStatsV2', symbols: [symbol] },
     })), options);
     socket.addEventListener('message', event => {
       const receivedAt = Date.now();
@@ -52,17 +52,17 @@ function connect(signal: AbortSignal, receive: (pair: PricePair | undefined, rec
       if (frame.channel !== 'marketStatsV2') return;
       clearTimeout(timeout);
       timeout = setTimeout(finish, 5_000);
-      try { receive(normalize(frame), receivedAt); }
+      try { receive(normalize(frame, symbol), receivedAt); }
       catch (error) { finish(error); }
     }, options);
   });
 }
 
-export async function capturePhoenixBasis(file: string, durationMs: number, external: AbortSignal) {
+export async function capturePhoenixBasis(file: string, durationMs: number, external: AbortSignal, symbol = 'SOL') {
   const handle = openSync(file, 'wx', 0o600);
   const startedAt = Date.now();
   const signal = AbortSignal.any([external, AbortSignal.timeout(durationMs)]);
-  const write = (row: Observation | Marker | { kind: 'header'; format: string; source: string; startedAt: number }) =>
+  const write = (row: Observation | Marker | { kind: 'header'; format: string; source: string; startedAt: number; symbol?: string }) =>
     appendFileSync(handle, JSON.stringify(row) + '\n');
   let frames = 0;
   let last: PricePair | undefined;
@@ -72,9 +72,9 @@ export async function capturePhoenixBasis(file: string, durationMs: number, exte
     gapped = true;
   }
   try {
-    write({ kind: 'header', format, source: PHOENIX_BOOK_SOURCE, startedAt });
+    write({ kind: 'header', format, source: PHOENIX_BOOK_SOURCE, startedAt, ...(symbol !== 'SOL' && { symbol }) });
     while (!signal.aborted) {
-      await connect(signal, (pair, receivedAt) => {
+      await connect(symbol, signal, (pair, receivedAt) => {
         if (!pair || (last && (pair.slot < last.slot || (pair.slot === last.slot && pair.slotIndex <= last.slotIndex) ||
             pair.eventAt < last.eventAt || pair.markSlot < last.markSlot || pair.oracleSlot < last.oracleSlot))) return gap(receivedAt);
         write({ kind: 'prices', receivedAt, ...pair });
@@ -92,13 +92,13 @@ export async function capturePhoenixBasis(file: string, durationMs: number, exte
   } finally { closeSync(handle); }
 }
 
-export async function loadPhoenixBasis(file: string) {
+export async function loadPhoenixBasis(file: string, symbol = 'SOL') {
   let raw: string;
   try { raw = await readFile(file, 'utf8'); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
   const [header, ...rows] = raw.trimEnd().split('\n').map(line => JSON.parse(line));
   const end = rows.pop() as Marker | undefined;
-  if (header?.kind !== 'header' || header.format !== format || header.source !== PHOENIX_BOOK_SOURCE ||
+  if (header?.kind !== 'header' || (header.symbol ?? 'SOL') !== symbol || header.format !== format || header.source !== PHOENIX_BOOK_SOURCE ||
       !integer(header.startedAt) || end?.kind !== 'end' || !integer(end.receivedAt) || end.receivedAt < header.startedAt) {
     throw new Error('Phoenix basis tape is incomplete.');
   }

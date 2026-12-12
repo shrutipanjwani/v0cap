@@ -1,11 +1,10 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { BOOK_TAPE_FORMAT, BOOK_TAPE_MARKET, readBookTape } from './book-tape.ts';
-import type { ReplayMarketRules } from '@market-reps/arena-contract';
-import { makerLifecycleProtocol, makerLifecycleReceipt, paperQuoteOutcomes, sha256 } from './maker-order-evidence.ts';
-import { createMakerShadow, paperPilotPolicy, parseMakerEvent } from './phoenix-maker.ts';
-import type { MakerEvent, MakerQueueModel } from './phoenix-maker.ts';
-import { document, ndjson } from './replay-artifact.ts';
+import { BOOK_TAPE_FORMAT, BOOK_TAPE_MARKET, readBookTape } from './phoenix/tape.ts';
+import { makerLifecycleProtocol, makerLifecycleReceipt, paperQuoteOutcomes, sha256 } from './index.ts';
+import { createMakerShadow, paperPilotPolicy, parseMakerEvent, readMakerLock } from './phoenix/index.ts';
+import type { MakerEvent, MakerQueueModel } from './phoenix/index.ts';
+import { document, ndjson } from './artifacts.ts';
 
 const models = ['displayed-depth', 'zero-queue', 'trade-through'] as const satisfies readonly MakerQueueModel[];
 
@@ -18,12 +17,13 @@ try {
   const [input, lockRaw, sourceReceiptRaw, pairedReceiptRaw] = await Promise.all(
     ['maker-events.ndjson', 'maker-lock.json', 'receipt.json', makerLifecycleReceipt].map(file => readFile(join(source, file), 'utf8')),
   );
-  const lock = JSON.parse(lockRaw) as { rules: ReplayMarketRules; policy: typeof paperPilotPolicy };
+  const lock = readMakerLock(lockRaw);
+  const policy = lock.policy;
   const sourceReceipt = JSON.parse(sourceReceiptRaw);
   const pairedReceipt = JSON.parse(pairedReceiptRaw);
   const inputSha256 = sha256(input);
   const lockSha256 = sha256(lockRaw);
-  if (document(lock.policy) !== document(paperPilotPolicy) || sourceReceipt.policySha256 !== lockSha256 ||
+  if (policy.version !== paperPilotPolicy.version || sourceReceipt.policySha256 !== lockSha256 ||
       sourceReceipt.inputSha256 !== inputSha256 || pairedReceipt.inputSha256 !== inputSha256 ||
       pairedReceipt.protocol !== makerLifecycleProtocol || pairedReceipt.decisionSha256 !== sourceReceipt.decisionSha256) {
     throw new Error('The queue study needs a completed, sealed paper capture with the locked pilot rules.');
@@ -52,7 +52,7 @@ try {
     const tape = events.filter(event => event.at < to);
     const evidence = tape.filter(event => event.at >= from);
     const runs = models.map(model => {
-      const run = createMakerShadow(lock.rules, lockSha256, lock.policy, { queueModel: model, quoteNotBefore: from });
+      const run = createMakerShadow(lock.rules, lockSha256, policy, { queueModel: model, quoteNotBefore: from });
       for (const row of tape) run.ingest(row);
       const stop: MakerEvent = { kind: 'end', at: to };
       run.ingest(stop);
@@ -87,9 +87,9 @@ try {
     ['study-prints.ndjson', ndjson(printLedger)],
   ] as const;
   const study = { protocol: 'v0cap-paper-queue-study-v1', source: 'paper', market: 'SOL-PERP', inputSha256, lockSha256,
-    windowSeconds, startAt, endedAt: windows.at(-1)!.to, limits: { quoteBaseLots: lock.policy.quoteBaseLots,
-      maxInventoryBaseLots: lock.policy.maxInventoryBaseLots, maxQuoteNotionalUsdc: lock.policy.maxQuoteNotionalUsdc,
-      orderLifetimeSlots: lock.policy.orderLifetimeSlots }, totals, windows,
+    windowSeconds, startAt, endedAt: windows.at(-1)!.to, limits: { quoteBaseLots: policy.quoteBaseLots,
+      maxInventoryBaseLots: policy.maxInventoryBaseLots, maxQuoteNotionalUsdc: policy.maxQuoteNotionalUsdc,
+      orderLifetimeSlots: policy.orderLifetimeSlots }, totals, windows,
     ledgers: Object.fromEntries(ledgers.map(([name, content]) => [name, sha256(content)])) };
   const destination = resolve(output);
   await mkdir(dirname(destination), { recursive: true });

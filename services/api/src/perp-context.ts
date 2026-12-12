@@ -1,17 +1,19 @@
-import type { CrossVenuePerpContext } from '@market-reps/arena-contract';
+import type { ArenaMarket, CrossVenuePerpContext } from '@market-reps/arena-contract';
 
-const endpoint = 'https://pro-api.coingecko.com/api/v3/derivatives?coin_ids=solana&contract_type=perpetual';
+const endpoint = 'https://pro-api.coingecko.com/api/v3/derivatives';
 type Ticker = Record<string, unknown>;
 
 function numeric(value: unknown) {
   return (typeof value === 'number' || (typeof value === 'string' && value.trim())) && Number.isFinite(Number(value)) ? Number(value) : null;
 }
 
-export async function capturePerpContext(signal: AbortSignal, key: string | undefined): Promise<CrossVenuePerpContext> {
-  const missing = () => ({ status: 'unavailable', source: 'CoinGecko', receivedAt: Date.now() }) as const;
+export async function capturePerpContext(signal: AbortSignal, key: string | undefined, market: ArenaMarket = 'SOL-PERP'): Promise<CrossVenuePerpContext> {
+  const coin = market === 'BTC-PERP' ? 'bitcoin' : 'solana';
+  const tag = market === 'BTC-PERP' ? { market } : {};
+  const missing = () => ({ status: 'unavailable', source: 'CoinGecko', receivedAt: Date.now(), ...tag }) as const;
   if (!key) return missing();
   try {
-    const response = await fetch(endpoint, { headers: { 'x-cg-pro-api-key': key }, redirect: 'error',
+    const response = await fetch(endpoint + '?coin_ids=' + coin + '&contract_type=perpetual', { headers: { 'x-cg-pro-api-key': key }, redirect: 'error',
       signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) });
     if (!response.ok) return missing();
     const ticks = await response.json() as Ticker[];
@@ -19,7 +21,7 @@ export async function capturePerpContext(signal: AbortSignal, key: string | unde
     if (!Array.isArray(ticks)) return missing();
     const latest = new Map<string, Extract<CrossVenuePerpContext, { status: 'available' }>['venues'][number]>();
     for (const ticker of ticks) {
-      if (ticker?.coin_id !== 'solana' || ticker.contract_type !== 'perpetual' || typeof ticker.exchange_id !== 'string' || typeof ticker.market !== 'string') continue;
+      if (ticker?.coin_id !== coin || ticker.contract_type !== 'perpetual' || typeof ticker.exchange_id !== 'string' || typeof ticker.market !== 'string') continue;
       const seconds = numeric(ticker.last_traded_at);
       if (seconds === null || !Number.isSafeInteger(seconds) || seconds <= 0 || seconds * 1_000 > receivedAt || receivedAt - seconds * 1_000 > 3_600_000) continue;
       const exchange = ticker.market.trim();
@@ -31,6 +33,6 @@ export async function capturePerpContext(signal: AbortSignal, key: string | unde
     }
     const venues = [...latest.values()].sort((a, b) => (b.openInterestUsd ?? 0) - (a.openInterestUsd ?? 0)).slice(0, 8);
     if (!venues.length) return missing();
-    return { status: 'available', source: 'CoinGecko', receivedAt, venues };
+    return { status: 'available', source: 'CoinGecko', receivedAt, venues, ...tag };
   } catch { return missing(); }
 }

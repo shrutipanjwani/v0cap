@@ -1,24 +1,27 @@
 import { createHash } from 'node:crypto';
 import { QUOTE_LOTS_PER_USD } from '@ellipsis-labs/rise';
-import { labRulePayload, labVariantRef } from '@market-reps/arena-contract';
-import type { CapitalReadiness, DevnetSettlementReceipt, FundedRound, LabReport, PrivateRounds, ReadinessCheck, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import { arenaMarkets, labRulePayload, labVariantRef, marketBase } from '@market-reps/arena-contract';
+import type { ArenaMarket, CapitalReadiness, DevnetSettlementReceipt, FundedRound, LabReport, PrivateRounds, ReadinessCheck, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import { forwardRoundCommitment } from './forward-protocol.ts';
 
 const policy = 'forward-capital-v2';
 const hours = 3_600_000;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-function ruleHash(rule: ThesisTrial['variants'][number]) {
-  return digest(labRulePayload(rule.draft));
+function ruleHash(rule: ThesisTrial['variants'][number], market: ArenaMarket = 'SOL-PERP') {
+  return digest(labRulePayload(rule.draft, market));
 }
 
 function cohortKey(trial: ThesisTrial | undefined) {
   if (!trial?.execution || trial.execution.bookMaxAgeMs !== 1_000) return;
-  const hashes = trial.variants.map(ruleHash);
+  const market = trial.execution.market ?? 'SOL-PERP';
+  if (!arenaMarkets.includes(market) || (trial.execution.market !== undefined &&
+      trial.execution.marketRules?.symbol !== marketBase(market))) return;
+  const hashes = trial.variants.map(rule => ruleHash(rule, market));
   if (new Set(trial.variants.map(rule => labVariantRef(rule.draft))).size !== hashes.length || new Set(hashes).size !== hashes.length) return;
-  if (trial.variants.some(rule => rule.ruleFingerprint !== ruleHash(rule) ||
-    rule.rulePayload !== undefined && rule.rulePayload !== JSON.stringify(labRulePayload(rule.draft)))) return;
-  if (trial.commitment !== digest({ protocol: 'v0cap-forward-v2', execution: trial.execution,
-    variants: trial.variants, id: trial.id, lockedAt: trial.lockedAt, endsAt: trial.endsAt })) return;
+  if (trial.variants.some(rule => rule.ruleFingerprint !== ruleHash(rule, market) ||
+    rule.rulePayload !== undefined && rule.rulePayload !== JSON.stringify(labRulePayload(rule.draft, market)))) return;
+  if (trial.commitment !== forwardRoundCommitment(trial)) return;
   return digest({ execution: trial.execution, rules: hashes.sort(), simulator: 'strategy-lab-replay-v1' });
 }
 
@@ -42,12 +45,13 @@ function matchingEvidence(reference: ThesisTrial | undefined, completed: ThesisT
     const report = trial.report;
     if (!report || trial.status !== 'complete' || cohortKey(trial) !== cohort || report.commitment !== trial.commitment ||
       report.lockedAt !== trial.lockedAt || report.startedAt < trial.lockedAt || report.startedAt > trial.endsAt ||
-      report.bookMaxAgeMs !== 1_000 || report.protocol !== 'strategy-lab-replay-v1' || report.market !== 'SOL-PERP' ||
+      report.bookMaxAgeMs !== 1_000 || report.protocol !== 'strategy-lab-replay-v1' || report.market !== (trial.execution?.market ?? 'SOL-PERP') ||
+      report.entryCutoffAt !== (trial.exitCoverage ? trial.endsAt : undefined) ||
       !report.windows.length || seen.has(report.tapeId) || trial.lockedAt < previousEnd ||
       report.comparableWindows !== report.windows.filter(window => window.comparable).length ||
       report.series.length !== trial.variants.length || trial.variants.some(rule =>
         !report.series.some(series => labVariantRef(series.draft) === labVariantRef(rule.draft) &&
-          digest(labRulePayload(series.draft)) === rule.ruleFingerprint))) continue;
+          digest(labRulePayload(series.draft, report.market)) === rule.ruleFingerprint))) continue;
     if (report.windows.some(window => window.startAt < report.startedAt || window.startAt + report.windowMs > trial.endsAt + 1_000 ||
       window.decisions.length !== trial.variants.length ||
       trial.variants.some(rule => window.decisions.filter(row => labVariantRef(row) === labVariantRef(rule.draft) && row.kind === rule.draft.kind).length !== 1) ||
@@ -65,12 +69,14 @@ export function isVerifiedPrivateRound(trial: ThesisTrial): trial is NonNullable
 
 export function evaluateCapitalReadiness(thesis: Thesis, completed: ThesisTrial[], devnetSettlement?: DevnetSettlementReceipt,
   fundingFor: (trial: ThesisTrial) => FundedRound | undefined = () => undefined): CapitalReadiness {
-  const reference = thesis.trial;
+  const market = thesis.market ?? 'SOL-PERP';
+  const reference = (thesis.trial?.execution?.market ?? 'SOL-PERP') === market ? thesis.trial : undefined;
   const matching = matchingEvidence(reference, completed);
   const sessions = matching.flatMap(({ trial, report }) => {
     const funded = fundingFor(trial);
     if (!funded) return [];
-    const windows = funded.variants[0].windows.filter(window => window.endAt <= funded.bookTapeThrough);
+    const entryThrough = Math.min(funded.bookTapeThrough, trial.exitCoverage ? trial.endsAt : Infinity);
+    const windows = funded.variants[0].windows.filter(window => window.endAt <= entryThrough);
     const covered = windows.filter(window => window.coveredObservations > 0).length;
     const comparable = windows.filter((window, index) => {
       const orders = funded.variants.flatMap(variant => variant.windows[index].orders);
@@ -96,7 +102,7 @@ export function evaluateCapitalReadiness(thesis: Thesis, completed: ThesisTrial[
   const usd = (lots: bigint) => Number(lots) / Number(QUOTE_LOTS_PER_USD);
   const variants: CapitalReadiness['variants'] = (reference?.variants ?? []).map(rule => {
     const kind = rule.draft.kind;
-    const fingerprint = ruleHash(rule);
+    const fingerprint = ruleHash(rule, market);
     let closed = 0;
     let pricedSignals = 0;
     let pricedEntries = 0;
@@ -144,6 +150,7 @@ export function evaluateCapitalReadiness(thesis: Thesis, completed: ThesisTrial[
     sessions: sessions.map(({ trial, report, funded, comparable, windows }) => ({ lockedAt: trial.lockedAt, commitment: trial.commitment, tapeId: report.tapeId,
       comparableWindows: comparable, windows, fundedEvidenceId: funded.evidenceId })),
     variants, devnetSettlement, fundingBlockers: [...(!hasReferenceFunding ? ['Reconcile Phoenix funding for the active locked round.'] : []),
+      ...(market === 'BTC-PERP' ? ['BTC-PERP is available for paper trials. Live funding has not been enabled for this market.'] : []),
       'Live position limits and exit controls need verification.',
       ...(devnetSettlement ? [] : ['Wallet-authorized devnet deposit and withdrawal need reconciliation.']),
       'Verify that an owner-approved Privacy Rings release credits the exact Phoenix trader margin account.'],
