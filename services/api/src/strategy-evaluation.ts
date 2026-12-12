@@ -7,9 +7,10 @@ import type { ArenaMarket, CrossVenuePerpContext, ForwardTrialReport, PerpFlowEv
 import type { DecisionTrace, LabDecision, LabDraft, LabMetricQuery, LabReport, PairedDecision, PairedSide, ReplayMarketRules, SignalReading, ThesisVariant, UnpricedDecisionOrder } from '@market-reps/arena-contract';
 import { loadPhoenixLiveFills, readBookTape, readOrderedPhoenixMarket } from '@market-reps/execution/phoenix/tape';
 import type { TapeEvent, TapeHeader } from '@market-reps/execution/phoenix/tape';
-import { bidDepthSharePct, cappedPrice, fillDisplayedDepth, midpoint, midpointReturnBps, quoteUsd, replayCappedSlices, visibleDepth } from '@market-reps/execution/phoenix';
+import { bidDepthNodeId, bidDepthSharePct, cappedPrice, compilePhoenixSignalGraph, fillDisplayedDepth, midpoint, midpointNodeId, midpointReturnBps, quoteUsd, replayCappedSlices, visibleDepth } from '@market-reps/execution/phoenix';
 import { maxReplayNotionalUsd, readRecordedReplayRules } from './fill-replay.ts';
 import { createForwardLock, createPerpForwardLock } from './forward-protocol.ts';
+import { buildLabSignalGraph } from './lab-signal-graph.ts';
 import { loadForwardSpot } from './forward-spot-evidence.ts';
 import { perpFlowGate } from './perp-cohort.ts';
 import { loadPhoenixBasis, phoenixBasisFile } from './phoenix-basis.ts';
@@ -620,7 +621,32 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec, pi
     }
   }
 
+  const graphs = new WeakMap<LabDraft, { definition: NonNullable<ReturnType<typeof buildLabSignalGraph>>;
+    executor: ReturnType<typeof compilePhoenixSignalGraph> } | null>();
+
   function entrySignal(draft: LabDraft, book: Book) {
+    let graph = graphs.get(draft);
+    if (graph === undefined) {
+      const definition = buildLabSignalGraph([draft]);
+      graph = definition ? { definition, executor: compilePhoenixSignalGraph(definition) } : null;
+      graphs.set(draft, graph);
+    }
+    if (graph) {
+      const { values, outputs: [result] } = graph.executor.evaluate(book, lookback => phoenix.bookAt(book.offsetMs - lookback));
+      if (result.passes === null) return { passes: undefined };
+      const readings = [thresholdCheck('4s midpoint return', 'bps', 'Phoenix book', values[midpointNodeId(4_000)] as number, 'gte', draft.threshold)];
+      if (!draft.conditions?.length) return { passes: result.passes, readings };
+      const observed = values[bidDepthNodeId] as number;
+      const conditions = draft.conditions.map((rule, index) => {
+        const { name, unit, source } = labMetrics[rule.metric];
+        const label = name + (rule.lookbackMs ? ` (${rule.lookbackMs / 1000}s)` : '');
+        const passed = values[graph.definition.outputs[0].conditions[index]] === true;
+        readings.push({ name: label, unit, source, observed, operator: rule.operator, threshold: rule.threshold, passed });
+        return { ...rule, observed, passed };
+      });
+      return { passes: result.passes, blocked: result.blocked, readings,
+        evidence: { observedAt: phoenix.startedAt + book.offsetMs, conditions } };
+    }
     const readings = baseChecks(draft, book);
     if (!readings) return { passes: undefined };
     const base = readings.every(check => check.passed);
@@ -645,7 +671,7 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec, pi
   };
 
   function decide(draft: LabDraft, index: number, observations: { book: Book; signals: ReturnType<typeof entrySignal>[] }[], onMatch?: MatchObserver,
-    onDecision?: (traces: DecisionTrace[]) => void, onUnpriced?: UnpricedObserver): LabDecision {
+    onDecision?: (traces: DecisionTrace[]) => void, onUnpriced?: UnpricedObserver, independent = false): LabDecision {
     const identity = { kind: draft.kind, ...(draft.variantId && { variantId: draft.variantId }) };
     let firstBlocked: LabDecision['conditionEvidence'];
     let skipped: DecisionTrace | undefined;
@@ -667,34 +693,36 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec, pi
         remainingExposureSol: result.positionSol, ...(signal.evidence && { conditionEvidence: signal.evidence }) };
     }
     const reason = firstBlocked ? 'Added conditions blocked the base entry signal.' : observations.length
-      ? `No entry on ${observations.length} shared observations.` : 'No observation met the coverage requirements for every selected rule.';
+      ? `No entry on ${observations.length} ${independent ? 'usable' : 'shared'} observations.` : independent
+        ? 'This rule had no observations with its required inputs.' : 'No observation met the coverage requirements for every selected rule.';
     const trace = firstRuleBlock ?? skipped;
     if (trace) onDecision?.([trace]);
     return { ...identity, result: observations.length ? 'flat' : 'unscored', reason,
       netPnlUsd: null, feesUsd: 0, entry: null, exit: null, ...(firstBlocked && { conditionEvidence: firstBlocked }) };
   }
 
-  function windowObservations(drafts: LabDraft[], startAt: number) {
+  function windowObservations(drafts: LabDraft[], startAt: number, independent = false) {
     const endAt = startAt + windowMs - spec.holdMs - 2 * spec.latencyMs;
     return phoenix.books.filter(book => phoenix.startedAt + book.offsetMs >= startAt && phoenix.startedAt + book.offsetMs < endAt)
       .map(book => ({ book, signals: drafts.map(draft => entryStrategy.decide(book, draft)) }))
-      .filter(row => row.signals.every(signal => signal.passes !== undefined));
+      .filter(row => independent || row.signals.every(signal => signal.passes !== undefined));
   }
 
-  function compareWindow(variants: ThesisVariant[], startAt: number, left: number, right: number): PairedDecision {
+  function compareWindow(variants: ThesisVariant[], startAt: number, left: number, right: number, independent = false): PairedDecision {
     const drafts = variants.map(variant => variant.draft);
-    const observations = windowObservations(drafts, startAt);
+    const observations = windowObservations(drafts, startAt, independent);
     const shared = observations.find(row => row.signals[left].passes || row.signals[right].passes) ??
       observations.find(row => !!row.signals[left].blocked !== !!row.signals[right].blocked) ?? observations[0];
     function side(index: number): PairedSide {
       const orders: OrderEvidence[] = [];
       const unpricedOrders: UnpricedDecisionOrder[] = [];
       let decisionSignal: PairedSide['decisionSignal'];
-      const decision = decide(drafts[index], index, observations, undefined, traces => {
+      const eligible = independent ? observations.filter(row => row.signals[index].passes !== undefined) : observations;
+      const decision = decide(drafts[index], index, eligible, undefined, traces => {
         const actual = traces[0];
         if (actual) decisionSignal = { at: actual.at, readings: actual.signals };
         for (const trace of traces) if (trace.order) orders.push(trace.order);
-      }, order => unpricedOrders.push(order));
+      }, order => unpricedOrders.push(order), independent);
       return { variant: variants[index], decision, orders,
         signals: shared?.signals[index].readings ?? [], signalPass: shared?.signals[index].passes ?? null,
         ...(decisionSignal && { decisionSignal }), ...(unpricedOrders.length && { unpricedOrders }) };
@@ -705,15 +733,17 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec, pi
 
   function evaluate(drafts: LabDraft[], commitment: string, lockedAt: number,
     onMatch?: (windowStartedAt: number, reference: string, leg: 'entry' | 'exit', match: SimulatedMatch) => void,
-    onDecision?: DecisionObserver): LabReport {
+    onDecision?: DecisionObserver, independent = false): LabReport {
     const windows: LabReport['windows'] = [];
     for (let startAt = startedAt + 20_000; startAt + windowMs <= decisionEnd; startAt += windowMs) {
-      const observations = windowObservations(drafts, startAt);
-      const decisions = drafts.map((draft, index) => decide(draft, index, observations,
+      const observations = windowObservations(drafts, startAt, independent);
+      const decisions = drafts.map((draft, index) => decide(draft, index,
+        independent ? observations.filter(row => row.signals[index].passes !== undefined) : observations,
         onMatch && ((leg, match) => onMatch(startAt, labVariantRef(draft), leg, match)),
-        onDecision && (traces => onDecision(startAt, index, traces))));
-      const comparable = decisions.some(decision => decision.result === 'closed') && decisions.every(decision => decision.result !== 'unscored');
-      windows.push({ startAt, comparable, observations: observations.length, decisions });
+        onDecision && (traces => onDecision(startAt, index, traces)), undefined, independent));
+      const shared = independent ? observations.filter(row => row.signals.every(signal => signal.passes !== undefined)).length : observations.length;
+      const comparable = shared > 0 && decisions.some(decision => decision.result === 'closed') && decisions.every(decision => decision.result !== 'unscored');
+      windows.push({ startAt, comparable, observations: shared, decisions });
     }
     const comparableWindows = windows.filter(window => window.comparable).length;
     const series = drafts.map((draft, index) => {
@@ -723,9 +753,11 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec, pi
       let feesUsd = 0;
       let closed = 0;
       let flat = 0;
+      let scored = 0;
       const cumulativeUsd = windows.map(window => {
-        if (window.comparable) {
-          const decision = window.decisions[index];
+        const decision = window.decisions[index];
+        if (independent ? decision.result !== 'unscored' : window.comparable) {
+          scored++;
           total += decision.netPnlUsd ?? 0;
           feesUsd += decision.feesUsd;
           if (decision.result === 'closed') closed++;
@@ -735,9 +767,9 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec, pi
         }
         return total;
       });
-      return { draft, cumulativeUsd, netPnlUsd: comparableWindows ? total : null, drawdownUsd: comparableWindows ? drawdown : null, feesUsd, closed, flat };
+      return { draft, cumulativeUsd, netPnlUsd: scored ? total : null, drawdownUsd: scored ? drawdown : null, feesUsd, closed, flat };
     });
-    return { protocol: 'strategy-lab-replay-v1', tapeId, commitment, lockedAt, market, startedAt,
+    return { protocol: independent ? 'strategy-lab-replay-v2' : 'strategy-lab-replay-v1', tapeId, commitment, lockedAt, market, startedAt,
       ...(entryCutoffAt !== undefined && { entryCutoffAt }), windowMs, bookMaxAgeMs: 1_000, comparableWindows, context, windows, series };
   }
 
@@ -799,20 +831,23 @@ export async function loadStrategyLab(folder: string, spec: PerpStrategySpec, pi
       }) };
   }
 
-  function continuous(drafts: LabDraft[], selected: string) {
+  function continuous(drafts: LabDraft[], selected: string, independent = false) {
     const firstAt = startedAt + 20_000;
     const entryTimes: number[] = [];
-    const observations = new Map<number, { coveredObservations: number; ruleSkips: number; blockedCondition?: LabDecision['conditionEvidence'] }>();
+    const observations = new Map<number, { coveredObservations: number; unavailableObservations?: number; ruleSkips: number; blockedCondition?: LabDecision['conditionEvidence'] }>();
+    const rules = independent ? drafts.filter(draft => labVariantRef(draft) === selected) : drafts;
     for (const [index, book] of phoenix.books.entries()) {
       const at = phoenix.startedAt + book.offsetMs;
       if (at < firstAt || at > decisionEnd || (entryCutoffAt !== undefined && at >= entryCutoffAt) ||
           phoenix.books[index + 1]?.offsetMs === book.offsetMs) continue;
-      const signals = drafts.map(draft => ({ reference: labVariantRef(draft), ...entryStrategy.decide(book, draft) }));
-      if (signals.some(signal => signal.passes === undefined)) continue;
+      const signals = rules.map(draft => ({ reference: labVariantRef(draft), ...entryStrategy.decide(book, draft) }));
+      const available = signals.every(signal => signal.passes !== undefined);
+      if (!available && !independent) continue;
       const active = signals.find(signal => signal.reference === selected);
       const startAt = firstAt + Math.floor((at - firstAt) / windowMs) * windowMs;
       const window = observations.get(startAt) ?? { coveredObservations: 0, ruleSkips: 0 };
-      window.coveredObservations++;
+      if (available) window.coveredObservations++;
+      else window.unavailableObservations = (window.unavailableObservations ?? 0) + 1;
       if (active?.passes) entryTimes.push(at);
       if (active?.blocked) {
         window.ruleSkips++;

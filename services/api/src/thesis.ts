@@ -9,6 +9,7 @@ import type { ArenaMarket, DevnetReleaseReview, DevnetReleaseTerms, DevnetSettle
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { evaluateCapitalReadiness, hasVerifiedForwardLock, isVerifiedPrivateRound } from './capital-readiness.ts';
 import { devnetReleaseMessage, verifyDevnetReleaseApproval } from './devnet-release.ts';
+import { createDevnetWalletChallenge, devnetWalletMessage, verifyWalletMessage } from './devnet-wallet.ts';
 import { openEvidenceStore } from './evidence.ts';
 import { maxReplayNotionalUsd } from './fill-replay.ts';
 import { exitTailMs, forwardRoundCommitment } from './forward-protocol.ts';
@@ -16,6 +17,7 @@ import { FundingHistoryPending } from './funded-round.ts';
 import { openFundingReconciliation } from './funding-reconciliation.ts';
 import { parseLabDraft, parseMetricQueries } from './lab-authoring.ts';
 import { finishCampaignRun, lockPaperCampaign, reviewPaperCampaign, schedulePaperCampaigns } from './paper-campaign.ts';
+import { createPaperRunLedger } from './paper-run-ledger.ts';
 import { recordPerp } from './record-perp.ts';
 import { createPrivacyRingsProbe, devnetGenesis, privacyProgram } from './privacy-rings.ts';
 import { verifiedDevnetSettlement } from './privacy-rehearsal-state.ts';
@@ -55,7 +57,8 @@ function freezeVariants(variants: Thesis['variants'], market: ArenaMarket): Thes
 const usesCoinGecko = (variants: Thesis['variants']) => variants.some(variant =>
   variant.draft.conditions?.some(rule => rule.metric === crossVenueBasisMetric));
 
-export async function registerTheses(app: FastifyInstance, evidence: ReturnType<typeof openEvidenceStore>) {
+export async function registerTheses(app: FastifyInstance, evidence: ReturnType<typeof openEvidenceStore>,
+  readWalletSettlement = verifiedDevnetSettlement) {
   const directory = process.env.V0CAP_THESIS_DIR || fileURLToPath(new URL('../../../.market-reps/theses', import.meta.url));
   const recorded = process.env.MARKET_REPS_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/sol-perp-live-01', import.meta.url));
   const recordedBtc = process.env.MARKET_REPS_BTC_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/btc-perp-live-01', import.meta.url));
@@ -80,7 +83,13 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   }
 
   function assessReadiness(thesis: Thesis, settlement?: DevnetSettlementReceipt) {
-    return evaluateCapitalReadiness(thesis, store.completedTrials(thesis), settlement, trial => store.fundedRound(thesis.id, trial));
+    return evaluateCapitalReadiness(thesis, store.completedTrials(thesis), settlement, trial => store.runFunding(thesis.id, trial));
+  }
+
+  async function settlementFor(thesisId: string, boundWallet: string | undefined) {
+    if (!boundWallet) return;
+    const receipt = await readWalletSettlement(boundWallet);
+    if (receipt?.wallet === boundWallet && store.get(thesisId)?.devnetWallet === boundWallet) return receipt;
   }
 
   async function researchTape(thesis: Thesis, roundId: unknown) {
@@ -120,7 +129,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   }
 
   app.addHook('onReady', async () => { funding.start(); campaigns.start(); });
-  app.addHook('onClose', async () => funding.close());
+  app.addHook('onClose', async () => { await funding.close(); store.close(); });
   app.addHook('preClose', async () => {
     campaigns.close();
     for (const close of streams) close();
@@ -167,7 +176,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       const tape = await researchTape(thesis, sourceRound ?? (priorTape ? priorTape.id : undefined));
       const source = tape && await loadStrategyLab(tape, spec, round?.execution?.marketRules, thesis.market, report.entryCutoffAt).catch(() => undefined);
       if (!source || source.tapeId !== report.tapeId) return reply.code(404).send({ error: 'The exact market tape for this report is unavailable.' });
-      const pair = source.compareWindow(variants, window.startAt, left, right);
+      const pair = source.compareWindow(variants, window.startAt, left, right, report.protocol === 'strategy-lab-replay-v2');
       if (JSON.stringify(pair.sides.map(side => side.decision)) !== JSON.stringify([window.decisions[left], window.decisions[right]])) {
         return reply.code(409).send({ error: 'The recorded window could not be reproduced by the current replay engine.' });
       }
@@ -177,11 +186,12 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   app.get<{ Params: Params }>(root + '/:id/readiness', async (request, reply) => {
     const access = authorize(request, reply);
     if (!access) return;
-    const { thesis } = access.record;
-    const settlement = await verifiedDevnetSettlement();
-    const readiness = assessReadiness(thesis, settlement);
-    if (access.role === 'agent') delete readiness.devnetSettlement;
-    return readiness;
+    const { thesis, devnetWallet } = access.record;
+    if (access.role !== 'owner') return assessReadiness(thesis);
+    const settlement = await settlementFor(thesis.id, devnetWallet);
+    const latest = store.get(thesis.id) ?? access.record;
+    return { ...assessReadiness(latest.thesis, settlement?.wallet === latest.devnetWallet ? settlement : undefined),
+      boundDevnetWallet: latest.devnetWallet };
   });
 
   const roundsFor = (thesis: Thesis) => store.completedTrials(thesis)
@@ -273,10 +283,17 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (!round && request.query.round) return reply.code(404).send({ error: 'This private round is unavailable.' });
     const earlier = round ? rounds.filter(item => item.endsAt <= round.lockedAt && item.report.tapeId !== round.report.tapeId) : [];
     const baseline = (round === latest ? earlier.find(item => item.id === reviewedRoundId) : undefined) ?? earlier[0];
+    const getLedger = (item: typeof round) => item && funding.prepare(thesis.id, item).catch(error => {
+      request.log.warn({ err: error, roundId: item.id }, 'Could not verify the saved paper run ledger');
+      return undefined;
+    });
+    const [ledger, baselineLedger] = await Promise.all([getLedger(round), getLedger(baseline)]);
     return { version: thesis.version, latestId: latest?.id, reviewedId: reviewedRoundId, round, baseline,
-      funded: round && store.fundedRound(thesis.id, round), baselineFunded: baseline && store.fundedRound(thesis.id, baseline),
+      ledger, baselineLedger, funded: round && ledger && store.runFunding(thesis.id, round, ledger),
+      baselineFunded: baseline && baselineLedger && store.runFunding(thesis.id, baseline, baselineLedger),
       replayBaseline: round && store.replayBaseline(thesis, round),
-      campaignReview: thesis.campaign && reviewPaperCampaign(thesis.campaign, rounds, item => store.fundedRound(thesis.id, item)),
+      campaignReview: thesis.campaign && reviewPaperCampaign(thesis.campaign, rounds,
+        item => store.runFunding(thesis.id, item), item => store.paperRun(thesis.id, item)),
       history: rounds.map(item => ({ id: item.id, lockedAt: item.lockedAt, comparableWindows: item.report.comparableWindows })) } satisfies PrivateRounds;
   });
 
@@ -306,10 +323,40 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   });
 
   app.get<{ Params: Params }>(root + '/:id/privacy-rings', async (request, reply) => {
-    if (!authorize(request, reply, true)) return;
+    const access = authorize(request, reply, true);
+    if (!access) return;
     const deployment = await privacyRingsStatus();
-    const settlement = deployment.status === 'verified' ? await verifiedDevnetSettlement() : undefined;
+    const settlement = deployment.status === 'verified' ? await settlementFor(access.record.thesis.id, access.record.devnetWallet) : undefined;
     return { ...deployment, settlement };
+  });
+
+  app.post<{ Params: Params; Body: { wallet?: unknown } }>(root + '/:id/privacy-rings/wallet-challenge', async (request, reply) => {
+    const access = authorize(request, reply, true);
+    if (!access) return;
+    const wallet = request.body?.wallet;
+    if (typeof wallet !== 'string' || !isAddress(wallet)) return reply.code(400).send({ error: 'Select a valid Solana devnet wallet.' });
+    const challenge = createDevnetWalletChallenge(access.record.thesis.id, wallet, arenaOrigin);
+    access.record.walletChallenge = challenge;
+    store.save(access.record);
+    return { nonce: challenge.nonce, expiresAt: challenge.expiresAt, message: devnetWalletMessage(challenge) };
+  });
+
+  app.post<{ Params: Params; Body: { nonce?: unknown; signature?: unknown } }>(root + '/:id/privacy-rings/verify-wallet', async (request, reply) => {
+    const access = authorize(request, reply, true);
+    if (!access) return;
+    const { record } = access;
+    const challenge = record.walletChallenge;
+    const { nonce, signature } = request.body ?? {};
+    if (!challenge || challenge.thesisId !== record.thesis.id || challenge.nonce !== nonce || Date.now() >= challenge.expiresAt ||
+      typeof signature !== 'string' || !verifyWalletMessage(challenge.wallet, devnetWalletMessage(challenge), signature)) {
+      return reply.code(409).send({ error: 'The wallet proof is invalid or expired. Connect the exact devnet wallet again.' });
+    }
+    delete record.walletChallenge;
+    if (record.devnetWallet !== challenge.wallet) delete record.devnetReleaseApproval;
+    record.devnetWallet = challenge.wallet;
+    store.update(record, 'Devnet wallet verified for this thesis.');
+    releaseReviews.delete(record.thesis.id);
+    return { wallet: challenge.wallet };
   });
 
   app.get<{ Params: Params }>(root + '/:id/phoenix-devnet', async (request, reply) => {
@@ -326,12 +373,13 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     }
     const reference = { trialCommitment, evidenceId, ruleFingerprint };
     const { id } = access.record.thesis;
+    if (access.record.devnetWallet !== wallet) return reply.code(409).send({ error: 'Verify this wallet for the thesis before reviewing release.' });
     if (!matchesRelease(access.record.thesis, reference)) return reply.code(409).send({ error: 'The locked rule or readiness evidence changed.' });
     releaseReviews.delete(id);
-    const [destination, settlement] = await Promise.all([checkPhoenixDevnet(wallet), verifiedDevnetSettlement()]);
+    const [destination, settlement] = await Promise.all([checkPhoenixDevnet(wallet), settlementFor(id, wallet)]);
     const current = store.get(id);
     const gate = current && matchesRelease(current.thesis, reference);
-    if (!gate) return reply.code(409).send({ error: 'The locked rule or readiness evidence changed.' });
+    if (!gate || current?.devnetWallet !== wallet) return reply.code(409).send({ error: 'The wallet, locked rule or readiness evidence changed.' });
     const blockers: string[] = [];
     if (!gate.complete || gate.candidate.status !== 'paper-qualified') blockers.push('This frozen variant must clear Capital Readiness.');
     if (destination.status !== 'verified') blockers.push('Phoenix Perps native SOL collateral is unavailable on verified devnet accounts.');
@@ -355,13 +403,13 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const { id } = access.record.thesis;
     const terms = releaseReviews.get(id);
     const { nonce, signature } = request.body ?? {};
-    if (!terms || terms.nonce !== nonce || typeof signature !== 'string' || !verifyDevnetReleaseApproval(terms, signature)) {
+    if (!terms || terms.wallet !== access.record.devnetWallet || terms.nonce !== nonce || typeof signature !== 'string' || !verifyDevnetReleaseApproval(terms, signature)) {
       return reply.code(409).send({ error: 'The wallet approval is missing, expired, or differs from the reviewed terms.' });
     }
-    const [destination, settlement] = await Promise.all([checkPhoenixDevnet(terms.wallet), verifiedDevnetSettlement()]);
+    const [destination, settlement] = await Promise.all([checkPhoenixDevnet(terms.wallet), settlementFor(id, terms.wallet)]);
     const current = store.get(id);
     const gate = current && matchesRelease(current.thesis, terms);
-    if (!current || !gate?.complete || gate.candidate.status !== 'paper-qualified' || releaseReviews.get(id) !== terms || Date.now() >= terms.expiresAt ||
+    if (!current || current.devnetWallet !== terms.wallet || !gate?.complete || gate.candidate.status !== 'paper-qualified' || releaseReviews.get(id) !== terms || Date.now() >= terms.expiresAt ||
       destination.status !== 'verified' || destination.program !== terms.phoenixProgram || destination.trader !== terms.phoenixTrader ||
       destination.accountedLamports === undefined || settlement?.wallet !== terms.wallet) {
       return reply.code(409).send({ error: 'Readiness, wallet settlement, or destination changed. Open a new review.' });
@@ -385,7 +433,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (candidate.status !== 'paper-qualified' || thesis.trial?.status !== 'complete') {
       return reply.code(409).send({ error: 'This locked variant is still building forward evidence.', missing: candidate.checks.filter(check => !check.passed) });
     }
-    const funding = assessReadiness(thesis, await verifiedDevnetSettlement());
+    const funding = assessReadiness(thesis, await settlementFor(thesis.id, access.record.devnetWallet));
     return reply.code(409).send({ error: 'Live funding is locked pending the remaining Privacy Rings and Phoenix checks.', missing: funding.fundingBlockers });
   });
 
@@ -552,8 +600,8 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (JSON.stringify(record.thesis.variants) !== JSON.stringify(variants)) {
       return reply.code(409).send({ error: 'Drafts changed during preparation. Review them and replay again.' });
     }
-    const hash = commitment({ protocol: 'strategy-lab-replay-v1', tapeId: source.tapeId, spec, variants, lockedAt });
-    const report = source.evaluate(variants.map(variant => variant.draft), hash, lockedAt);
+    const hash = commitment({ protocol: 'strategy-lab-replay-v2', tapeId: source.tapeId, spec, variants, lockedAt });
+    const report = source.evaluate(variants.map(variant => variant.draft), hash, lockedAt, undefined, undefined, true);
     if (record.thesis.trial) store.preserveReplayBaseline(record.thesis, record.thesis.trial);
     record.thesis.replay = { variants, report, ...(request.body?.roundId && { sourceRoundId: request.body.roundId }) };
     store.update(record, `Recorded replay completed with ${report.comparableWindows} comparable windows.`);
@@ -710,27 +758,28 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
         await recordPerp(folder, spec, durationSeconds, controller.signal, evidence, undefined, includeCoinGecko, marketRules && { id: market, rules: marketRules }, tail);
         if (controller.signal.aborted) throw new Error('Interrupted capture');
         const source = await loadStrategyLab(folder, spec, marketRules, market, endsAt);
-        const report = source.evaluate(trial.variants.map(variant => variant.draft), trial.commitment, trial.lockedAt);
+        const report = source.evaluate(trial.variants.map(variant => variant.draft), trial.commitment, trial.lockedAt, undefined, undefined, true);
         if (report.startedAt < trial.lockedAt) throw new Error('Capture started before the lock');
-        const latest = store.get(thesis.id);
-        if (latest?.thesis.trial?.id === id) {
-          const completed = { ...trial, status: 'complete', report } as const;
-          if (campaignId && !isVerifiedPrivateRound(completed)) throw new Error('The campaign round did not produce a verified forward report.');
-          store.archive(latest.thesis, completed);
+        const completed = { ...trial, status: 'complete', report } as const;
+        if (!isVerifiedPrivateRound(completed)) throw new Error('The round did not produce a verified forward report.');
+        store.savePaperRun(thesis.id, completed, createPaperRunLedger(completed, source));
+        store.archive(thesis, completed);
+        const saved = store.change(thesis.id, latest => {
+          if (latest.thesis.trial?.id !== id || latest.thesis.trial.status !== 'recording') return;
           latest.thesis.trial = completed;
           finishCampaignRun(latest.thesis.campaign, completed);
-          store.update(latest, `Forward trial completed with ${report.comparableWindows} comparable windows.`);
-          funding.queue(thesis.id, completed);
-        }
+          return `Forward trial completed with ${report.comparableWindows} comparable windows.`;
+        });
+        if (saved) funding.queue(thesis.id, completed);
       } catch (error) {
         app.log.warn({ err: error, roundId: id }, 'Thesis forward trial could not be completed');
-        const latest = store.get(thesis.id);
-        if (latest?.thesis.trial?.id === id) {
+        store.change(thesis.id, latest => {
+          if (latest.thesis.trial?.id !== id || latest.thesis.trial.status !== 'recording') return;
           const message = controller.signal.aborted ? 'Forward recording was interrupted.' : 'Phoenix capture or replay did not complete.';
           latest.thesis.trial = { ...trial, status: 'failed', error: message };
           finishCampaignRun(latest.thesis.campaign, latest.thesis.trial);
-          store.update(latest, message);
-        }
+          return message;
+        });
       } finally {
         captures.delete(id);
         evidence.releaseForwardCapture(id);

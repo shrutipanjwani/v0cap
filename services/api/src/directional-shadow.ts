@@ -3,36 +3,51 @@ import type { ThesisTrial } from '@market-reps/arena-contract';
 import { labVariantRef } from '@market-reps/arena-contract';
 import { createOrderedLoop, document, ndjson, sha256, startDirectionalLoop } from '@market-reps/execution';
 import type { DirectionalEvent, DirectionalIntent, DirectionalLeg, DirectionalProposal, OrderJournal } from '@market-reps/execution';
-import { bidDepthSharePct, cappedPrice, fillDisplayedDepth, midpoint, midpointReturnBps, parseBookSnapshot, visibleDepth } from '@market-reps/execution/phoenix';
+import { bidDepthNodeId, cappedPrice, compilePhoenixSignalGraph, fillDisplayedDepth, midpoint, midpointNodeId, parseBookSnapshot, visibleDepth } from '@market-reps/execution/phoenix';
+import type { PhoenixSignalGraph } from '@market-reps/execution/phoenix';
 import type { BookSnapshot } from '@market-reps/execution/phoenix/tape';
 import { hasVerifiedForwardLock } from './capital-readiness.ts';
 import { createPerpForwardLock, exitTailMs } from './forward-protocol.ts';
+import { buildLabSignalGraph } from './lab-signal-graph.ts';
 
-export const directionalPaperProtocol = 'v0cap-phoenix-directional-paper-v1';
+const legacyProtocol = 'v0cap-phoenix-directional-paper-v1';
+const graphProtocol = 'v0cap-phoenix-directional-paper-v2';
 export type DirectionalShadowInput = { kind: 'book'; book: BookSnapshot } | { kind: 'book-gap' | 'timer' | 'end' } |
   { kind: 'funding'; effectiveAt: number; rateQuoteLotsPerBaseLot: string } | { kind: 'funding-gap'; reason: string };
 type Source = Pick<ThesisTrial, 'id' | 'lockedAt' | 'endsAt' | 'variants' | 'execution' | 'exitCoverage' | 'commitment' | 'status'>;
 type ShadowFill = { filled: bigint; turnover: bigint; fee: bigint; reason?: string; slot?: number; bookAgeMs?: number };
+type RunClock = { sourceJson: string; startedAt: number; cutoffAt: number; throughAt: number };
+export type DirectionalShadowLock = RunClock & ({ protocol: typeof legacyProtocol } |
+  { protocol: typeof graphProtocol; signalGraph: PhoenixSignalGraph; signalGraphSha256: string });
 
-export function lockDirectionalShadow(source: Source, startedAt: number, durationMs: number) {
+function directionalLock(source: Source, startedAt: number, durationMs: number, protocol: DirectionalShadowLock['protocol']): DirectionalShadowLock {
   const { id, lockedAt, endsAt, variants, execution, exitCoverage, commitment, status } = source;
   const frozen = { id, lockedAt, endsAt, variants, execution, exitCoverage, commitment, status };
-  if (status !== 'complete' || !hasVerifiedForwardLock(frozen) || !execution?.marketRules || !execution.market ||
+  const freshLock = protocol === graphProtocol && status === 'recording' && startedAt === lockedAt && startedAt + durationMs === endsAt;
+  if ((status !== 'complete' && !freshLock) || !hasVerifiedForwardLock(frozen) || !execution?.marketRules || !execution.market ||
       !Number.isSafeInteger(startedAt) || startedAt < lockedAt || !Number.isSafeInteger(durationMs) || durationMs < 60_000 || durationMs > 900_000 ||
-      variants.length < 1 || variants.some(({ draft }) => draft.kind !== 'momentum' || draft.conditions?.some(rule => rule.metric !== 'bid_depth_share_pct'))) {
+      (protocol !== legacyProtocol && protocol !== graphProtocol)) {
     throw new Error('Use a frozen Phoenix momentum or momentum with bid-depth lock and a 60–900 second paper capture.');
   }
+  const signalGraph = buildLabSignalGraph(variants.map(variant => variant.draft));
+  if (!signalGraph) throw new Error('The directional paper graph supports momentum and bid-depth rules.');
   const cutoffAt = startedAt + durationMs;
-  return { protocol: directionalPaperProtocol, sourceJson: JSON.stringify(frozen), startedAt, cutoffAt, throughAt: cutoffAt + exitTailMs(execution) } as const;
+  const clock = { sourceJson: JSON.stringify(frozen), startedAt, cutoffAt, throughAt: cutoffAt + exitTailMs(execution) };
+  return protocol === legacyProtocol ? { protocol, ...clock } :
+    { protocol, ...clock, signalGraph, signalGraphSha256: compilePhoenixSignalGraph(signalGraph).hash };
 }
 
-export type DirectionalShadowLock = ReturnType<typeof lockDirectionalShadow>;
+export function lockDirectionalShadow(source: Source, startedAt: number, durationMs: number) {
+  return directionalLock(source, startedAt, durationMs, graphProtocol);
+}
 
 export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?: (reference: string) => OrderJournal) {
   const source = JSON.parse(lock.sourceJson) as Source;
-  if (document(lock) !== document(lockDirectionalShadow(source, lock.startedAt, lock.cutoffAt - lock.startedAt))) {
+  if (document(lock) !== document(directionalLock(source, lock.startedAt, lock.cutoffAt - lock.startedAt, lock.protocol))) {
     throw new Error('The directional shadow lock changed.');
   }
+  const graphSpec = lock.protocol === graphProtocol ? lock.signalGraph : buildLabSignalGraph(source.variants.map(variant => variant.draft))!;
+  const graph = compilePhoenixSignalGraph(graphSpec);
   const execution = source.execution!;
   const rules = execution.marketRules!;
   const windowMs = createPerpForwardLock(execution, lock.startedAt).windowMs;
@@ -42,6 +57,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
   const feeRate = BigInt(feeRateToMicro(rules.takerFee));
   const frames: { at: number; book?: BookSnapshot }[] = [];
   const decisions: { at: number; windowAt: number; reference: string; momentumBps: number; bidDepthSharePct?: number; action: string }[] = [];
+  const signals: ({ at: number; slot: number } & ReturnType<typeof graph.evaluate>)[] = [];
   const intents: (DirectionalIntent & { reference: string })[] = [];
   const accounts: (Extract<DirectionalEvent, { kind: 'account' }> & { reference: string; at: number; leg: DirectionalLeg;
     positionBaseLots: string; quoteLots: string; feeQuoteLots: string; reason?: string; slot?: number; bookAgeMs?: number })[] = [];
@@ -85,7 +101,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
       ...(result.remaining > 0n && { reason: result.filled ? 'insufficient-depth' : 'no-liquidity-within-cap' }) };
   }
 
-  const variants = source.variants.map(variant => ({ reference: labVariantRef(variant.draft), draft: variant.draft,
+  const variants = source.variants.map(variant => ({ reference: labVariantRef(variant.draft),
     engine: startDirectionalLoop(lock.startedAt, { ...execution, entryCutoffAt: lock.cutoffAt }, price, journalFor?.(labVariantRef(variant.draft))) }));
 
   function dispatch(variant: typeof variants[number], event: DirectionalEvent, at: number) {
@@ -140,33 +156,36 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
     else throw new Error('Unknown directional tape event.');
     advance(at, true);
     if (event.kind !== 'book' || at < firstSignalAt || at >= lock.cutoffAt) return;
-    const before = freshBook(at - 4_000)?.book;
-    const momentum = midpointReturnBps(event.book, before);
-    const bidDepth = bidDepthSharePct(event.book);
-    if (momentum === undefined || bidDepth === undefined && variants.some(variant => variant.draft.conditions?.length)) return;
+    const observed = graph.evaluate(event.book, lookback => freshBook(at - lookback)?.book);
+    if (lock.protocol === graphProtocol) signals.push({ at, slot: event.book.slot, ...observed });
+    const momentum = observed.values[midpointNodeId(4_000)];
+    const bidDepth = observed.values[bidDepthNodeId];
+    if (typeof momentum !== 'number' || observed.outputs.some(rule => rule.passes === null)) return;
     const windowAt = firstSignalAt + Math.floor((at - firstSignalAt) / windowMs) * windowMs;
-    for (const variant of variants) {
-      const basePass = momentum >= variant.draft.threshold;
-      const depthPass = variant.draft.conditions?.every(rule => rule.operator === 'gte' ? bidDepth! >= rule.threshold : bidDepth! <= rule.threshold) ?? true;
-      const result = basePass && depthPass ? dispatch(variant, { kind: 'market', windowAt }, at) : undefined;
-      decisions.push({ at, windowAt, reference: variant.reference, momentumBps: momentum, bidDepthSharePct: bidDepth,
-        action: !basePass ? 'below-momentum' : !depthPass ? 'rule-skip' : result?.kind === 'skip' ? result.reason : 'submit-entry' });
-    }
+    observed.outputs.forEach((rule, index) => {
+      const result = rule.passes ? dispatch(variants[index], { kind: 'market', windowAt }, at) : undefined;
+      decisions.push({ at, windowAt, reference: rule.reference, momentumBps: momentum, bidDepthSharePct: typeof bidDepth === 'number' ? bidDepth : undefined,
+        action: !rule.base ? 'below-momentum' : rule.blocked ? 'rule-skip' : result?.kind === 'skip' ? result.reason : 'submit-entry' });
+    });
     advance(at, true);
   });
 
   function finish(inputSha256: string) {
     if (endingAt === undefined || endingAt < lock.throughAt || !books || !timers || variants.some(({ engine }) =>
       Number.isFinite(engine.nextArrivalAt) || Number.isFinite(engine.exitDueAt))) throw new Error('Directional tape ended before the locked paper run finished.');
-    const files = { 'decisions.ndjson': ndjson(decisions), 'order-intents.ndjson': ndjson(intents), 'account-events.ndjson': ndjson(accounts), 'funding.ndjson': ndjson(funding) };
-    const receipt = { mode: 'paper', protocol: directionalPaperProtocol, market: execution.market, sourceCommitment: source.commitment,
+    const signalLedger = lock.protocol === graphProtocol ? ndjson(signals) : undefined;
+    const files = { 'decisions.ndjson': ndjson(decisions), 'order-intents.ndjson': ndjson(intents), 'account-events.ndjson': ndjson(accounts), 'funding.ndjson': ndjson(funding),
+      ...(signalLedger !== undefined && { 'signals.ndjson': signalLedger }) };
+    const receipt = { mode: 'paper', protocol: lock.protocol, market: execution.market, sourceCommitment: source.commitment,
       lockSha256: sha256(document(lock)), inputSha256, decisions: decisions.length, intents: intents.length, accountEvents: accounts.length,
       decisionSha256: sha256(files['decisions.ndjson']), intentSha256: sha256(files['order-intents.ndjson']),
       accountSha256: sha256(files['account-events.ndjson']), fundingSha256: sha256(files['funding.ndjson']),
+      ...(signalLedger !== undefined && { signalGraphSha256: graph.hash, signalRows: signals.length, signalSha256: sha256(signalLedger) }),
       books, timers, fundingRows: funding.length, fundingGaps, variants: variants.map(({ reference, engine }) => ({ reference, endingBaseLots: String(engine.position) })) };
     return { ...files, 'receipt.json': document(receipt) };
   }
-  return { ...loop, finish, inspect: () => ({ books, timers, intents: intents.length, lastBookAt: frames[frames.length - 1]?.at ?? null,
+  return { ...loop, finish, inspect: () => ({ books, timers, intents: intents.length, ...(lock.protocol === graphProtocol &&
+    { signals: signals.length, lastSignal: signals[signals.length - 1] ?? null }), lastBookAt: frames[frames.length - 1]?.at ?? null,
     variants: variants.map(({ reference, engine }) => ({ reference, positionBaseLots: String(engine.position),
       nextExitAt: Number.isFinite(engine.exitDueAt) ? engine.exitDueAt : null, openOrder: engine.pendingIntent ?? null })) }) };
 }

@@ -13,7 +13,7 @@ export function encodeSimulatedFill(windowStartedAt: number, leg: DirectionalLeg
     notionalQuoteLots: String(notionalQuoteLots), feeQuoteLots: String(feeQuoteLots), limitPriceQuoteLotsPerSol: String(limitPriceQuoteLotsPerSol) };
 }
 
-export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpStrategySpec, history: FundingHistory) {
+export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpStrategySpec, history: FundingHistory, checkpoints = false) {
   if (market.firstAt < history.from || market.firstAt >= market.endedAt || market.endedAt > history.through) {
     throw new Error('The funding interval must cover the replay from its first eligible decision through the last market observation.');
   }
@@ -115,10 +115,11 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
         const { match, exitMiss } = matchArrival(arrival.intent);
         const account = dispatch({ kind: 'account', orderId, filledBaseLots: String(match?.filledBaseLots ?? 0n) }, at);
         if (account.kind !== 'account') throw new Error('Paper account fill did not reach the directional loop.');
-        orders.push({ leg, decisionAt, arrivalAt, requestedBaseLots: match ? String(match.requestedBaseLots) : null,
+        const order: FundedOrder = { leg, decisionAt, arrivalAt, requestedBaseLots: match ? String(match.requestedBaseLots) : null,
           filledBaseLots: String(match?.filledBaseLots ?? 0n), feeQuoteLots: String(match?.feeQuoteLots ?? 0n),
           notionalQuoteLots: String(match?.notionalQuoteLots ?? 0n), slot: match?.slot ?? null, bookAgeMs: match?.bookAgeMs ?? null,
-          ...(exitMiss && { exitMiss }) });
+          ...(exitMiss && { exitMiss }) };
+        orders.push(order);
         if (leg === 'entry') {
           entryAttempts++;
           if (match) {
@@ -147,6 +148,7 @@ export function runFundedReplay(market: ContinuousMarketReplay, execution: PerpS
           observeExit();
         }
         observeRealized();
+        if (checkpoints) order.realizedAfterFeesQuoteLots = String(realizedNet());
         fills.push(encodeSimulatedFill(startAt, leg, match));
         actions.push({ at, action: leg + '-filled', positionBaseLots: String(account.after) });
       } else if (exitDueAt === at) {

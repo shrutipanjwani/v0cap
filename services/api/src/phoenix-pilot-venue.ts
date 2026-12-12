@@ -106,7 +106,7 @@ export async function createPilotVenue(wallet: string) {
     ]);
     if (simulation.err !== null) throw new Error('Phoenix rejected transaction simulation. Check the account, margin and price, then prepare again.');
     if (fee === null || fee > BigInt(pilotLimits.maxNetworkFeeLamports)) throw new Error('Pilot network fee is unavailable or over the fee cap.');
-    return { transaction, signerPublicKey, networkFeeLamports: String(fee) };
+    return { transaction, signerPublicKey, networkFeeLamports: String(fee), lastValidBlockHeight: String(lifetime.lastValidBlockHeight) };
   }
 
   async function place(intents: PilotIntent[], tick: bigint, lastValidSlot: bigint) {
@@ -151,6 +151,7 @@ export async function createPilotVenue(wallet: string) {
 
   return { wallet, trader, readRules, reviewAccount, verifyNetwork, place, cancel, traderEvents,
     slot: () => rpc.getSlot({ commitment: 'confirmed' }).send(options()),
+    blockHeight: () => rpc.getBlockHeight({ commitment: 'confirmed' }).send(options()),
     status: (signature: Signature) => rpc.getSignatureStatuses([signature], { searchTransactionHistory: true }).send(options()).then(row => row.value[0]),
     broadcast: (signed: string) => rpc.sendTransaction(signed as ReturnType<typeof getBase64EncodedWireTransaction>,
       { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 0n }).send(options()),

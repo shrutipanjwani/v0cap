@@ -1,6 +1,8 @@
 export * from './displayed-fill.ts';
 export { readPublishedFunding, reconcilePhoenixFundingPoint } from './funding.ts';
 export { bidDepthSharePct, midpointReturnBps } from './directional-signals.ts';
+export { bidDepthNodeId, compilePhoenixSignalGraph, midpointNodeId, phoenixSignalGraphVersion } from './signal-graph.ts';
+export type { PhoenixSignalGraph, SignalNode } from './signal-graph.ts';
 export * from './maker-matching.ts';
 export * from './maker-policy.ts';
 export * from './maker-run.ts';

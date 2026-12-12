@@ -1,8 +1,9 @@
 import { join } from 'node:path';
-import type { FundedRound, ThesisTrial } from '@market-reps/arena-contract';
+import type { FundedRound, PaperRunLedger, ThesisTrial } from '@market-reps/arena-contract';
 import type { FastifyBaseLogger } from 'fastify';
 import { isVerifiedPrivateRound } from './capital-readiness.ts';
-import { FundingHistoryPending, phoenixFundingReadyAt, reconcileFundedRound } from './funded-round.ts';
+import { FundingHistoryPending } from './funded-round.ts';
+import { rebuildPaperRun, reconcilePaperRunLedger } from './paper-run-ledger.ts';
 import type { openTheses } from './thesis-store.ts';
 
 const pollIntervalMs = 30_000;
@@ -12,6 +13,7 @@ type Job = { thesisId: string; round: ThesisTrial; nextAttemptAt: number };
 export function openFundingReconciliation(directory: string, store: ReturnType<typeof openTheses>, log: FastifyBaseLogger) {
   const pending = new Map<string, Job>();
   const inFlight = new Map<string, Promise<FundedRound>>();
+  const building = new Map<string, Promise<PaperRunLedger>>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let sweep: Promise<void> | undefined;
   let stopped = false;
@@ -19,24 +21,39 @@ export function openFundingReconciliation(directory: string, store: ReturnType<t
   function queue(thesisId: string, round: ThesisTrial) {
     const key = thesisId + ':' + round.id;
     if (!pending.has(key) && isVerifiedPrivateRound(round)) {
-      pending.set(key, { thesisId, round, nextAttemptAt: phoenixFundingReadyAt(round.report.startedAt) });
+      pending.set(key, { thesisId, round, nextAttemptAt: Date.now() });
     }
+  }
+
+  async function prepare(thesisId: string, round: ThesisTrial) {
+    const saved = store.paperRun(thesisId, round);
+    if (saved) return saved;
+    const key = thesisId + ':' + round.id;
+    const current = building.get(key);
+    if (current) return current;
+    const run = rebuildPaperRun(join(directory, 'tapes', round.id), round).then(ledger => {
+      store.savePaperRun(thesisId, round, ledger);
+      return ledger;
+    }).finally(() => building.delete(key));
+    building.set(key, run);
+    return run;
   }
 
   async function reconcile(thesisId: string, round: ThesisTrial): Promise<FundedRound> {
     const key = thesisId + ':' + round.id;
-    const existing = store.fundedRound(thesisId, round);
+    const existing = store.runFunding(thesisId, round);
     if (existing) return existing;
     const current = inFlight.get(key);
     if (current) return current;
 
-    const run = reconcileFundedRound(join(directory, 'tapes', round.id), round).then(result => {
+    const run = prepare(thesisId, round).then(async ledger => {
+      const result = await reconcilePaperRunLedger(round, ledger, store.legacyFunding(thesisId, round)?.fundingRaw);
       const latest = store.get(thesisId);
       if (!latest) throw new Error('The thesis no longer exists.');
-      const saved = store.fundedRound(thesisId, round);
+      const saved = store.runFunding(thesisId, round, ledger);
       if (saved) return saved;
-      if (store.saveFundedRound(thesisId, round, result)) {
-        store.update(latest, 'Phoenix funding reconciled against every variant in the locked round.');
+      if (store.saveRunFunding(thesisId, round, ledger, result)) {
+        store.change(thesisId, () => 'Phoenix funding reconciled against the saved paper run ledger.');
       }
       return result.evidence;
     }).finally(() => inFlight.delete(key));
@@ -70,7 +87,7 @@ export function openFundingReconciliation(directory: string, store: ReturnType<t
         const record = store.get(thesisId);
         if (!record) continue;
         for (const round of store.completedTrials(record.thesis)) {
-          if (!store.fundedRound(thesisId, round)) queue(thesisId, round);
+          if (!store.runFunding(thesisId, round)) queue(thesisId, round);
         }
       } catch (error) {
         log.warn({ err: error, thesisId }, 'Could not restore completed paper rounds for funding reconciliation');
@@ -87,5 +104,5 @@ export function openFundingReconciliation(directory: string, store: ReturnType<t
     await sweep;
   }
 
-  return { start, close, queue, reconcile };
+  return { start, close, queue, prepare, reconcile };
 }

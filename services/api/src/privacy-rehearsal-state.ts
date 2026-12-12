@@ -54,9 +54,9 @@ export async function inspectDevnetLeg(rpc: ReturnType<typeof createSolanaRpc>, 
 
 let verified: { receipt: DevnetSettlementReceipt; checkedAt: number } | undefined;
 
-export async function verifiedDevnetSettlement() {
+export async function verifiedDevnetSettlement(wallet: string) {
   const receipt = readSettlementReceipt();
-  if (!receipt) return;
+  if (!receipt || receipt.wallet !== wallet) return;
   if (verified && Date.now() - verified.checkedAt < 60_000 && JSON.stringify(receipt) === JSON.stringify(verified.receipt)) return receipt;
   const rpc = createSolanaRpc('https://api.devnet.solana.com');
   try {

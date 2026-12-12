@@ -4,7 +4,7 @@ import { arenaMarkets, labRulePayload, labVariantRef, marketBase } from '@market
 import type { ArenaMarket, CapitalReadiness, DevnetSettlementReceipt, FundedRound, LabReport, PrivateRounds, ReadinessCheck, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import { forwardRoundCommitment } from './forward-protocol.ts';
 
-const policy = 'forward-capital-v2';
+const policy = 'forward-capital-v3';
 const hours = 3_600_000;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -45,7 +45,7 @@ function matchingEvidence(reference: ThesisTrial | undefined, completed: ThesisT
     const report = trial.report;
     if (!report || trial.status !== 'complete' || cohortKey(trial) !== cohort || report.commitment !== trial.commitment ||
       report.lockedAt !== trial.lockedAt || report.startedAt < trial.lockedAt || report.startedAt > trial.endsAt ||
-      report.bookMaxAgeMs !== 1_000 || report.protocol !== 'strategy-lab-replay-v1' || report.market !== (trial.execution?.market ?? 'SOL-PERP') ||
+      report.bookMaxAgeMs !== 1_000 || !['strategy-lab-replay-v1', 'strategy-lab-replay-v2'].includes(report.protocol) || report.market !== (trial.execution?.market ?? 'SOL-PERP') ||
       report.entryCutoffAt !== (trial.exitCoverage ? trial.endsAt : undefined) ||
       !report.windows.length || seen.has(report.tapeId) || trial.lockedAt < previousEnd ||
       report.comparableWindows !== report.windows.filter(window => window.comparable).length ||
@@ -74,16 +74,16 @@ export function evaluateCapitalReadiness(thesis: Thesis, completed: ThesisTrial[
   const matching = matchingEvidence(reference, completed);
   const sessions = matching.flatMap(({ trial, report }) => {
     const funded = fundingFor(trial);
-    if (!funded) return [];
+    if (funded?.protocol !== 'v0cap-funded-round-v2' || !funded.runLedgerId) return [];
     const entryThrough = Math.min(funded.bookTapeThrough, trial.exitCoverage ? trial.endsAt : Infinity);
     const windows = funded.variants[0].windows.filter(window => window.endAt <= entryThrough);
-    const covered = windows.filter(window => window.coveredObservations > 0).length;
     const comparable = windows.filter((window, index) => {
-      const orders = funded.variants.flatMap(variant => variant.windows[index].orders);
-      return window.coveredObservations > 0 && orders.every(order => order.requestedBaseLots !== null) &&
+      const rows = funded.variants.map(variant => variant.windows[index]);
+      const orders = rows.flatMap(row => row.orders);
+      return rows.every(row => row.coveredObservations > 0) && orders.every(order => order.requestedBaseLots !== null) &&
         orders.some(order => order.leg === 'entry' && BigInt(order.filledBaseLots) > 0n);
     }).length;
-    return [{ trial, report, funded, windows: windows.length, covered, comparable }];
+    return [{ trial, report, funded, windows: windows.length, comparable }];
   });
   const awaitingFunding = matching.length - sessions.length;
   const windows = sessions.reduce((total, session) => total + session.windows, 0);
@@ -95,9 +95,6 @@ export function evaluateCapitalReadiness(thesis: Thesis, completed: ThesisTrial[
     check('funding-verified', 'Funding reconciled for the active round', Number(hasReferenceFunding), 1, 'count'),
     check('sessions', 'Distinct funding-reconciled sessions', sessions.length, 3, 'count'),
     check('session-span', 'Time between first and latest session', span, 24, 'hours'),
-    check('paired-windows', 'Comparable execution windows', comparable, 30, 'count'),
-    check('shared-coverage', 'Windows with shared market observations', windows
-      ? sessions.reduce((total, session) => total + session.covered, 0) / windows : null, 0.9, 'fraction'),
   ];
   const usd = (lots: bigint) => Number(lots) / Number(QUOTE_LOTS_PER_USD);
   const variants: CapitalReadiness['variants'] = (reference?.variants ?? []).map(rule => {
@@ -113,9 +110,16 @@ export function evaluateCapitalReadiness(thesis: Thesis, completed: ThesisTrial[
     let net = 0n;
     let maxDrawdown = 0n;
     let positiveSessions = 0;
-    for (const { funded } of sessions) {
+    let coveredWindows = 0;
+    let executionWindows = 0;
+    for (const { funded, windows: entryWindows } of sessions) {
       const row = funded.variants.find(variant => variant.ruleFingerprint === fingerprint);
       if (!row) continue;
+      for (const window of row.windows.slice(0, entryWindows)) {
+        if (window.coveredObservations > 0) coveredWindows++;
+        if (window.orders.some(order => order.leg === 'entry' && BigInt(order.filledBaseLots) > 0n) &&
+          window.orders.every(order => order.requestedBaseLots !== null)) executionWindows++;
+      }
       const sessionNet = BigInt(row.realizedNetQuoteLots);
       const drawdown = BigInt(row.realizedDrawdownQuoteLots);
       closed += row.closedPositions;
@@ -131,6 +135,8 @@ export function evaluateCapitalReadiness(thesis: Thesis, completed: ThesisTrial[
     }
     const checks = [
       ...sharedChecks,
+      check('execution-windows', 'Windows with a modeled entry fill', executionWindows, 30, 'count'),
+      check('signal-coverage', 'Windows with this rule’s required market observations', windows ? coveredWindows / windows : null, 0.9, 'fraction'),
       check('closed-trades', 'Positions fully closed', closed, 10, 'count'),
       check('entry-coverage', 'Entry signals priced on fresh books', pricedSignals ? pricedEntries / pricedSignals : null, 0.9, 'fraction'),
       check('entry-fill', 'Requested entry size filled', requested > 0n ? Number(filled) / Number(requested) : null, 0.95, 'fraction'),
@@ -148,7 +154,7 @@ export function evaluateCapitalReadiness(thesis: Thesis, completed: ThesisTrial[
       sessions: sessions.map(({ funded }) => funded.evidenceId) }),
     trialId: reference?.id ?? null, notionalUsd, completedSessions: sessions.length, windows, comparableWindows: comparable, awaitingFunding,
     sessions: sessions.map(({ trial, report, funded, comparable, windows }) => ({ lockedAt: trial.lockedAt, commitment: trial.commitment, tapeId: report.tapeId,
-      comparableWindows: comparable, windows, fundedEvidenceId: funded.evidenceId })),
+      comparableWindows: comparable, windows, fundedEvidenceId: funded.evidenceId, runLedgerId: funded.runLedgerId })),
     variants, devnetSettlement, fundingBlockers: [...(!hasReferenceFunding ? ['Reconcile Phoenix funding for the active locked round.'] : []),
       ...(market === 'BTC-PERP' ? ['BTC-PERP is available for paper trials. Live funding has not been enabled for this market.'] : []),
       'Live position limits and exit controls need verification.',

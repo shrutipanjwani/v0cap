@@ -1,38 +1,61 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import type { ArenaMarket, DevnetReleaseTerms, FundedRound, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import { closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { ArenaMarket, DevnetReleaseTerms, FundedRound, PaperRunLedger, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import { matchesFundedRound } from './funded-round.ts';
+import { matchesPaperRun, matchesRunFunding } from './paper-run-ledger.ts';
+import type { DevnetWalletChallenge } from './devnet-wallet.ts';
 type Record = { owner: string; agent?: { hash: string; expiresAt: number; selection?: { id: string; origin: string } }; thesis: Thesis; reviewedRoundId?: string;
+  devnetWallet?: string; walletChallenge?: DevnetWalletChallenge;
   devnetReleaseApproval?: { terms: DevnetReleaseTerms; approvedAt: number; signature: string } };
 const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const credential = () => randomBytes(32).toString('base64url');
 
-function writeAtomic(file: string, value: unknown) {
-  const temp = file + '.' + randomUUID();
-  writeFileSync(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600, flush: true });
-  renameSync(temp, file);
+export class ThesisWriteConflict extends Error {
+  readonly statusCode = 409;
+  constructor() { super('The thesis changed while saving. Refresh and try again.'); }
+}
+
+function writeImmutable(file: string, value: unknown) {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = file + '.' + randomUUID();
+  const content = JSON.stringify(value);
+  writeFileSync(temporary, content, { flag: 'wx', mode: 0o600, flush: true });
+  try { linkSync(temporary, file); return true; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || readFileSync(file, 'utf8') !== content) throw error;
+    return false;
+  } finally { unlinkSync(temporary); }
+}
+
+function readArtifact<T>(file: string): T | undefined {
+  try { return JSON.parse(readFileSync(file, 'utf8')) as T; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 }
 
 export function openTheses(directory: string) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const path = join(directory, 'theses.sqlite');
+  closeSync(openSync(path, 'a', 0o600));
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; ' +
+    'CREATE TABLE IF NOT EXISTS theses (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL) STRICT;');
+  const read = db.prepare('SELECT revision, payload FROM theses WHERE id = ?');
+  const insert = db.prepare('INSERT INTO theses VALUES (?, 0, ?) ON CONFLICT(id) DO NOTHING');
+  const write = db.prepare('UPDATE theses SET revision = revision + 1, payload = ? WHERE id = ? AND revision = ?');
+  const revisions = new WeakMap<Record, number>();
 
-  function save(record: Record) {
-    writeAtomic(join(directory, record.thesis.id + '.json'), record);
+  function save(record: Record, value = record) {
+    const revision = revisions.get(record);
+    if (revision === undefined || write.run(JSON.stringify(value), record.thesis.id, revision).changes !== 1) throw new ThesisWriteConflict();
+    revisions.set(record, revision + 1);
   }
 
   function archive(thesis: Thesis, trial: ThesisTrial) {
     if (trial.status !== 'complete' || !trial.report) return;
     const folder = join(directory, 'completed', thesis.id);
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const file = join(folder, trial.id + '.json');
-    try {
-      if (readFileSync(file, 'utf8') !== JSON.stringify(trial)) throw new Error('A completed trial already has different evidence.');
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-    writeAtomic(file, trial);
+    writeImmutable(join(folder, trial.id + '.json'), trial);
   }
 
   function completedTrials(thesis: Thesis) {
@@ -53,34 +76,34 @@ export function openTheses(directory: string) {
   }
 
   const fundedPath = (thesisId: string, trialId: string) => join(directory, 'accounting', thesisId, trialId + '.json');
-  function fundedRound(thesisId: string, trial: ThesisTrial) {
+  function legacyFunding(thesisId: string, trial: ThesisTrial) {
     try {
       const { evidence, fundingRaw } = JSON.parse(readFileSync(fundedPath(thesisId, trial.id), 'utf8')) as { evidence: FundedRound; fundingRaw: string };
       if (!evidence || !Array.isArray(evidence.variants) || typeof fundingRaw !== 'string') return;
-      return matchesFundedRound(trial, evidence) && digest(fundingRaw) === evidence.fundingSourceSha256 ? evidence : undefined;
+      return matchesFundedRound(trial, evidence) && digest(fundingRaw) === evidence.fundingSourceSha256 ? { evidence, fundingRaw } : undefined;
     } catch (error) {
       if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
     }
   }
 
-  function saveFundedRound(thesisId: string, trial: ThesisTrial, result: { evidence: FundedRound; fundingRaw: string }) {
-    if (!matchesFundedRound(trial, result.evidence) || digest(result.fundingRaw) !== result.evidence.fundingSourceSha256) {
-      throw new Error('Funded evidence does not match the locked round.');
+  const paperPath = (thesisId: string, trialId: string) => join(directory, 'paper-ledgers', thesisId, trialId + '.json');
+  const runFundingPath = (thesisId: string, trialId: string) => join(directory, 'paper-funding', thesisId, trialId + '.json');
+  function paperRun(thesisId: string, trial: ThesisTrial) {
+    const ledger = readArtifact<PaperRunLedger>(paperPath(thesisId, trial.id));
+    if (!ledger) return;
+    if (!matchesPaperRun(trial, ledger)) throw new Error('Stored paper ledger differs from its frozen round.');
+    return ledger;
+  }
+
+  function runFunding(thesisId: string, trial: ThesisTrial, ledger = paperRun(thesisId, trial)) {
+    if (!ledger) return;
+    const result = readArtifact<{ evidence: FundedRound; fundingRaw: string }>(runFundingPath(thesisId, trial.id));
+    if (!result) return;
+    if (!matchesRunFunding(trial, ledger, result.evidence) || digest(result.fundingRaw) !== result.evidence.fundingSourceSha256) {
+      throw new Error('Stored funding differs from its frozen paper ledger.');
     }
-    const file = fundedPath(thesisId, trial.id);
-    mkdirSync(join(directory, 'accounting', thesisId), { recursive: true, mode: 0o700 });
-    const temporary = file + '.' + randomUUID();
-    writeFileSync(temporary, JSON.stringify(result), { flag: 'wx', mode: 0o600, flush: true });
-    try {
-      linkSync(temporary, file);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || fundedRound(thesisId, trial)?.evidenceId !== result.evidence.evidenceId) throw error;
-      return false;
-    } finally {
-      unlinkSync(temporary);
-    }
+    return result.evidence;
   }
 
   const replayBaselinePath = (thesis: Thesis, trial: ThesisTrial) => join(directory, 'replay-baselines', thesis.id, trial.id + '.json');
@@ -109,26 +132,62 @@ export function openTheses(directory: string) {
 
   function get(id: string) {
     if (!/^[a-f0-9-]{36}$/.test(id)) return;
-    try { return JSON.parse(readFileSync(join(directory, id + '.json'), 'utf8')) as Record; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    let row = read.get(id);
+    if (!row) {
+      const legacy = readArtifact<Record>(join(directory, id + '.json'));
+      if (!legacy) return;
+      if (legacy.thesis.id !== id) throw new Error('Legacy thesis identity differs from its filename.');
+      insert.run(id, JSON.stringify(legacy));
+      row = read.get(id);
+    }
+    if (!row) throw new Error('Thesis was unavailable after import.');
+    const record = JSON.parse(String(row.payload)) as Record;
+    revisions.set(record, Number(row.revision));
+    return record;
   }
 
   function update(record: Record, message: string) {
     const { thesis } = record;
-    thesis.version++;
-    thesis.updates = [...thesis.updates.slice(-49), { version: thesis.version, at: Date.now(), message }];
-    save(record);
+    const version = thesis.version + 1;
+    const updates = [...thesis.updates.slice(-49), { version, at: Date.now(), message }];
+    save(record, { ...record, thesis: { ...thesis, version, updates } });
+    Object.assign(thesis, { version, updates });
     return thesis;
   }
 
   return {
-    ids: () => readdirSync(directory).filter(file => /^[a-f0-9-]{36}\.json$/.test(file)).map(file => file.slice(0, -5)),
+    ids: () => [...new Set([...db.prepare('SELECT id FROM theses').all().map(row => String(row.id)),
+      ...readdirSync(directory).filter(file => /^[a-f0-9-]{36}\.json$/.test(file)).map(file => file.slice(0, -5))])],
     get,
     update,
+    save,
+    close: () => db.close(),
+    change(id: string, change: (record: Record) => string | undefined) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const record = get(id);
+        if (!record) return;
+        const message = change(record);
+        if (!message) return;
+        try { return update(record, message); }
+        catch (error) { if (!(error instanceof ThesisWriteConflict) || attempt === 4) throw error; }
+      }
+    },
     archive,
     completedTrials,
-    fundedRound,
-    saveFundedRound,
+    fundedRound: (thesisId: string, trial: ThesisTrial) => legacyFunding(thesisId, trial)?.evidence,
+    legacyFunding,
+    paperRun,
+    runFunding,
+    savePaperRun(thesisId: string, trial: ThesisTrial, ledger: PaperRunLedger) {
+      if (!matchesPaperRun(trial, ledger)) throw new Error('Paper ledger differs from its frozen round.');
+      return writeImmutable(paperPath(thesisId, trial.id), ledger);
+    },
+    saveRunFunding(thesisId: string, trial: ThesisTrial, ledger: PaperRunLedger, result: { evidence: FundedRound; fundingRaw: string }) {
+      if (!matchesRunFunding(trial, ledger, result.evidence) || digest(result.fundingRaw) !== result.evidence.fundingSourceSha256) {
+        throw new Error('Funding differs from its frozen paper ledger.');
+      }
+      return writeImmutable(runFundingPath(thesisId, trial.id), result);
+    },
     replayBaseline,
     preserveReplayBaseline,
     selectedSkip(thesisId: string, id: string) {
@@ -145,8 +204,7 @@ export function openTheses(directory: string) {
       const id = digest(JSON.stringify(payload));
       const receipt: SelectedSkip = { id, ...payload };
       const folder = join(directory, 'selected-skips', record.thesis.id);
-      mkdirSync(folder, { recursive: true, mode: 0o700 });
-      writeAtomic(join(folder, id + '.json'), receipt);
+      writeImmutable(join(folder, id + '.json'), receipt);
       record.agent.selection = { id, origin };
       save(record);
       return receipt;
@@ -164,8 +222,10 @@ export function openTheses(directory: string) {
     create(title: string, notionalUsd: number, variants: Thesis['variants'] = [], market: ArenaMarket = 'SOL-PERP') {
       const id = randomUUID();
       const token = credential();
-      const record: Record = { owner: digest(token), thesis: { id, title, market, notionalUsd, version: 0, variants, updates: [] } };
-      return { thesis: update(record, 'Thesis saved.'), token };
+      const thesis = { id, title, market, notionalUsd, version: 1, variants,
+        updates: [{ version: 1, at: Date.now(), message: 'Thesis saved.' }] };
+      if (insert.run(id, JSON.stringify({ owner: digest(token), thesis })).changes !== 1) throw new ThesisWriteConflict();
+      return { thesis, token };
     },
     authenticate(id: string, authorization: string | undefined) {
       const record = get(id);

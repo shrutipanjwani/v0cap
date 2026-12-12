@@ -14,7 +14,13 @@ type Approval = { id: string; kind: 'place' | 'cancel'; expiresAt: number; trans
 type Seen = Intent & { observed: { status: string; orderSequenceNumber: string | null; filledBaseLots: string | null;
   releasedBaseLots: string | null; fills: unknown[] } };
 type Comparison = { clientOrderId: string; actualMinusModelLowerBaseLots: string | null; actualMinusModelUpperBaseLots: string | null };
+const deliveryStatus = {
+  observed: 'Observed on Solana', 'rpc-accepted': 'Accepted by RPC, awaiting onchain status', 'awaiting-rpc': 'Checking the reviewed signature',
+  'approval-expired': 'Approval expired, checking onchain status', 'blockhash-expired': 'Blockhash expired with no observed transaction',
+  'risk-blocked': 'Delivery paused pending fresh venue checks',
+};
 type Status = { wallet: string; trader: string; detail: string; settled: boolean; canCancel: boolean; placementSignature?: string;
+  placementDelivery?: keyof typeof deliveryStatus; cancellationDelivery?: keyof typeof deliveryStatus;
   cancelSignature?: string; observation?: { report: { orders: Seen[]; summary: { matchedFillInventoryChangeBaseLots: string | null } } };
   calibration: Comparison[] };
 type Review = { approval: Approval; intents?: Intent[]; lastValidSlot?: string; sequences?: string[] };
@@ -93,7 +99,7 @@ export default function PilotPage() {
       if (review.approval.expiresAt <= Date.now()) throw new Error('Review expired while the wallet was open. Prepare again.');
       const result = await request<{ submitted: boolean }>('/submit', { approvalId: review.approval.id, signed: encode(signed.signedTransaction) });
       setReview(undefined);
-      setMessage(result.submitted ? 'Transaction submitted to Solana.' : 'Checking the transaction signature after an uncertain RPC response.');
+      setMessage(result.submitted ? 'The reviewed transaction was accepted or observed.' : 'Approval saved. The pilot is checking the reviewed signature and its expiry.');
       setState(await request<Status>());
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not verify the wallet approval.');
@@ -117,6 +123,8 @@ export default function PilotPage() {
     {!state ? <p role="status">Waiting for the local pilot runner.</p> : <>
       <p className="pilot-wallet"><span>Wallet</span> <code>{state.wallet}</code></p>
       {state.detail && <p role="status">{state.detail}</p>}
+      {state.placementDelivery && <p>Placement · {deliveryStatus[state.placementDelivery]}</p>}
+      {state.cancellationDelivery && <p>Cancellation · {deliveryStatus[state.cancellationDelivery]}</p>}
       {message && <p role="status">{message}</p>}
       {error && <p role="alert" className="order-error">{error}</p>}
       {review && !expired && <section className="pilot-review" aria-labelledby="pilot-review">

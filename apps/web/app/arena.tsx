@@ -6,7 +6,7 @@ import MarketChart from './market-chart';
 import ExecutionReplay from './execution-replay';
 import StrategyArena from './strategy-arena';
 import OrderReviewDialog from './order-review-dialog';
-import { getObservation, runComparison, type Decision, type Mode, type Observation, type Setup, type Verdict } from './arena-api';
+import { getObservation, runComparison, type Decision, type Mode, type Setup, type Verdict } from './arena-api';
 
 const defaults: Setup = { notional: 5000, capBps: 3, confirmationBps: 10 };
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });

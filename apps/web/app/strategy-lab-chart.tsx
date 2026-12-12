@@ -23,7 +23,8 @@ const axisDollars = new Intl.NumberFormat('en-US', { style: 'currency', currency
 export default function StrategyLabChart({ report, selected, index, onIndex }: {
   report: LabReport; selected: string; index: number; onIndex: (index: number) => void;
 }) {
-  return <ReplayCurve windows={report.windows.length} visible={report.comparableWindows > 0}
+  return <ReplayCurve windows={report.windows.length} visible={report.protocol === 'strategy-lab-replay-v2'
+    ? report.series.some(series => series.netPnlUsd !== null) : report.comparableWindows > 0}
     series={report.series.map((row, position) => ({ reference: labVariantRef(row.draft), values: row.cumulativeUsd, color: labSeriesColor(report, position) }))}
     selected={selected} index={index} onIndex={onIndex} label="Realized paper P&L by strategy on shared windows" />;
 }

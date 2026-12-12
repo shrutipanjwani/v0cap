@@ -9,6 +9,16 @@ type Wallet = ReturnType<ReturnType<typeof getWallets>['get']>[number];
 type Connect = { connect: () => Promise<{ accounts: Wallet['accounts'] }> };
 type SignMessage = SolanaSignMessageFeature['solana:signMessage'];
 
+async function signWalletMessage(wallet: Wallet, account: Wallet['accounts'][number], text: string) {
+  const feature = wallet.features['solana:signMessage'] as SignMessage;
+  const message = new TextEncoder().encode(text);
+  const [signed] = await feature.signMessage({ account, message });
+  if (!signed || signed.signedMessage.length !== message.length || !message.every((byte, index) => byte === signed.signedMessage[index])) {
+    throw new Error('The wallet changed the message.');
+  }
+  return btoa(String.fromCharCode(...signed.signature));
+}
+
 async function call<T>(endpoint: string, token: string, body?: unknown): Promise<T> {
   const response = await fetch(endpoint, { method: body ? 'POST' : 'GET',
     headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -36,7 +46,7 @@ export default function DevnetCollateralReview({ endpoint, token, readiness, tri
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const authority = wallet || readiness?.devnetSettlement?.wallet || '';
+  const authority = wallet || readiness?.boundDevnetWallet || '';
   const candidate = readiness?.variants.find(variant => variant.ruleFingerprint === fingerprint) ?? readiness?.variants[0];
 
   useEffect(() => {
@@ -61,6 +71,19 @@ export default function DevnetCollateralReview({ endpoint, token, readiness, tri
   const terms = review?.terms;
   return (
     <>
+      {authority && <p>Verified wallet <code>{authority}</code></p>}
+      {wallets.map(item => <button key={item.name} type="button" className="review-link" disabled={busy} onClick={() => void act(async () => {
+        const { accounts } = await (item.features['standard:connect'] as Connect).connect();
+        const account = accounts.find(value => value.chains.includes('solana:devnet') && value.features.includes('solana:signMessage'));
+        if (!account) throw new Error('Select a devnet account that can sign messages.');
+        const challenge = await call<{ nonce: string; message: string }>(endpoint + '/privacy-rings/wallet-challenge', token, { wallet: account.address });
+        const signature = await signWalletMessage(item, account, challenge.message);
+        const verified = await call<{ wallet: string }>(endpoint + '/privacy-rings/verify-wallet', token, { nonce: challenge.nonce, signature });
+        setWallet(verified.wallet);
+        setReview(undefined);
+        setNotice('Devnet wallet verified for this thesis.');
+      })}>Verify wallet with {item.name}</button>)}
+      {!wallets.length && <p>Connect a Solana devnet wallet that supports message signing.</p>}
       <button type="button" className="review-link" disabled={busy} onClick={() => void act(async () => {
         setDestination(await call(endpoint + '/phoenix-devnet', token));
         setReview(undefined);
@@ -75,7 +98,6 @@ export default function DevnetCollateralReview({ endpoint, token, readiness, tri
         <label className="thesis-field">Locked variant<select value={candidate.ruleFingerprint} onChange={event => { setFingerprint(event.target.value); setReview(undefined); }}>
           {readiness.variants.map(variant => <option key={variant.ruleFingerprint} value={variant.ruleFingerprint}>{variant.name}</option>)}
         </select></label>
-        <label className="thesis-field">Devnet wallet address<input value={authority} onChange={event => { setWallet(event.target.value); setReview(undefined); }} /></label>
         <button type="button" className="review-link" disabled={busy || !authority} onClick={() => void act(async () => {
           setReview(await call(endpoint + '/devnet-release', token, { trialCommitment, ruleFingerprint: candidate.ruleFingerprint,
             evidenceId: readiness.evidenceId, wallet: authority.trim() }));
@@ -90,12 +112,8 @@ export default function DevnetCollateralReview({ endpoint, token, readiness, tri
           const { accounts } = await connect.connect();
           const account = accounts.find(value => value.address === terms.wallet && value.chains.includes('solana:devnet') && value.features.includes('solana:signMessage'));
           if (!account) throw new Error('Select the exact reviewed account on Solana devnet.');
-          const feature = item.features['solana:signMessage'] as SignMessage;
-          const message = new TextEncoder().encode(review.message);
-          const [signed] = await feature.signMessage({ account, message });
-          if (!signed || signed.signedMessage.length !== message.length || !message.every((byte, index) => byte === signed.signedMessage[index])) throw new Error('The wallet changed the reviewed message.');
-          await call(endpoint + '/devnet-release/approve', token, { nonce: terms.nonce,
-            signature: btoa(String.fromCharCode(...signed.signature)) });
+          const signature = await signWalletMessage(item, account, review.message!);
+          await call(endpoint + '/devnet-release/approve', token, { nonce: terms.nonce, signature });
           setReview(undefined);
           setNotice('Wallet approval recorded. Settlement is held.');
         })}>Approve terms with {item.name}</button>)}

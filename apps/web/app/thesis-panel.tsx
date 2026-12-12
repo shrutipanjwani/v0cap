@@ -130,11 +130,13 @@ function Evidence({ report, variants, skip, comparison }: { report: LabReport; v
   const decision = active?.decisions.find(row => labVariantRef(row) === selected);
   const selectedVariant = variants.find(variant => labVariantRef(variant.draft) === selected);
   const residual = decision ? remainingLabExposure(decision) : 0;
+  const independent = report.protocol === 'strategy-lab-replay-v2';
+  const showSeries = independent ? report.series.some(series => series.netPnlUsd !== null) : report.comparableWindows > 0;
 
   return (
     <div className="thesis-result">
       <div className="lab-meta"><strong>{report.comparableWindows} of {report.windows.length} windows comparable</strong><span>1s book cutoff · Phoenix {report.market}</span></div>
-      <p className="thesis-note">P&amp;L and trade counts use comparable windows. P&amp;L includes modeled taker fees and excludes funding.</p>
+      <p className="thesis-note">{independent ? 'Each rule uses its own available inputs.' : 'P&L and trade counts use comparable windows.'} P&amp;L includes modeled taker fees and excludes funding.</p>
       <div className="thesis-series">
         {report.series.map((series, position) => {
           const { draft } = series;
@@ -144,8 +146,8 @@ function Evidence({ report, variants, skip, comparison }: { report: LabReport; v
           return <button type="button" className="thesis-choice" key={reference} aria-pressed={selected === reference}
             onClick={() => setSelected(reference)} style={{ borderLeftColor: labSeriesColor(report, position) }}>
             <strong>{variants.find(variant => labVariantRef(variant.draft) === reference)?.name}</strong>
-            <span>{series.netPnlUsd === null ? 'No paired P&L' : series.closed === 0 ? 'No closed trades' : usd.format(series.netPnlUsd)}</span>
-            {report.comparableWindows > 0 && <small>{series.closed} closed · {series.flat} stayed flat{series.closed === 0 || series.drawdownUsd === null ? '' : ` · ${usd.format(series.drawdownUsd)} realized drawdown`}</small>}
+            <span>{series.netPnlUsd === null ? independent ? 'No scored P&L' : 'No paired P&L' : series.closed === 0 ? 'No closed trades' : usd.format(series.netPnlUsd)}</span>
+            {series.netPnlUsd !== null && <small>{series.closed} closed · {series.flat} stayed flat{series.closed === 0 || series.drawdownUsd === null ? '' : ` · ${usd.format(series.drawdownUsd)} realized drawdown`}</small>}
             <span className="thesis-fill-metric">{ratio === null ? 'No priced entries' : `${fillPercent(ratio)} of entry size filled`}</span>
             {ratio !== null && <small>{qty.format(fills.filledSol)} / {qty.format(fills.requestedSol)} {marketBase(report.market)}{ratio < 1 && ` · ${fillPercent(1 - ratio)} unfilled at the price cap`}</small>}
             {ratio !== null && <small>{fills.partialEntries} partial {fills.partialEntries === 1 ? 'entry' : 'entries'} · {fills.noLiquidityEntries} zero fills</small>}
@@ -153,8 +155,8 @@ function Evidence({ report, variants, skip, comparison }: { report: LabReport; v
           </button>;
         })}
       </div>
-      <p className="thesis-note">Fill rates use all entries with fresh book evidence, including windows outside paired P&amp;L. Leftover exposure measures the simulated position still open after its scheduled exit.</p>
-      {report.comparableWindows > 0 && <StrategyLabChart report={report} selected={selected} index={index} onIndex={setIndex} />}
+      <p className="thesis-note">Fill rates use all entries with fresh book evidence. Leftover exposure measures the simulated position still open after its scheduled exit.</p>
+      {showSeries && <StrategyLabChart report={report} selected={selected} index={index} onIndex={setIndex} />}
       <SavedPairedDecision report={report} variants={variants} roundId={skip.roundId} index={index} selectWindow={setIndex} {...comparison} />
       {active && decision && <details className="evidence strategy-evidence">
         <summary>Inspect {selectedVariant?.name} and ask your agent <span aria-hidden="true">+</span></summary>
@@ -195,48 +197,37 @@ function Evidence({ report, variants, skip, comparison }: { report: LabReport; v
   );
 }
 
-function RoundChanges({ round, baseline, reviewedId, funded, baselineFunded }: {
+function RoundChanges({ round, baseline, reviewedId, ledger, baselineLedger }: {
   round: NonNullable<PrivateRounds['round']>; baseline: NonNullable<PrivateRounds['baseline']>; reviewedId?: string;
-  funded?: PrivateRounds['funded']; baselineFunded?: PrivateRounds['baselineFunded'];
+  ledger: NonNullable<PrivateRounds['ledger'] | PrivateRounds['funded']>;
+  baselineLedger: NonNullable<PrivateRounds['ledger'] | PrivateRounds['funded']>;
 }) {
   const sameExecution = JSON.stringify(round.execution) === JSON.stringify(baseline.execution);
   const removed = baseline.variants.filter(prior => !round.variants.some(variant => labVariantRef(variant.draft) === labVariantRef(prior.draft)));
-  const fundingComparable = !!funded && !!baselineFunded;
+  const sameFundingStage = ledger.protocol === baselineLedger.protocol;
+  const funded = ledger.protocol === 'v0cap-funded-round-v2';
   return <div className="round-changes">
     <h4>What changed</h4>
     <p>{baseline.id === reviewedId ? 'Compared with your last reviewed round' : 'Compared with the previous round'} · {localTime(baseline.lockedAt)}</p>
     <p>Recorded tape windows · {baseline.report.windows.length} → {round.report.windows.length}</p>
-    {funded && !baselineFunded && <p>Reconcile funding on the earlier round to compare after-cost results.</p>}
-    {!funded && baselineFunded && <p>Reconcile funding on this round to compare after-cost results.</p>}
+    {!sameFundingStage && <p>Reconcile funding on {funded ? 'the earlier round' : 'this round'} to compare after-cost results.</p>}
     {!sameExecution && <p>Execution settings changed. Order size went from {usd.format(baseline.execution.notionalUsd)} to {usd.format(round.execution.notionalUsd)}.</p>}
     <ul>
       {round.variants.map(variant => {
         const reference = labVariantRef(variant.draft);
         const prior = baseline.variants.find(item => labVariantRef(item.draft) === reference);
-        const previous = baseline.report.series.find(item => labVariantRef(item.draft) === reference);
-        const current = round.report.series.find(item => labVariantRef(item.draft) === reference);
-        const earlierFunded = baselineFunded?.variants.find(item => item.ruleFingerprint === variant.ruleFingerprint);
-        const laterFunded = funded?.variants.find(item => item.ruleFingerprint === variant.ruleFingerprint);
-        const fill = (report: LabReport) => {
-          const totals = summarizeLabExecution(report, reference);
-          return totals.requestedSol ? fillPercent(totals.filledSol / totals.requestedSol) : 'No priced entries';
-        };
-        const pnl = (value: number | null) => value === null ? 'Unavailable' : usd.format(value);
+        const earlier = baselineLedger.variants.find(item => item.ruleFingerprint === variant.ruleFingerprint);
+        const later = ledger.variants.find(item => item.ruleFingerprint === variant.ruleFingerprint);
         return <li key={reference}>
           <strong>{variant.name}</strong>
           {!prior ? <span>Added in this round.</span> : prior.ruleFingerprint !== variant.ruleFingerprint
             ? <span>Rule revised. {describeLabRule(prior.draft)} → {describeLabRule(variant.draft)}</span>
-            : sameExecution && earlierFunded && laterFunded && baselineFunded && funded ? <>
-              <span>Realized after fees and funding {fundedPnl(baselineFunded, earlierFunded)} → {fundedPnl(funded, laterFunded)}</span>
-              <span>Entry filled {fundedEntryFill(earlierFunded)} → {fundedEntryFill(laterFunded)}</span>
-              <span>Entry signals skipped by execution limits {earlierFunded.windows.reduce((sum, window) => sum + window.skippedEntrySignals, 0)} → {laterFunded.windows.reduce((sum, window) => sum + window.skippedEntrySignals, 0)}</span>
-              <span>Ending exposure {formatFundedExposure(baselineFunded, earlierFunded.endingPositionBaseLots)} → {formatFundedExposure(funded, laterFunded.endingPositionBaseLots)}</span>
-              <span>Incomplete exits {earlierFunded.failedExits} → {laterFunded.failedExits}</span>
-            </> : sameExecution && !fundingComparable && !funded && !baselineFunded && previous && current && <>
-              <span>P&amp;L {pnl(previous.netPnlUsd)} → {pnl(current.netPnlUsd)}</span>
-              <span>Entry filled {fill(baseline.report)} → {fill(round.report)}</span>
-              <span>Rule skips in comparable windows {previous.flat} → {current.flat}</span>
-              <span>Windows with leftover exposure {summarizeLabExecution(baseline.report, reference).residualWindows} → {summarizeLabExecution(round.report, reference).residualWindows}</span>
+            : sameExecution && earlier && later && <>
+              {sameFundingStage && <span>Realized after fees{funded && ' and funding'} {fundedPnl(baselineLedger, earlier)} → {fundedPnl(ledger, later)}</span>}
+              <span>Entry filled {fundedEntryFill(earlier)} → {fundedEntryFill(later)}</span>
+              <span>Entry signals skipped by execution limits {earlier.windows.reduce((sum, window) => sum + window.skippedEntrySignals, 0)} → {later.windows.reduce((sum, window) => sum + window.skippedEntrySignals, 0)}</span>
+              <span>Ending exposure {formatFundedExposure(baselineLedger, earlier.endingPositionBaseLots)} → {formatFundedExposure(ledger, later.endingPositionBaseLots)}</span>
+              <span>Incomplete exits {earlier.failedExits} → {later.failedExits}</span>
             </>}
           {prior && prior.name !== variant.name && <span>Previously named {prior.name}.</span>}
         </li>;
@@ -435,6 +426,8 @@ export default function ThesisPanel() {
   const unseen = thesis?.updates.filter(update => update.version > seen) ?? [];
   const trial = thesis?.trial;
   const round = rounds?.round;
+  const ledger = rounds?.funded ?? rounds?.ledger;
+  const baselineLedger = rounds?.baselineFunded ?? rounds?.baselineLedger;
   const showingLatestRound = round?.id === rounds?.latestId;
   const differsFrom = (reference: ThesisTrial | undefined) => !!reference &&
     JSON.stringify(reference.variants.map(({ draft }) => [labVariantRef(draft), labRulePayload(draft, thesis?.market)])) !==
@@ -525,20 +518,22 @@ export default function ThesisPanel() {
             ? <>Entries close at {localTime(trial.endsAt)}. Book capture runs through {localTime(trial.endsAt + trial.execution.holdMs + 2 * trial.execution.latencyMs)}.</>
             : <>A fresh round is recording until {localTime(trial.endsAt)}.</>}</p>}
           {round && round.id === (selectedRound || rounds.latestId) && <>
-            <ForwardRoundSummary round={round} replay={rounds.replayBaseline} notionalUsd={thesis.notionalUsd} />
+            {ledger ? <ForwardRoundSummary round={round} ledger={ledger} replay={rounds.replayBaseline} notionalUsd={thesis.notionalUsd} /> :
+              <p role="status">The run ledger could not be verified for this round.</p>}
             {round.report.market === 'SOL-PERP' && <details key={round.id} className="evidence strategy-evidence"
               onToggle={event => setExecutionRound(event.currentTarget.open ? round.id : undefined)}>
               <summary>Compare single order and sliced execution <span aria-hidden="true">+</span></summary>
               {executionRound === round.id && <ExecutionComparison token={connection.token}
                 url={thesisEndpoint + '/rounds/' + encodeURIComponent(round.id) + '/execution-comparison?commitment=' + round.commitment} />}
             </details>}
-            {rounds.baseline && <details className="evidence strategy-evidence">
+            {rounds.baseline && ledger && baselineLedger && <details className="evidence strategy-evidence">
               <summary>Compare earlier forward rounds <span aria-hidden="true">+</span></summary>
               <RoundChanges round={round} baseline={rounds.baseline} reviewedId={rounds.reviewedId}
-                funded={rounds.funded} baselineFunded={rounds.baselineFunded} />
+                ledger={ledger} baselineLedger={baselineLedger} />
             </details>}
             {differsFrom(round) && <p>Current proposals differ from the frozen rules in this round.</p>}
-            {rounds.funded ? <FundedRoundEvidence key={rounds.funded.evidenceId} evidence={rounds.funded} report={round.report} variants={round.variants} /> : <>
+            {ledger && <FundedRoundEvidence key={rounds.ledger?.evidenceId ?? ledger.evidenceId} evidence={ledger} report={round.report} variants={round.variants} />}
+            {ledger && !rounds.funded && <>
               <p>Arena will reconcile Phoenix funding automatically once the settlement history is available. This round then counts toward Capital Readiness.</p>
               {fundingWait?.roundId === round.id && <p role="status">Earliest reconciliation · {localTime(fundingWait.at)}</p>}
               <button type="button" className="button" disabled={!!busy}
@@ -554,7 +549,8 @@ export default function ThesisPanel() {
                   setThesis(await request(endpoint(thesis.id), connection.token));
                 })}>{busy === 'Reconciling funding…' ? busy : 'Check funding now'}</button>
             </>}
-            <details className="evidence strategy-evidence"><summary>Decision evidence · Locked paper replay <span aria-hidden="true">+</span></summary>
+            <details className="evidence strategy-evidence"><summary>Paired-window research evidence <span aria-hidden="true">+</span></summary>
+              <p className="thesis-note">This comparison starts each window flat. The forward ledger above carries inventory across windows.</p>
               <Evidence key={round.commitment} report={round.report} variants={round.variants} skip={{ ...skipControls, roundId: round.id }}
                 comparison={{ ...comparison, notionalUsd: round.execution.notionalUsd,
                   action: lockAction({ repeatTrialId: round.id }, round.id === trial?.id, round.variants.length) }} />

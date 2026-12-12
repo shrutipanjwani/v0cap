@@ -1,5 +1,5 @@
 import { crossVenueBasisMetric, labRulePayload, labVariantRef, marketBase, summarizeLabExecution } from '@market-reps/arena-contract';
-import type { LabReport, PrivateRounds, Thesis } from '@market-reps/arena-contract';
+import type { FundedRound, FundedRoundVariant, LabReport, PaperRunLedger, PrivateRounds, Thesis } from '@market-reps/arena-contract';
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const amount = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
@@ -27,22 +27,43 @@ function summarize(report: LabReport, reference: string) {
   };
 }
 
-export default function ForwardRoundSummary({ round, replay, notionalUsd }: {
+function summarizeLedger(ledger: PaperRunLedger | FundedRound, row: FundedRoundVariant) {
+  const scale = Number(ledger.baseLotsPerSol);
+  const requested = Number(row.requestedEntryBaseLots);
+  const filled = Number(row.filledEntryBaseLots);
+  const units = marketBase(ledger.market);
+  const windows = row.windows.filter(window => window.startAt < ledger.bookTapeThrough);
+  return {
+    entries: row.pricedEntries,
+    fill: requested ? `${amount.format(filled / scale)} / ${amount.format(requested / scale)} ${units}` : 'No priced entries',
+    remainder: requested ? `${amount.format((requested - filled) / scale)} ${units}` : '–',
+    fillRate: requested ? rate.format(filled / requested) : '–',
+    partials: row.partialEntries,
+    skips: windows.filter(window => window.ruleSkips > 0).length,
+    unscored: windows.filter(window => !window.coveredObservations).length,
+    exposure: filled ? `${amount.format(Number(row.peakLeftoverBaseLots) / scale)} ${units}` : '–',
+    pnl: filled ? money.format(Number(row.realizedNetQuoteLots) / Number(ledger.quoteLotsPerUsd)) : 'No fills',
+  };
+}
+
+export default function ForwardRoundSummary({ round, ledger, replay, notionalUsd }: {
   round: NonNullable<PrivateRounds['round']>;
+  ledger: PaperRunLedger | FundedRound;
   replay: Thesis['replay'];
   notionalUsd: number;
 }) {
   const prior = replay && replay.report.lockedAt <= round.lockedAt && replay.report.tapeId !== round.report.tapeId ? replay : undefined;
+  const closed = ledger.variants[0].closedPositions;
   return <section className="round-changes forward-summary" aria-label="Forward round comparison">
     <h4>{prior ? 'What changed since the replay' : 'What filled in this round'}</h4>
     <p className="thesis-note">{money.format(round.execution.notionalUsd)} per paper entry · {round.execution.bookMaxAgeMs / 1000}s book freshness cutoff</p>
     <dl className="forward-coverage">
       {prior && <div><dt>Prior replay · {date(prior.report.startedAt)}</dt><dd>{marketCoverage(prior.report)}</dd></div>}
-      <div><dt>Fresh round · {date(round.report.startedAt)}</dt><dd>{marketCoverage(round.report)}</dd></div>
+      <div><dt>Forward ledger · {date(round.report.startedAt)}</dt><dd>{closed} baseline {closed === 1 ? 'position' : 'positions'} closed</dd></div>
     </dl>
     {round.report.context.status === 'unavailable' && round.variants.some(variant =>
       variant.draft.conditions?.some(rule => rule.metric === crossVenueBasisMetric)) &&
-      <p className="thesis-note">The CoinGecko snapshot was unavailable for this round. The shared windows could not be scored.</p>}
+      <p className="thesis-note">Rules requiring CoinGecko were blocked by missing data. Phoenix-only rules ran on their own inputs.</p>}
     {prior && round.execution.notionalUsd !== notionalUsd && <p className="thesis-note">The earlier replay used {money.format(notionalUsd)} per entry.</p>}
     <div className="forward-variants">
       {round.variants.map((variant, position) => {
@@ -50,7 +71,7 @@ export default function ForwardRoundSummary({ round, replay, notionalUsd }: {
         const previous = prior?.variants.find(item => labVariantRef(item.draft) === reference);
         const sameRule = previous && JSON.stringify(labRulePayload(previous.draft, round.report.market)) === JSON.stringify(labRulePayload(variant.draft, round.report.market));
         const earlier = previous && prior ? summarize(prior.report, reference) : undefined;
-        const fresh = summarize(round.report, reference);
+        const fresh = summarizeLedger(ledger, ledger.variants[position]);
         const metrics = [
           ['Filled / requested', earlier?.fill, fresh.fill],
           ['Unfilled size', earlier?.remainder, fresh.remainder],
@@ -60,7 +81,7 @@ export default function ForwardRoundSummary({ round, replay, notionalUsd }: {
           ['Windows skipped by a filter', earlier?.skips, fresh.skips],
           ['Unscored windows', earlier?.unscored, fresh.unscored],
           ['Peak leftover exposure', earlier?.exposure, fresh.exposure],
-          ['P&L after modeled fees', earlier?.pnl, fresh.pnl],
+          ['Realized paper P&L', earlier?.pnl, fresh.pnl],
         ];
         return <article key={reference} className="forward-variant">
           <header><strong>v{position} · {variant.name}</strong>{prior && <span>{sameRule ? 'Same rule' : previous ? 'Rule changed' : 'New rule'}</span>}</header>
@@ -73,6 +94,6 @@ export default function ForwardRoundSummary({ round, replay, notionalUsd }: {
         </article>;
       })}
     </div>
-    <p className="thesis-note">Fill totals cover all priced paper entries. P&amp;L uses each tape’s comparable windows and excludes funding.</p>
+    <p className="thesis-note">The forward run carries open positions across windows. {ledger.protocol === 'v0cap-paper-run-v1' ? 'Funding is pending.' : 'Forward P&L includes reconciled funding.'} {prior && 'The prior replay is a window-by-window simulation before funding.'}</p>
   </section>;
 }

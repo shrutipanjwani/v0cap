@@ -1,8 +1,5 @@
-import { createPublicKey, verify } from 'node:crypto';
-import { getBase58Encoder, isAddress } from '@solana/kit';
 import type { DevnetReleaseTerms } from '@market-reps/arena-contract';
-
-const ed25519DerPrefix = Buffer.from('302a300506032b6570032100', 'hex');
+import { verifyWalletMessage } from './devnet-wallet.ts';
 
 export function devnetReleaseMessage(terms: DevnetReleaseTerms) {
   return [
@@ -13,7 +10,5 @@ export function devnetReleaseMessage(terms: DevnetReleaseTerms) {
 }
 
 export function verifyDevnetReleaseApproval(terms: DevnetReleaseTerms, signature: string) {
-  if (Date.now() >= terms.expiresAt || !isAddress(terms.wallet) || !/^[A-Za-z0-9+/]{86}==$/.test(signature)) return false;
-  const publicKey = createPublicKey({ key: Buffer.concat([ed25519DerPrefix, Buffer.from(getBase58Encoder().encode(terms.wallet))]), format: 'der', type: 'spki' });
-  return verify(null, Buffer.from(devnetReleaseMessage(terms)), publicKey, Buffer.from(signature, 'base64'));
+  return Date.now() < terms.expiresAt && verifyWalletMessage(terms.wallet, devnetReleaseMessage(terms), signature);
 }

@@ -13,6 +13,8 @@ import type { PhoenixLiveFillFrame } from '@market-reps/execution/phoenix/tape';
 import { loadPhoenixLiveFills } from '@market-reps/execution/phoenix/tape';
 import { makerPolicy } from '@market-reps/execution/phoenix';
 import { reconcileMakerOrders } from './phoenix-order-reconciliation.ts';
+import { openPilotDispatches, resolvePilotDispatch } from './pilot-dispatch.ts';
+import type { PilotDispatch, PilotDispatchState } from './pilot-dispatch.ts';
 import { nextMakerPilotQuotes, recordPilotCancelRequest, recordPilotObservation, recordPilotPlacement, recordPilotRejection } from './pilot-order-journal.ts';
 import { createPilotVenue, getPilotBook, pilotLimits, verifyPilotApproval } from './phoenix-pilot-venue.ts';
 import type { PilotIntent } from './phoenix-pilot-venue.ts';
@@ -26,6 +28,7 @@ type Approval = Wire & { id: string; kind: 'place' | 'cancel'; expiresAt: number
 type Draft = { approval: Approval; startAt: number; lastValidSlot: string; rules: Rules; intents: PilotIntent[]; capture: string };
 type Placement = Draft & { signature: Signature; submittedAt: number; entry: MarketEntry };
 type Cancellation = { signature: Signature; submittedAt: number; orderSequenceNumbers: string[] };
+type ApprovedCancellation = Cancellation & { approval: Approval };
 type Report = ReturnType<typeof reconcileMakerOrders>;
 type TraderFrame = Venue['traderEvents'] extends (signal: AbortSignal) => AsyncIterable<infer Frame> ? Frame : never;
 
@@ -53,6 +56,7 @@ async function serve(venue: Venue) {
   const journalPath = join(root, 'account-events.ndjson');
   await mkdir(root, { recursive: true, mode: 0o700 });
   const orders = openOrderJournal(join(root, 'order-journal.sqlite'), 'SOL-PERP');
+  const outbox = openPilotDispatches(join(root, 'approved-dispatches.sqlite'));
   const writeOnce = (path: string, value: unknown) => writeFile(path, document(value), { flag: 'wx', mode: 0o600, flush: true });
   async function readSaved<T>(path: string): Promise<T | undefined> {
     try { return JSON.parse(await readFile(path, 'utf8')) as T; }
@@ -60,8 +64,12 @@ async function serve(venue: Venue) {
   }
   const journal = (event: unknown) => appendFileSync(journalPath, document(event), { mode: 0o600, flush: true });
 
-  let placement = await readSaved<Placement>(placementPath);
-  let cancelled = await readSaved<Cancellation>(cancellationPath);
+  let placementDispatch = outbox.get<Placement>('place');
+  let cancellationDispatch = outbox.get<ApprovedCancellation>('cancel');
+  let placement = placementDispatch?.data ?? await readSaved<Placement>(placementPath);
+  let cancelled = cancellationDispatch?.data ?? await readSaved<Cancellation>(cancellationPath);
+  let placementDelivery: PilotDispatchState | undefined;
+  let cancellationDelivery: PilotDispatchState | undefined;
   if (placement) recordPilotPlacement(orders, placement.intents);
   if (cancelled) recordPilotCancelRequest(orders, cancelled);
   let prepared: Draft | undefined;
@@ -84,7 +92,7 @@ async function serve(venue: Venue) {
       return reply.code(403).send({ error: 'Open the pilot from the local v0cap wallet page.' });
     }
   });
-  app.addHook('onClose', async () => { stop.abort(); await monitor; orders.close(); });
+  app.addHook('onClose', async () => { stop.abort(); await monitor; orders.close(); outbox.close(); });
 
   function startTape() {
     if (stream?.active && Date.now() - stream.startedAt <= pilotLimits.maxApprovalMs) return stream;
@@ -153,12 +161,59 @@ async function serve(venue: Venue) {
   });
   const observedEvents = new Set<string>(priorJournal.trim().split('\n').filter(Boolean).map(line => JSON.parse(line).id).filter(Boolean));
 
+  async function checkPlacement(draft: Draft, resume: boolean) {
+    if (resume && !stream?.active) startTape();
+    const lastFrame = stream?.frames.at(-1);
+    const feedState = stream?.frames.filter(frame => frame.kind === 'ready' || frame.kind === 'gap').at(-1);
+    if (!stream?.active || !stream.traderReady || feedState?.kind !== 'ready' || !lastFrame ||
+      Date.now() - lastFrame.receivedAt > makerPolicy.feedMaxIdleMs) {
+      throw new Error('Wait for both Phoenix data streams before submitting the pilot.');
+    }
+    await venue.reviewAccount();
+    const slot = await venue.slot();
+    const entry = await getPilotBook();
+    if (Date.now() >= draft.approval.expiresAt || BigInt(draft.lastValidSlot) <= slot + 10n ||
+      BigInt(entry.book.slot) + 8n < slot || BigInt(entry.book.slot) > slot + 15n) throw new Error('Pilot quote expired during final checks.');
+    if (draft.intents.some(row => row.side === 'buy' ?
+      BigInt(row.limitPriceQuoteLotsPerSol) >= BigInt(Math.round(entry.book.asks[0][0] * 1e6)) :
+      BigInt(row.limitPriceQuoteLotsPerSol) <= BigInt(Math.round(entry.book.bids[0][0] * 1e6)))) {
+      throw new Error('The quote would cross the current book. Prepare two fresh post-only prices.');
+    }
+    return entry;
+  }
+
+  const sending = new Map<'place' | 'cancel', ReturnType<typeof resolvePilotDispatch>>();
+  function deliver<T extends { approval: Approval }>(dispatch: PilotDispatch<T>, check: () => Promise<MarketEntry | void>) {
+    const kind = dispatch.data.approval.kind;
+    const current = sending.get(kind);
+    if (current) return current;
+    const pending = resolvePilotDispatch(dispatch, venue, async saved => {
+      const { approval } = saved.data;
+      if (stop.signal.aborted || saved.expiresAt !== approval.expiresAt || saved.lastValidBlockHeight !== approval.lastValidBlockHeight ||
+        await verifyPilotApproval(approval, saved.signed) !== saved.signature) {
+        throw new Error('The saved pilot approval could not be verified.');
+      }
+      const entry = await check();
+      stop.signal.throwIfAborted();
+      if (entry) return entry.receivedAt + makerPolicy.bookMaxAgeMs;
+    }).then(result => {
+      if (kind === 'place') placementDelivery = result.state;
+      else cancellationDelivery = result.state;
+      return result;
+    }).finally(() => sending.delete(kind));
+    sending.set(kind, pending);
+    return pending;
+  }
+
   async function observe(placed: Placement) {
     const deadline = Math.max(Date.now() + 15_000, placed.submittedAt + pilotLimits.observationMs);
     while (!stop.signal.aborted && Date.now() < deadline) {
       try {
+        const activePlacement = placementDispatch;
+        const activeCancellation = cancellationDispatch;
         const [signatureStatus, cancellationStatus] = await Promise.all([
-          venue.status(placed.signature), cancelled && venue.status(cancelled.signature),
+          activePlacement ? deliver(activePlacement, () => checkPlacement(placed, true)).then(result => result.observation) : venue.status(placed.signature),
+          activeCancellation ? deliver(activeCancellation, venue.verifyNetwork).then(result => result.observation) : cancelled && venue.status(cancelled.signature),
         ]);
         if (signatureStatus) {
           const current = { slot: String(signatureStatus.slot), finalized: signatureStatus.confirmationStatus === 'finalized',
@@ -172,10 +227,16 @@ async function serve(venue: Venue) {
           if (document(cancelStatus ?? null) !== document(current)) journal({ kind: 'cancel-transaction-status', at: Date.now(), ...current });
           cancelStatus = current;
         }
-        if (cancelled && cancelStatus?.failed && cancelStatus.finalized) recordPilotRejection(orders, Date.now(), cancelled);
+        if (cancelled && (cancelStatus?.failed && cancelStatus.finalized || cancellationDelivery === 'blockhash-expired')) {
+          recordPilotRejection(orders, Date.now(), cancelled);
+        }
         if (placementStatus?.failed && placementStatus.finalized) {
           recordPilotRejection(orders, Date.now());
           detail = 'Placement failed onchain. No pilot orders rested.';
+          return;
+        }
+        if (!signatureStatus && placementDelivery === 'blockhash-expired') {
+          detail = 'The placement blockhash expired with no observed transaction. Check the wallet and Phoenix before starting another pilot.';
           return;
         }
         if (placementStatus && !placementStatus.failed) {
@@ -194,7 +255,7 @@ async function serve(venue: Venue) {
           recordEvents(placed, report.orders, at);
           observation = { at, report, issues: imported.history.issues };
           const complete = report.orders.every(row => row.observed.status === 'cancelled' || row.observed.status === 'filled');
-          if (complete && placementStatus.finalized && (!cancelled || cancelStatus?.finalized)) {
+          if (complete && placementStatus.finalized && (!cancelled || cancelStatus?.finalized || cancellationDelivery === 'blockhash-expired')) {
             const net = BigInt(report.summary.matchedFillInventoryChangeBaseLots ?? '0');
             const cap = BigInt(pilotLimits.maxInventoryBaseLots);
           if (net !== orders.position || net < -cap || net > cap) throw new Error('Matched maker fills disagree with the durable order position or exceed the pilot cap.');
@@ -242,9 +303,10 @@ async function serve(venue: Venue) {
     calibration = savedResult.calibration;
     settled = true;
     detail = 'Both orders reconciled. Check the ending SOL-PERP inventory.';
-  } else if (placement) startMonitor(placement);
+  }
 
   app.get('/api/maker-pilot', async () => ({ wallet: venue.wallet, trader: venue.trader, limits: pilotLimits, placementStatus, cancelStatus,
+    placementDelivery, cancellationDelivery,
     placementSignature: placement?.signature, cancelSignature: cancelled?.signature, lastValidSlot: placement?.lastValidSlot,
     prepared: prepared && { intents: prepared.intents, lastValidSlot: prepared.lastValidSlot }, observation, calibration, settled, detail,
     orderJournal: orders.snapshot(),
@@ -302,51 +364,40 @@ async function serve(venue: Venue) {
         (placement && (settled || cancelled))) throw new Error('This review expired or was already submitted.');
     const { approval } = target;
     const signature = await verifyPilotApproval(approval, request.body.signed);
-    if (approval.kind === 'place') {
-      const lastFrame = stream?.frames.at(-1);
-      const feedState = stream?.frames.filter(frame => frame.kind === 'ready' || frame.kind === 'gap').at(-1);
-      if (!prepared || placement || !stream?.active || !stream.traderReady || feedState?.kind !== 'ready' || !lastFrame ||
-          Date.now() - lastFrame.receivedAt > makerPolicy.feedMaxIdleMs) {
-        throw new Error('Wait for both Phoenix data streams before submitting the pilot.');
+    const envelope = { signature, signed: request.body.signed, expiresAt: approval.expiresAt, lastValidBlockHeight: approval.lastValidBlockHeight };
+    try {
+      if (approval.kind === 'place') {
+        if (!prepared || placement) throw new Error('Placement is unavailable.');
+        const entry = await checkPlacement(prepared, false);
+        const data = { ...prepared, signature, entry, submittedAt: Date.now() };
+        const dispatch = { ...envelope, data };
+        outbox.stage('place', dispatch);
+        placement = data;
+        placementDispatch = dispatch;
+        recordPilotPlacement(orders, data.intents);
+        journal({ kind: 'placement-approved', at: data.submittedAt, signature, clientOrderIds: data.intents.map(row => row.clientOrderId) });
+        const result = await deliver(dispatch, () => checkPlacement(data, false));
+        return { signature, submitted: result.state === 'rpc-accepted' || result.state === 'observed', delivery: result.state };
       }
-      await venue.reviewAccount();
-      const slot = await venue.slot();
-      const entry = await getPilotBook();
-      if (Date.now() >= approval.expiresAt || BigInt(prepared.lastValidSlot) <= slot + 10n ||
-          BigInt(entry.book.slot) + 8n < slot || BigInt(entry.book.slot) > slot + 15n) throw new Error('Pilot quote expired during final checks.');
-      if (prepared.intents.some(row => row.side === 'buy' ?
-        BigInt(row.limitPriceQuoteLotsPerSol) >= BigInt(Math.round(entry.book.asks[0][0] * 1e6)) :
-        BigInt(row.limitPriceQuoteLotsPerSol) <= BigInt(Math.round(entry.book.bids[0][0] * 1e6)))) {
-        throw new Error('The quote would cross the current book. Prepare two fresh post-only prices.');
-      }
-      const submitted = { ...prepared, signature, entry, submittedAt: Date.now() };
-      await writeOnce(placementPath, submitted);
-      placement = submitted;
-      recordPilotPlacement(orders, submitted.intents);
-      journal({ kind: 'submitted', at: submitted.submittedAt, signature, clientOrderIds: submitted.intents.map(row => row.clientOrderId) });
-    } else {
       if (!cancelDraft || cancelled || !placement) throw new Error('Cancellation is unavailable.');
       await venue.verifyNetwork();
       if (Date.now() >= approval.expiresAt) throw new Error('Prepare a fresh cancellation.');
-      const submitted = { signature, submittedAt: Date.now(), orderSequenceNumbers: cancelDraft.sequences };
-      await writeOnce(cancellationPath, submitted);
-      cancelled = submitted;
-      recordPilotCancelRequest(orders, submitted);
-      journal({ kind: 'cancel-requested', at: submitted.submittedAt, ...submitted });
-    }
-    try {
-      const result = await venue.broadcast(request.body.signed);
-      if (result !== signature) throw new Error('Solana RPC returned a different signature.');
-      return { signature, submitted: true };
-    } catch {
-      detail = 'RPC did not confirm broadcast. Checking the exact signature without sending it again.';
-      return { signature, submitted: false };
+      const data = { approval, signature, submittedAt: Date.now(), orderSequenceNumbers: cancelDraft.sequences };
+      const dispatch = { ...envelope, data };
+      outbox.stage('cancel', dispatch);
+      cancelled = data;
+      cancellationDispatch = dispatch;
+      recordPilotCancelRequest(orders, data);
+      journal({ kind: 'cancel-requested', at: data.submittedAt, signature, orderSequenceNumbers: data.orderSequenceNumbers });
+      const result = await deliver(dispatch, venue.verifyNetwork);
+      return { signature, submitted: result.state === 'rpc-accepted' || result.state === 'observed', delivery: result.state };
     } finally {
-      if (placement) startMonitor(placement);
+      if (placement && !settled) startMonitor(placement);
     }
   })(request, reply));
 
   await app.listen({ host: '127.0.0.1', port: 8081 });
+  if (placement && !settled) startMonitor(placement);
   process.once('SIGINT', () => void app.close());
   process.once('SIGTERM', () => void app.close());
   console.log('Phoenix pilot ready at http://127.0.0.1:8081 for ' + venue.wallet);

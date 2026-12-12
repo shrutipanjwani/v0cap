@@ -26,7 +26,7 @@ async function read<T>(endpoint: string, token: string, signal: AbortSignal): Pr
   return response.json() as Promise<T>;
 }
 
-const sharedCheckIds = new Set(['funding-verified', 'sessions', 'session-span', 'paired-windows', 'shared-coverage']);
+const sharedCheckIds = new Set(['funding-verified', 'sessions', 'session-span']);
 
 export default function CapitalReadinessPanel({ endpoint, token, version, live, changedRules, trialCommitment, paperOnly }: {
   endpoint: string; token: string; version: number; live: boolean; changedRules: boolean; trialCommitment?: string; paperOnly: boolean;
@@ -36,7 +36,7 @@ export default function CapitalReadinessPanel({ endpoint, token, version, live, 
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
   const [ringError, setRingError] = useState('');
-  const settlement = readiness?.devnetSettlement ?? ring?.settlement;
+  const settlement = readiness?.devnetSettlement;
   const checks = readiness?.variants[0]?.checks ?? [];
   const shared = checks.filter(check => sharedCheckIds.has(check.id) && !check.passed);
 
@@ -104,6 +104,7 @@ export default function CapitalReadinessPanel({ endpoint, token, version, live, 
             <time dateTime={new Date(session.lockedAt).toISOString()}>{new Date(session.lockedAt).toLocaleString()}</time>
             {' · '}{session.comparableWindows}/{session.windows} comparable windows<br />
             Lock <code>{session.commitment}</code><br />Tape <code>{session.tapeId}</code>
+            {session.runLedgerId && <><br />Run ledger <code>{session.runLedgerId}</code></>}
             {session.fundedEvidenceId && <><br />Funding evidence <code>{session.fundedEvidenceId}</code></>}
           </li>)}</ul>
         </details>}
@@ -127,7 +128,7 @@ export default function CapitalReadinessPanel({ endpoint, token, version, live, 
             <p><a href={`https://explorer.solana.com/tx/${settlement.deposit.signature}?cluster=devnet`} target="_blank" rel="noreferrer">Finalized deposit ↗</a>
               {' · '}<a href={`https://explorer.solana.com/tx/${settlement.withdrawal.signature}?cluster=devnet`} target="_blank" rel="noreferrer">Finalized withdrawal ↗</a></p>
             <p>Test wallet shielded balance · {settlement.shieldedAfterDepositLamports / 1_000_000_000} SOL after deposit · {settlement.shieldedAfterWithdrawLamports / 1_000_000_000} SOL after withdrawal</p>
-          </> : 'Awaiting finalized settlement receipt.'}</li>
+          </> : readiness?.boundDevnetWallet ? 'Awaiting finalized settlement for this wallet.' : 'Verify your wallet to view its settlement receipt.'}</li>
           <li><strong>Review conditional release to Phoenix.</strong>
             <DevnetCollateralReview key={trialCommitment + ':' + readiness?.evidenceId} endpoint={endpoint} token={token} readiness={readiness} trialCommitment={trialCommitment} />
           </li>

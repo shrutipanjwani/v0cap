@@ -25,7 +25,7 @@ export type LabDraft = { kind: LabKind; threshold: number; variantId?: string; c
 export type LabDecision = { kind: LabKind; variantId?: string; result: 'closed' | 'flat' | 'unscored'; reason: string; netPnlUsd: number | null; feesUsd: number; entry: StrategyFill | null; exit: StrategyFill | null; remainingExposureSol?: number;
   conditionEvidence?: { observedAt: number; conditions: (LabCondition & { observed: number; passed: boolean })[] } };
 export type LabReport = {
-  protocol: 'strategy-lab-replay-v1';
+  protocol: 'strategy-lab-replay-v1' | 'strategy-lab-replay-v2';
   tapeId: string;
   commitment: string;
   lockedAt: number;
@@ -66,6 +66,7 @@ export type FundedOrder = {
   notionalQuoteLots: string;
   slot: number | null;
   bookAgeMs: number | null;
+  realizedAfterFeesQuoteLots?: string;
   exitMiss?: { reason: 'outside-tape' | 'book-gap' | 'stale-book' | 'no-book' | 'missing-midpoint' | 'no-liquidity-within-cap' | 'insufficient-depth';
     stage: 'pricing' | 'arrival'; at: number; remainingBaseLots: string; lastBookAgeMs?: number; limitUsd?: number };
 };
@@ -74,6 +75,7 @@ export type FundedRoundWindow = {
   startAt: number;
   endAt: number;
   coveredObservations: number;
+  unavailableObservations?: number;
   ruleSkips: number;
   blockedCondition?: LabDecision['conditionEvidence'];
   skippedEntrySignals: number;
@@ -109,7 +111,8 @@ export type FundedRoundVariant = {
 };
 
 export type FundedRound = {
-  protocol: 'v0cap-funded-round-v1';
+  protocol: 'v0cap-funded-round-v1' | 'v0cap-funded-round-v2';
+  runLedgerId?: string;
   market?: ArenaMarket;
   evidenceId: string;
   trialCommitment: string;
@@ -120,6 +123,12 @@ export type FundedRound = {
   quoteLotsPerUsd: string;
   baseLotsPerSol: string;
   variants: FundedRoundVariant[];
+};
+
+export type PaperRunLedger = Omit<FundedRound, 'protocol' | 'fundingSourceSha256' | 'runLedgerId'> & {
+  protocol: 'v0cap-paper-run-v1';
+  captureStartedAt: number;
+  windowMs: number;
 };
 
 export type ThesisTrial = {
@@ -168,6 +177,8 @@ export type PrivateRounds = {
   round?: ThesisTrial & { execution: NonNullable<ThesisTrial['execution']>; report: LabReport };
   funded?: FundedRound;
   baselineFunded?: FundedRound;
+  ledger?: PaperRunLedger;
+  baselineLedger?: PaperRunLedger;
   baseline?: PrivateRounds['round'];
   replayBaseline?: Thesis['replay'];
   campaignReview?: PaperCampaignReview;
@@ -233,7 +244,7 @@ export type ReadinessCheck = {
   passed: boolean;
 };
 export type CapitalReadiness = {
-  policy: 'forward-capital-v1' | 'forward-capital-v2';
+  policy: 'forward-capital-v1' | 'forward-capital-v2' | 'forward-capital-v3';
   evidenceId: string;
   trialId: string | null;
   notionalUsd: number;
@@ -241,9 +252,10 @@ export type CapitalReadiness = {
   windows: number;
   comparableWindows: number;
   awaitingFunding?: number;
-  sessions: { lockedAt: number; commitment: string; tapeId: string; comparableWindows: number; windows: number; fundedEvidenceId?: string }[];
+  sessions: { lockedAt: number; commitment: string; tapeId: string; comparableWindows: number; windows: number; fundedEvidenceId?: string; runLedgerId?: string }[];
   variants: { name: string; kind: LabKind; ruleFingerprint: string; status: 'building-evidence' | 'paper-qualified'; checks: ReadinessCheck[] }[];
   fundingBlockers: string[];
+  boundDevnetWallet?: string;
   devnetSettlement?: DevnetSettlementReceipt;
 };
 export type PrivacyRingsStatus = {

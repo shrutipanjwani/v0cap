@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { capturePhoenixFunding } from './phoenix-funding-tape.ts';
-import { reconcileFundedRound } from './funded-round.ts';
+import { rebuildPaperRun, reconcilePaperRunLedger } from './paper-run-ledger.ts';
 import { runSealedReplay, sealReplay } from './replay-seal.ts';
 import { openTheses } from './thesis-store.ts';
 
@@ -28,11 +28,16 @@ try {
     const record = store.get(thesisId);
     const round = record && store.completedTrials(record.thesis).find(trial => trial.id === roundId);
     if (!record || !round) throw new Error('The completed thesis round is unavailable.');
-    const result = await reconcileFundedRound(join(directory, 'tapes', round.id), round, await readFile(path(fundingFile), 'utf8'));
+    let ledger = store.paperRun(thesisId, round);
+    if (!ledger) {
+      ledger = await rebuildPaperRun(join(directory, 'tapes', round.id), round);
+      store.savePaperRun(thesisId, round, ledger);
+    }
+    const result = await reconcilePaperRunLedger(round, ledger, await readFile(path(fundingFile), 'utf8'));
     const latest = store.get(thesisId);
     if (!latest) throw new Error('The thesis no longer exists.');
-    if (store.saveFundedRound(thesisId, round, result)) {
-      store.update(latest, 'Phoenix funding reconciled against every variant in the locked round.');
+    if (store.saveRunFunding(thesisId, round, ledger, result)) {
+      store.change(thesisId, () => 'Phoenix funding reconciled against the saved paper run ledger.');
     }
     console.log(JSON.stringify({ trialId: round.id, evidenceId: result.evidence.evidenceId, variants: result.evidence.variants.length }));
   } else if (command === 'seal' && args.length === 4) {

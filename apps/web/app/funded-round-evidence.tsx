@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { labMetrics, marketBase } from '@market-reps/arena-contract';
-import type { FundedOrder, FundedRound, FundedRoundVariant, LabReport, ThesisTrial } from '@market-reps/arena-contract';
+import type { FundedOrder, FundedRound, FundedRoundVariant, LabReport, PaperRunLedger, ThesisTrial } from '@market-reps/arena-contract';
 import { labSeriesColor, ReplayCurve } from './strategy-lab-chart';
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -21,7 +21,7 @@ const missLabels: Record<NonNullable<FundedOrder['exitMiss']>['reason'], string>
   'insufficient-depth': 'Bid depth inside the locked price cap ran out before the exit finished.',
 };
 
-export function fundedPnl(round: FundedRound, row: FundedRoundVariant) {
+export function fundedPnl(round: FundedRound | PaperRunLedger, row: FundedRoundVariant) {
   return Number(row.filledEntryBaseLots) ? dollars.format(unitValue(row.realizedNetQuoteLots, round.quoteLotsPerUsd)) : 'No fills';
 }
 
@@ -31,12 +31,12 @@ export function fundedEntryFill(row: FundedRoundVariant) {
     : 'No priced entries';
 }
 
-export function formatFundedExposure(round: FundedRound, lots: string) {
+export function formatFundedExposure(round: FundedRound | PaperRunLedger, lots: string) {
   return quantity.format(unitValue(lots, round.baseLotsPerSol)) + ' ' + marketBase(round.market);
 }
 
 export default function FundedRoundEvidence({ evidence, report, variants }: {
-  evidence: FundedRound;
+  evidence: FundedRound | PaperRunLedger;
   report: LabReport;
   variants: ThesisTrial['variants'];
 }) {
@@ -44,6 +44,8 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
   const [index, setIndex] = useState(0);
   const active = evidence.variants[selected];
   const baseline = evidence.variants[0];
+  const funded = evidence.protocol !== 'v0cap-paper-run-v1';
+  const runLedgerId = funded ? evidence.runLedgerId : evidence.evidenceId;
   const visibleWindows = baseline.windows.flatMap((item, position) =>
     item.startAt <= evidence.bookTapeThrough || evidence.variants.some(row => row.windows[position].orders.length || row.windows[position].funding.length)
       ? [position] : []);
@@ -56,9 +58,9 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
     color: labSeriesColor(report, position), values: visibleWindows.map(point => unitValue(row.windows[point].realizedNetQuoteLots, evidence.quoteLotsPerUsd)) }));
 
   return <div className="thesis-result">
-    <div className="lab-meta"><strong>Phoenix funding reconciled</strong><span>{bookWindows} complete book {bookWindows === 1 ? 'window' : 'windows'} · 1s cutoff</span></div>
+    <div className="lab-meta"><strong>{funded ? 'Phoenix funding reconciled' : 'Paper run ledger'}</strong><span>{bookWindows} complete book {bookWindows === 1 ? 'window' : 'windows'} · 1s cutoff</span></div>
     {report.entryCutoffAt !== undefined && <p>Entries stop at {time(report.entryCutoffAt)}. Phoenix book recorded through {time(evidence.bookTapeThrough)} for scheduled exits.</p>}
-    <p className="thesis-note">Realized paper P&amp;L includes modeled taker fees and recorded Phoenix funding. Open inventory is shown in {marketBase(report.market)} and has no mark-to-market valuation.</p>
+    <p className="thesis-note">Realized paper P&amp;L includes modeled taker fees{funded ? ' and recorded Phoenix funding' : '. Funding is pending'}. Open inventory is shown in {marketBase(report.market)}.</p>
     <div className="thesis-series">
       {evidence.variants.map((row, position) => {
         const traded = Number(row.filledEntryBaseLots) > 0;
@@ -68,10 +70,11 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
           <strong>{variants[position].name}{position === 0 ? ' · Baseline' : ''}</strong>
           <span>{fundedPnl(evidence, row)}</span>
           {position > 0 && traded && Number(baseline.filledEntryBaseLots) > 0 && <small>{usd(String(vsBaseline))} vs baseline</small>}
-          <small>{row.closedPositions} fully closed · {traded ? usd(row.realizedDrawdownQuoteLots) + ' realized drawdown' : row.entryAttempts ? 'No executable fills' : 'Stayed flat'}</small>
+          <small>{row.closedPositions} fully closed · {traded ? usd(row.realizedDrawdownQuoteLots) + ' realized drawdown' : row.entryAttempts ? 'No executable fills' :
+            row.windows.some(window => window.coveredObservations > 0) ? 'Stayed flat' : 'Required data unavailable'}</small>
           <span className="thesis-fill-metric">{fundedEntryFill(row)}{row.pricedEntries > 0 && ' entry fill'}</span>
           {row.pricedEntries > 0 && <small>{baseUnits(row.filledEntryBaseLots)} of {baseUnits(row.requestedEntryBaseLots)} requested · {row.partialEntries} partial</small>}
-          <small>{funding(row.fundingPaidQuoteLots)} funding paid · {funding(row.fundingReceivedQuoteLots)} received</small>
+          {funded && <small>{funding(row.fundingPaidQuoteLots)} funding paid · {funding(row.fundingReceivedQuoteLots)} received</small>}
           {traded && <small className={row.endingPositionBaseLots !== '0' ? 'thesis-exposure' : undefined}>
             {baseUnits(row.endingPositionBaseLots)} left open · {row.failedExits} incomplete {row.failedExits === 1 ? 'exit' : 'exits'}
           </small>}
@@ -79,7 +82,7 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
       })}
     </div>
     <ReplayCurve series={curve} windows={visibleWindows.length} visible={true} selected={active.reference} endLabel="Last event window"
-      index={index} onIndex={setIndex} label="Realized paper P&L after fees and Phoenix funding" />
+      index={index} onIndex={setIndex} label={funded ? 'Realized paper P&L after fees and Phoenix funding' : 'Realized paper P&L after fees'} />
     <label className="thesis-field">Inspect accounting window
       <select value={index} onChange={event => setIndex(Number(event.target.value))}>
         {visibleWindows.map((point, position) => {
@@ -92,7 +95,8 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
       <strong>{variants[selected].name} · {usd(window.realizedNetQuoteLots)} realized to date</strong>
       <p>Position {baseUnits(window.openingPositionBaseLots)} → {baseUnits(window.closingPositionBaseLots)}</p>
       {window.coveredObservations > 0 ? <p>{window.ruleSkips} base triggers rejected by added rules · {window.skippedEntrySignals} entry signals skipped by position or window limits</p>
-        : <p>{window.startAt > evidence.bookTapeThrough ? 'This window carries settlement evidence.' : 'No shared decision observations in this window.'}</p>}
+        : <p>{window.startAt > evidence.bookTapeThrough ? 'This window carries settlement evidence.' : 'This rule had no usable observations in this window.'}</p>}
+      {!!window.unavailableObservations && <p>{window.unavailableObservations} observations missing data required by this rule.</p>}
       {window.coveredObservations > 0 && !window.orders.length && !window.skippedEntrySignals && !window.ruleSkips &&
         <p>No entry met the frozen rule in this window.</p>}
       {window.blockedCondition && <ul aria-label="First blocked trigger">
@@ -117,11 +121,11 @@ export default function FundedRoundEvidence({ evidence, report, variants }: {
       </div>)}
     </div>}
     <details className="evidence strategy-evidence">
-      <summary>Funding and replay evidence <span aria-hidden="true">+</span></summary>
+      <summary>Run ledger evidence <span aria-hidden="true">+</span></summary>
       <div className="thesis-rules">
         <p>Captured book through {time(evidence.bookTapeThrough)} · Accounting through {time(evidence.accountedThrough)}</p>
-        <p>Evidence <code>{evidence.evidenceId}</code></p>
-        <p>Funding source <code>{evidence.fundingSourceSha256}</code></p>
+        <p>Run ledger <code>{runLedgerId}</code></p>
+        {funded && <p>Funding evidence <code>{evidence.evidenceId}</code><br />Funding source <code>{evidence.fundingSourceSha256}</code></p>}
         <p>Frozen rule <code>{active.ruleFingerprint}</code></p>
         <p>Ledger SHA-256<br /> Decisions <code>{active.decisionLedgerSha256}</code><br /> Fills <code>{active.fillLedgerSha256}</code><br /> Funding <code>{active.fundingLedgerSha256}</code></p>
       </div>

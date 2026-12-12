@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { labVariantRef, summarizeLabExecution } from '@market-reps/arena-contract';
-import type { FundedRound, PaperCampaign, PaperCampaignLock, PaperCampaignReview, ThesisTrial } from '@market-reps/arena-contract';
+import type { FundedRound, PaperCampaign, PaperCampaignLock, PaperCampaignReview, PaperRunLedger, ThesisTrial } from '@market-reps/arena-contract';
 import type { FastifyBaseLogger } from 'fastify';
 import type { openTheses } from './thesis-store.ts';
 
@@ -32,21 +31,20 @@ export function finishCampaignRun(campaign: PaperCampaign | undefined, trial: Th
   if (campaign.status === 'active' && campaign.runs.length === campaign.lock.roundLimit) campaign.status = 'complete';
 }
 
-export function reviewPaperCampaign(campaign: PaperCampaign, trials: ThesisTrial[], fundingFor: (trial: ThesisTrial) => FundedRound | undefined): PaperCampaignReview {
+export function reviewPaperCampaign(campaign: PaperCampaign, trials: ThesisTrial[], fundingFor: (trial: ThesisTrial) => FundedRound | undefined,
+  paperFor: (trial: ThesisTrial) => PaperRunLedger | undefined): PaperCampaignReview {
   return { id: campaign.lock.id, nextRunAt: nextCampaignRunAt(campaign), rounds: campaign.runs.flatMap(run => {
     const trial = trials.find(item => item.id === run.id);
     if (!trial?.report) return [];
-    const report = trial.report;
     const funding = fundingFor(trial);
+    const ledger = funding ?? paperFor(trial);
+    if (!ledger) return [];
     const variants = campaign.lock.variants.map(variant => {
-      const reference = labVariantRef(variant.draft);
-      const book = summarizeLabExecution(report, reference);
-      const row = funding?.variants.find(item => item.ruleFingerprint === variant.ruleFingerprint);
-      const ruleSkipWindows = report.windows.filter(window => window.decisions.some(decision => labVariantRef(decision) === reference &&
-        decision.result === 'flat' && decision.conditionEvidence?.conditions.some(rule => !rule.passed))).length;
+      const row = ledger.variants.find(item => item.ruleFingerprint === variant.ruleFingerprint);
+      const ruleSkipWindows = row?.windows.filter(window => window.ruleSkips > 0).length ?? 0;
       return { ruleSkipWindows,
-        filled: funding && row ? Number(row.filledEntryBaseLots) / Number(funding.baseLotsPerSol) : book.filledSol,
-        requested: funding && row ? Number(row.requestedEntryBaseLots) / Number(funding.baseLotsPerSol) : book.requestedSol,
+        filled: row ? Number(row.filledEntryBaseLots) / Number(ledger.baseLotsPerSol) : 0,
+        requested: row ? Number(row.requestedEntryBaseLots) / Number(ledger.baseLotsPerSol) : 0,
         realizedAfterFundingUsd: funding && row && Number(row.filledEntryBaseLots) > 0
           ? Number(row.realizedNetQuoteLots) / Number(funding.quoteLotsPerUsd) : null };
     });

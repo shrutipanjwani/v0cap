@@ -28,7 +28,7 @@ type FileIdentity = { bytes: number; sha256: string };
 type FrozenRound = Omit<ThesisTrial, 'report' | 'error'> & { execution: NonNullable<ThesisTrial['execution']> };
 type ReplayManifest = {
   protocol: typeof protocol | typeof fundedProtocol;
-  evaluator: 'strategy-lab-replay-v1';
+  evaluator: 'strategy-lab-replay-v1' | 'strategy-lab-replay-v2';
   market: ArenaMarket;
   engine: Awaited<ReturnType<typeof identifyEngine>>;
   inputs: Record<string, FileIdentity>;
@@ -147,7 +147,7 @@ export async function runSealedReplay(bundle: string, expectedSha256: string, de
   const manifest = JSON.parse(raw.toString('utf8')) as ReplayManifest;
   const inputs = manifest.inputs && Object.keys(manifest.inputs);
   const funded = manifest.protocol === fundedProtocol;
-  if ((!funded && manifest.protocol !== protocol) || manifest.evaluator !== 'strategy-lab-replay-v1' || !arenaMarkets.includes(manifest.market) ||
+  if ((!funded && manifest.protocol !== protocol) || !['strategy-lab-replay-v1', 'strategy-lab-replay-v2'].includes(manifest.evaluator) || !arenaMarkets.includes(manifest.market) ||
       !inputs || !requiredInputs.every(name => inputs.includes(name)) ||
       inputs.includes(fundingHistory) !== funded || manifest.fundingPolicy !== (funded ? fundingReplayPolicy : undefined) ||
       inputs.some(name => !requiredInputs.some(required => required === name) && name !== liveFills && name !== fundingHistory && name !== phoenixBasisFile && name !== orderedMarket)) {
@@ -172,10 +172,10 @@ export async function runSealedReplay(bundle: string, expectedSha256: string, de
     const report = replay.evaluate(drafts, lock.commitment, lock.lockedAt, funded ? undefined : (windowStartedAt, family, leg, match) => {
       if (family !== reference || match.filledBaseLots === 0n) return;
       fills.push(encodeSimulatedFill(windowStartedAt, leg, match));
-    });
+    }, undefined, manifest.evaluator === 'strategy-lab-replay-v2');
     const archivedReportSha256 = sha256(document(report));
     if (archivedReportSha256 !== manifest.archivedReportSha256) throw new Error('Replay did not reproduce the archived paired report.');
-    const continuous = funded ? runFundedReplay(replay.continuous(drafts, reference), lock.execution,
+    const continuous = funded ? runFundedReplay(replay.continuous(drafts, reference, manifest.evaluator === 'strategy-lab-replay-v2'), lock.execution,
       parsePhoenixFunding(await readFile(join(snapshot, fundingHistory), 'utf8'), rules.baseLotsDecimals, marketBase(manifest.market))) : undefined;
     const decisions = continuous?.decisions ?? report.windows.map(window => {
       const decision = window.decisions.find(row => labVariantRef(row) === reference);

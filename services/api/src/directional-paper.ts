@@ -148,7 +148,12 @@ try {
   if (mode === 'shadow' && args.length === 3) {
     const [archive, seconds, folder] = args;
     const trial = JSON.parse(await readFile(archive, 'utf8')) as ThesisTrial;
-    const lock = lockDirectionalShadow(trial, Date.now(), Number(seconds) * 1_000);
+    const now = Date.now();
+    if (trial.status === 'recording' && (now < trial.lockedAt || now >= trial.endsAt)) {
+      throw new Error('The new paper round must be inside its locked capture window.');
+    }
+    const startedAt = trial.status === 'recording' ? trial.lockedAt : now;
+    const lock = lockDirectionalShadow(trial, startedAt, Number(seconds) * 1_000);
     await createDirectory(folder, lock);
     result = await finish(folder, lock, false);
   } else if (mode === 'replay' && args.length === 2) {

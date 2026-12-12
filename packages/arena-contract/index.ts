@@ -7,7 +7,7 @@ export type { ExecutionStudy, ExecutionStudyResult } from './execution-replay.ts
 export type { DecisionBook, DecisionTrace, PairedDecision, PairedSide, RecordedRound, SignalReading, UnpricedDecisionOrder } from './recorded-round.ts';
 export { researchStarters, marketResearchStarters } from './research-starters.ts';
 export type { CapitalReadiness, DevnetSettlementLeg, DevnetSettlementReceipt, LabDecision, LabDraft, LabKind, LabReport, PrivacyRingsStatus, PrivateRounds, ReadinessCheck, Thesis, ThesisVariant, ThesisTrial } from './strategy-lab.ts';
-export type { FundedOrder, FundedRound, FundedRoundVariant, FundedRoundWindow } from './strategy-lab.ts';
+export type { FundedOrder, FundedRound, FundedRoundVariant, FundedRoundWindow, PaperRunLedger } from './strategy-lab.ts';
 export type { PaperCampaign, PaperCampaignLock, PaperCampaignReview } from './strategy-lab.ts';
 export type { SelectedSkip, SkipSelection } from './strategy-lab.ts';
 export type { DevnetReleaseReview, DevnetReleaseTerms, PhoenixDevnetDestination } from './strategy-lab.ts';
