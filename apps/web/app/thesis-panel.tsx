@@ -10,10 +10,12 @@ import ForwardRoundSummary from './forward-round-summary';
 import FundedRoundEvidence, { formatFundedExposure, fundedEntryFill, fundedPnl } from './funded-round-evidence';
 import PaperCampaignPanel from './paper-campaign';
 import type { CampaignSetup } from './paper-campaign';
+import MarketLotPreview from './market-lot-preview';
 import ResearchStart, { MarketPicker } from './research-start';
 import SavedPairedDecision from './saved-paired-decision';
 import StrategyLabChart, { labSeriesColor } from './strategy-lab-chart';
 import './research-start.css';
+import { requestArena } from './arena-api';
 import { connectionKey } from './thesis-access';
 
 type Connection = { id: string; token: string; seen: number };
@@ -32,14 +34,11 @@ const agentPrompt = 'Read my saved Phoenix thesis and the Phoenix metric catalog
 const skipPrompt = 'Why did this entry skip? Use my selected Arena evidence.';
 
 async function request<T>(path: string, token?: string, body?: unknown, signal?: AbortSignal, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
-  const response = await fetch(path, {
+  return requestArena<T>(path, {
     method,
     headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body), signal,
   });
-  const json = await response.json();
-  if (!response.ok) throw Object.assign(new Error(json.error || 'v0cap could not complete the request.'), { retryAt: json.retryAt });
-  return json as T;
 }
 
 async function readEvents(response: Response, onVersion: (version: number) => Promise<void>) {
@@ -126,6 +125,7 @@ function Evidence({ report, variants, skip, comparison }: { report: LabReport; v
     const first = report.windows.findIndex(({ decisions }) => decisions.length >= 2 && decisionsDiverge(decisions[0], decisions[1]));
     return first >= 0 ? first : Math.max(0, report.windows.findIndex(window => window.comparable));
   });
+  const [inspectDecision, setInspectDecision] = useState(false);
   const active = report.windows[index];
   const decision = active?.decisions.find(row => labVariantRef(row) === selected);
   const selectedVariant = variants.find(variant => labVariantRef(variant.draft) === selected);
@@ -133,10 +133,14 @@ function Evidence({ report, variants, skip, comparison }: { report: LabReport; v
   const independent = report.protocol === 'strategy-lab-replay-v2';
   const showSeries = independent ? report.series.some(series => series.netPnlUsd !== null) : report.comparableWindows > 0;
 
+  const allClosed = report.series.length > 0 && report.series.every(series => series.closed > 0 && series.netPnlUsd !== null);
+  const headline = allClosed && report.series.every(series => series.netPnlUsd! < 0) ? 'Every strategy lost money on closed trades.'
+    : report.series.every(series => series.closed === 0) ? 'No strategy closed a trade in this replay.' : 'Realized paper results';
+
   return (
     <div className="thesis-result">
-      <div className="lab-meta"><strong>{report.comparableWindows} of {report.windows.length} windows comparable</strong><span>1s book cutoff · Phoenix {report.market}</span></div>
-      <p className="thesis-note">{independent ? 'Each rule uses its own available inputs.' : 'P&L and trade counts use comparable windows.'} P&amp;L includes modeled taker fees and excludes funding.</p>
+      <div className="lab-meta"><strong>{headline}</strong><span>1s book cutoff · Phoenix {report.market}</span></div>
+      <p className="thesis-note">{report.comparableWindows} of {report.windows.length} windows comparable · After taker fees, before funding.</p>
       <div className="thesis-series">
         {report.series.map((series, position) => {
           const { draft } = series;
@@ -149,15 +153,17 @@ function Evidence({ report, variants, skip, comparison }: { report: LabReport; v
             <span>{series.netPnlUsd === null ? independent ? 'No scored P&L' : 'No paired P&L' : series.closed === 0 ? 'No closed trades' : usd.format(series.netPnlUsd)}</span>
             {series.netPnlUsd !== null && <small>{series.closed} closed · {series.flat} stayed flat{series.closed === 0 || series.drawdownUsd === null ? '' : ` · ${usd.format(series.drawdownUsd)} realized drawdown`}</small>}
             <span className="thesis-fill-metric">{ratio === null ? 'No priced entries' : `${fillPercent(ratio)} of entry size filled`}</span>
-            {ratio !== null && <small>{qty.format(fills.filledSol)} / {qty.format(fills.requestedSol)} {marketBase(report.market)}{ratio < 1 && ` · ${fillPercent(1 - ratio)} unfilled at the price cap`}</small>}
-            {ratio !== null && <small>{fills.partialEntries} partial {fills.partialEntries === 1 ? 'entry' : 'entries'} · {fills.noLiquidityEntries} zero fills</small>}
-            {fills.filledSol > 0 && <small className={fills.residualWindows ? 'thesis-exposure' : undefined}>Peak leftover exposure · {qty.format(fills.maxResidualSol)} {marketBase(report.market)}{fills.residualWindows > 0 ? ` · ${fills.residualWindows} ${fills.residualWindows === 1 ? 'window' : 'windows'}` : ''}</small>}
+            {fills.maxResidualSol > 0 && <small className="thesis-exposure">Peak open after exit · {qty.format(fills.maxResidualSol)} {marketBase(report.market)}</small>}
           </button>;
         })}
       </div>
-      <p className="thesis-note">Fill rates use all entries with fresh book evidence. Leftover exposure measures the simulated position still open after its scheduled exit.</p>
+
       {showSeries && <StrategyLabChart report={report} selected={selected} index={index} onIndex={setIndex} />}
-      <SavedPairedDecision report={report} variants={variants} roundId={skip.roundId} index={index} selectWindow={setIndex} {...comparison} />
+      <details className="evidence strategy-evidence" onToggle={event => setInspectDecision(event.currentTarget.open)}>
+        <summary>Inspect this decision</summary>
+        {inspectDecision && <SavedPairedDecision report={report} variants={variants} roundId={skip.roundId} index={index} selectWindow={setIndex} endpoint={comparison.endpoint} token={comparison.token} notionalUsd={comparison.notionalUsd} />}
+      </details>
+      {comparison.action && <div className="lab-actions">{comparison.action}</div>}
       {active && decision && <details className="evidence strategy-evidence">
         <summary>Inspect {selectedVariant?.name} and ask your agent <span aria-hidden="true">+</span></summary>
         <div className="thesis-window">
@@ -240,6 +246,7 @@ function RoundChanges({ round, baseline, reviewedId, ledger, baselineLedger }: {
 export default function ThesisPanel() {
   const [market, setMarket] = useState<ArenaMarket>('SOL-PERP');
   const [catalog, setCatalog] = useState<{ markets: ArenaInstrument[]; stale: boolean }>();
+  const [workspaceError, setWorkspaceError] = useState('');
   const [catalogError, setCatalogError] = useState('');
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -259,8 +266,10 @@ export default function ThesisPanel() {
   const [live, setLive] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [view, setView] = useState<'results' | 'rules' | 'capital'>();
   const [duration, setDuration] = useState(180);
   const [agent, setAgent] = useState<{ token: string; expiresAt: number }>();
+  const [agentFirst, setAgentFirst] = useState(false);
   const [agentClient, setAgentClient] = useState<'claude' | 'codex'>('claude');
   const [pinnedSkip, setPinnedSkip] = useState<PinnedSkip>();
   const [linkedSkip, setLinkedSkip] = useState<SelectedSkip>();
@@ -275,6 +284,7 @@ export default function ThesisPanel() {
   useEffect(() => {
     try {
       const query = new URL(window.location.href).searchParams;
+      if (query.get('start') === 'agent') { setAgentFirst(true); setView('rules'); }
       const selected = query.has('skip') || query.has('market') ? query.get('market') : localStorage.getItem(activeMarketKey);
       const active = isArenaMarket(selected) ? selected : 'SOL-PERP';
       setMarket(active);
@@ -320,11 +330,14 @@ export default function ThesisPanel() {
     request<PinnedSkip>(endpoint(id) + '/selected-evidence', token, undefined, signal)
       .then(value => { if (!signal.aborted) setPinnedSkip(current => current ?? value); })
       .catch(() => {});
+    setWorkspaceError('');
     let version = 0;
     let retry: ReturnType<typeof setTimeout>;
     async function follow() {
       try {
         const current = await request<Thesis>(endpoint(id), token, undefined, signal);
+        if (signal.aborted) return;
+        setWorkspaceError('');
         version = current.version;
         setThesis(value => !value || current.version >= value.version ? current : value);
         const response = await fetch(endpoint(id) + '/events', { headers: { Authorization: 'Bearer ' + token }, signal });
@@ -337,7 +350,7 @@ export default function ThesisPanel() {
           setThesis(value => !value || next.version >= value.version ? next : value);
         });
       } catch (cause) {
-        if (!signal.aborted && !version) setError(cause instanceof Error ? cause.message : 'Thesis unavailable.');
+        if (!signal.aborted && !version) setWorkspaceError(cause instanceof Error ? cause.message : 'Thesis unavailable.');
       }
       if (!signal.aborted) {
         setLive(false);
@@ -346,7 +359,7 @@ export default function ThesisPanel() {
     }
     void follow();
     return () => { controller.abort(); clearTimeout(retry); };
-  }, [connection]);
+  }, [connection, attempt]);
 
   const thesisVersion = thesis?.version;
   useEffect(() => {
@@ -453,12 +466,15 @@ export default function ThesisPanel() {
   if (!connection || !thesis) return <section className="research-start" id="saved-thesis" aria-label="Strategy research">
     {error && <p role="alert" className="research-error">{error}</p>}
     {linkedSkipStatus && <p role="status">{linkedSkipStatus}</p>}
-    {catalogStatus}
-    {loaded && !connection ? <ResearchStart key={market} instruments={instruments} busy={busy} start={startResearch} market={market} changeMarket={changeMarket} /> : <p role="status">Loading your workspace…</p>}
+    {workspaceError && <p role="alert" className="research-error">{workspaceError} <button type="button" onClick={() => setAttempt(n => n + 1)}>Retry</button></p>}
+    {(!workspaceError || workspaceError !== catalogError) && catalogStatus}
+    {loaded && !connection ? <ResearchStart key={market} agentFirst={agentFirst} instruments={instruments} busy={busy} start={startResearch} market={market} changeMarket={changeMarket} /> : !workspaceError && <p role="status">Loading your workspace…</p>}
   </section>;
 
   const thesisEndpoint = endpoint(thesis.id);
   const campaignActive = thesis.campaign?.status === 'active';
+  const hasResults = !!(thesis.replay || trial || round);
+  const activeView = hasResults ? view ?? 'results' : 'rules';
   const updateCampaign = (setup: CampaignSetup | { campaignId: string }) => {
     const stopping = 'campaignId' in setup;
     void act(stopping ? 'Stopping campaign…' : 'Locking campaign…', async () => {
@@ -471,6 +487,7 @@ export default function ThesisPanel() {
     void act('Locking…', async () => {
       const updated = await request<Thesis>(thesisEndpoint + '/forward', connection.token,
         { durationSeconds: duration, reviewedVersion: thesis.version, ...source });
+      setView('results');
       setThesis(current => current && current.version > updated.version ? current : updated);
     });
   const replayMatches = thesis.replay && JSON.stringify(thesis.replay.variants) === JSON.stringify(thesis.variants);
@@ -488,8 +505,13 @@ export default function ThesisPanel() {
         <div><h2 id="thesis-title">{thesis.title}</h2>
           <p>{thesis.market ?? 'SOL-PERP'} · {usd.format(thesis.notionalUsd)} per paper entry</p></div>
         <div className="thesis-market-switch"><MarketPicker instruments={instruments} market={market} changeMarket={changeMarket} disabled={!!busy} />
-          <span role="status">{live ? 'Receiving updates' : 'Connecting…'}</span></div>
+          <span role="status">{campaignActive ? 'Campaign active' : live ? 'Paper workspace' : 'Connecting…'}</span></div>
       </header>
+      {hasResults && <nav className="workspace-views" aria-label="Thesis views">
+        <button type="button" aria-pressed={activeView === 'results'} onClick={() => setView('results')}>Results</button>
+        <button type="button" aria-pressed={activeView === 'rules'} onClick={() => setView('rules')}>Strategy rules</button>
+        {trial && <button type="button" aria-pressed={activeView === 'capital'} onClick={() => setView('capital')}>Capital readiness</button>}
+      </nav>}
       {catalogStatus}
       {error && <p role="alert" className="thesis-error">{error}</p>}
       {linkedSkipStatus && <p role="status">{linkedSkipStatus}</p>}
@@ -510,13 +532,7 @@ export default function ThesisPanel() {
             })}>Clear agent context</button>
           </div>
         </aside>}
-        <PaperCampaignPanel campaign={thesis.campaign} review={rounds?.campaignReview} latestTrial={trial} variants={thesis.variants}
-          market={thesis.market ?? 'SOL-PERP'} notionalUsd={thesis.notionalUsd} busy={!!busy}
-          start={updateCampaign} stop={campaignId => updateCampaign({ campaignId })} openRound={id => {
-            setSelectedRound(id);
-            document.getElementById('private-rounds-title')?.scrollIntoView({ block: 'start' });
-          }} />
-        {(trial || round || roundError) && <section className="thesis-progress private-rounds" aria-labelledby="private-rounds-title">
+        {activeView === 'results' && (trial || round || roundError) && <section className="thesis-progress private-rounds" aria-labelledby="private-rounds-title">
           <div className="capital-header">
             <div><h3 id="private-rounds-title">Forward paper round</h3>
               {round && <p>{usd.format(round.execution.notionalUsd)} per entry · {round.variants.length} locked variants · One Phoenix tape · 1s book cutoff</p>}</div>
@@ -537,7 +553,7 @@ export default function ThesisPanel() {
             ? <>Entries close at {localTime(trial.endsAt)}. Book capture runs through {localTime(trial.endsAt + trial.execution.holdMs + 2 * trial.execution.latencyMs)}.</>
             : <>A fresh round is recording until {localTime(trial.endsAt)}.</>}</p>}
           {round && round.id === (selectedRound || rounds.latestId) && <>
-            {ledger ? <ForwardRoundSummary round={round} ledger={ledger} replay={rounds.replayBaseline} notionalUsd={thesis.notionalUsd} /> :
+            {ledger ? <details className="evidence strategy-evidence"><summary>Compare replay and forward metrics</summary><ForwardRoundSummary round={round} ledger={ledger} replay={rounds.replayBaseline} notionalUsd={thesis.notionalUsd} /></details> :
               <p role="status">The run ledger could not be verified for this round.</p>}
             {round.report.market === 'SOL-PERP' && <details key={round.id} className="evidence strategy-evidence"
               onToggle={event => setExecutionRound(event.currentTarget.open ? round.id : undefined)}>
@@ -576,14 +592,15 @@ export default function ThesisPanel() {
             </details>
           </>}
         </section>}
-        {!!trial && <CapitalReadinessPanel endpoint={endpoint(thesis.id)} token={connection.token} version={thesis.version} live={live}
+        {activeView === 'capital' && <MarketLotPreview key={market} market={market} />}
+        {activeView === 'capital' && !!trial && <CapitalReadinessPanel endpoint={endpoint(thesis.id)} token={connection.token} version={thesis.version} live={live}
           changedRules={differsFrom(trial)} trialCommitment={trial.commitment} paperOnly={(thesis.market ?? 'SOL-PERP') !== 'SOL-PERP'} />}
-        {thesis.replay && <details className="evidence strategy-evidence" open={!trial}>
+        {activeView === 'results' && thesis.replay && <details className="evidence strategy-evidence" open={!trial}>
           <summary>Recorded replay <span aria-hidden="true">+</span></summary>
           <Evidence key={thesis.replay.report.commitment} report={thesis.replay.report} variants={thesis.replay.variants} skip={skipControls}
             comparison={{ ...comparison, action: lockAction({ reviewedReplayCommitment: thesis.replay.report.commitment }, !!replayMatches, thesis.replay.variants.length) }} />
         </details>}
-        {(thesis.replay || trial) && <details className="thesis-activity">
+        {activeView === 'results' && (thesis.replay || trial) && <details className="thesis-activity">
           <summary>Workspace activity{unseen.length ? ` · ${unseen.length} new` : ''}</summary>
           <div className="lab-detail"><h3>Thesis activity since your last review</h3>
             <button type="button" className="review-link" disabled={!unseen.length} onClick={markSeen}>Mark reviewed</button></div>
@@ -591,6 +608,7 @@ export default function ThesisPanel() {
             : <p>No new activity.</p>}
           {unseen.length > 6 && <details><summary>{unseen.length - 6} earlier updates</summary><ul>{[...unseen].reverse().slice(6).map(update => <li key={update.version}>{update.message}</li>)}</ul></details>}
         </details>}
+        {activeView === 'rules' && <>
         <div className="lab-detail">
           <h3>{thesis.variants.length ? 'Strategy rules' : 'Draft rules with your agent'} {thesis.variants.length > 0 && <span className="thesis-number">{thesis.variants.length}/5</span>}</h3>
           <button type="button" className="review-link" disabled={!!busy} onClick={() => void act('Connecting…', async () => {
@@ -648,6 +666,7 @@ export default function ThesisPanel() {
           {thesis.variants.length >= 2 && <>
             <button type="button" className="button" disabled={!!busy || !(instrument?.sharedReplay || rounds?.history.length || trial?.status === 'complete')} onClick={() => void act('Replaying…', async () => {
               await request(endpoint(thesis.id) + '/replay', connection.token, {});
+              setView('results');
               setThesis(await request(endpoint(thesis.id), connection.token));
             })}>Replay recorded tape</button>
             <label className="thesis-field thesis-duration">Capture duration<select value={duration} onChange={event => setDuration(Number(event.target.value))}>
@@ -670,6 +689,16 @@ export default function ThesisPanel() {
           </div>
           <LockedRules trial={trial} />
         </div>}
+        <details className="evidence strategy-evidence"><summary>{campaignActive ? 'Manage active paper campaign' : 'Schedule repeated paper rounds'}</summary>
+        <PaperCampaignPanel campaign={thesis.campaign} review={rounds?.campaignReview} latestTrial={trial} variants={thesis.variants}
+          market={thesis.market ?? 'SOL-PERP'} notionalUsd={thesis.notionalUsd} busy={!!busy}
+          start={updateCampaign} stop={campaignId => updateCampaign({ campaignId })} openRound={id => {
+            setView('results');
+            setSelectedRound(id);
+
+          }} />
+        </details>
+        </>}
       </>
     </section>
   );

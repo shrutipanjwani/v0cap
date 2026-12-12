@@ -1,3 +1,4 @@
+import { PilotCheckFailed } from './pilot-dispatch.ts';
 import {
   address, appendTransactionMessageInstructions, compileTransaction, createSolanaRpc, createTransactionMessage,
   getAddressEncoder, getBase58Decoder, getBase64EncodedWireTransaction, setTransactionMessageFeePayer,
@@ -54,39 +55,39 @@ export async function createPilotVenue(wallet: string) {
       rpc.getBalance(authority, { commitment: 'confirmed' }).send(options()),
     ]);
     if (!onchain.value || onchain.value.owner !== PHOENIX_PROGRAM_ADDRESS || onchain.value.executable) {
-      throw new Error('This wallet needs an existing Phoenix mainnet cross-margin account.');
+      throw new PilotCheckFailed('This wallet needs an existing Phoenix mainnet cross-margin account.');
     }
     const decoded = decodeTrader(Buffer.from(onchain.value.data[0], 'base64'));
     if (decoded.key !== trader || decoded.authority !== authority || decoded.positionAuthority !== authority ||
         decoded.traderPdaIndex !== 0 || decoded.traderSubaccountIndex !== 0) {
-      throw new Error('The pilot needs the original wallet authority on its own Phoenix cross-margin account.');
+      throw new PilotCheckFailed('The pilot needs the original wallet authority on its own Phoenix cross-margin account.');
     }
     if (decoded.numMarketsWithSplines !== 0 ||
-        decoded.occupiedConditionalOrderIndices.length !== 0) throw new Error('Pilot account must start flat with no splines or conditional orders.');
+        decoded.occupiedConditionalOrderIndices.length !== 0) throw new PilotCheckFailed('Pilot account must start flat with no splines or conditional orders.');
     const snapshot = await phoenix.api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 });
     const cross = snapshot.snapshot.subaccounts.find(row => row.subaccountIndex === 0);
     if (!cross || snapshot.authority !== authority || snapshot.traderPdaIndex !== 0 ||
-        BigInt(snapshot.slot) < minimumSlot || BigInt(snapshot.slot) + 10n < onchain.context.slot) throw new Error('The Phoenix account snapshot is unavailable or stale.');
+        BigInt(snapshot.slot) < minimumSlot || BigInt(snapshot.slot) + 10n < onchain.context.slot) throw new PilotCheckFailed('The Phoenix account snapshot is unavailable or stale.');
     const positions = cross.positions.filter(row => BigInt(row.basePositionLots) !== 0n);
     const actualPosition = positions.reduce((sum, row) => sum + BigInt(row.basePositionLots), 0n);
     if (positions.length > 1 || positions.some(row => row.symbol !== 'SOL' && row.symbol !== 'SOL-PERP') || actualPosition !== expectedPosition) {
-      throw new Error('The Phoenix account position disagrees with the pilot journal.');
+      throw new PilotCheckFailed('The Phoenix account position disagrees with the pilot journal.');
     }
     if (snapshot.snapshot.capabilities.state === 'cold') {
       const inventory = decoded.positions.entries.filter(({ value }) => value.baseLotPosition !== 0n);
       if (expectedPosition === 0n ? inventory.length !== 0 : inventory.length !== 1 ||
           inventory[0].value.baseLotPosition !== expectedPosition || Number(inventory[0].key) !== (await readRules()).assetId) {
-        throw new Error('The onchain Phoenix inventory disagrees with the pilot journal.');
+        throw new PilotCheckFailed('The onchain Phoenix inventory disagrees with the pilot journal.');
       }
     }
     if (cross.orders.some(row => row.orders.some(order => BigInt(order.sizeRemainingLots) > 0n)) ||
         cross.triggers.length || cross.splines.length) {
-      throw new Error('Pilot account must start flat with zero working orders or triggers.');
+      throw new PilotCheckFailed('Pilot account must start flat with zero working orders or triggers.');
     }
     if (requiredFees === 3n && decoded.state.quoteLotCollateral <= 0n && !decoded.spotCollaterals.some(asset => asset.balance > 0n)) {
-      throw new Error('Deposit collateral into this wallet’s Phoenix cross-margin account before preparing quotes.');
+      throw new PilotCheckFailed('Deposit collateral into this wallet’s Phoenix cross-margin account before preparing quotes.');
     }
-    if (balance.value < BigInt(pilotLimits.maxNetworkFeeLamports) * requiredFees) throw new Error('Wallet needs sufficient SOL for the remaining pilot network fees.');
+    if (balance.value < BigInt(pilotLimits.maxNetworkFeeLamports) * requiredFees) throw new PilotCheckFailed('Wallet needs sufficient SOL for the remaining pilot network fees.');
     return { trader, accountSlot: Number(snapshot.slot), positionBaseLots: String(actualPosition), makerMultiplier: snapshot.snapshot.makerFeeOverrideMultiplier,
       takerMultiplier: snapshot.snapshot.takerFeeOverrideMultiplier, quoteCollateralLots: String(decoded.state.quoteLotCollateral) };
   }
@@ -123,8 +124,8 @@ export async function createPilotVenue(wallet: string) {
     return { transaction, signerPublicKey, networkFeeLamports: String(fee), lastValidBlockHeight: String(lifetime.lastValidBlockHeight) };
   }
 
-  async function place(intents: PilotIntent[], tick: bigint, lastValidSlot: bigint) {
-    const packets = pilotOrderPackets(intents, tick, lastValidSlot);
+  async function place(intents: PilotIntent[], rules: Awaited<ReturnType<typeof readRules>>, lastValidSlot: bigint) {
+    const packets = pilotOrderPackets(intents, rules, lastValidSlot);
     return prepare(await Promise.all(packets.map(orderPacket => phoenix.ixs.buildPlacePostOnlyOrder({ ...buildArgs, orderPacket }))));
   }
 

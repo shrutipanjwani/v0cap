@@ -15,6 +15,10 @@ export const researchStarters: { id: string; label: string; question: string; va
     }],
   },
   {
+    id: 'range-breakout', label: 'Range breakout', question: 'Does clearing the prior 8-second high improve SOL entries?',
+    variants: [momentum, { name: 'Range breakout', draft: { kind: 'breakout', threshold: 0.5 } }],
+  },
+  {
     id: 'taker-flow', label: 'Taker flow', question: 'Does aggressive buying improve SOL momentum entries?',
     variants: [momentum, { name: 'Momentum + taker flow', draft: { kind: 'momentum-flow', threshold: 60 } }],
   },

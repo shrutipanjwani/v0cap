@@ -20,7 +20,10 @@ export type DecisionBook = {
   bids: BookLevel[];
 };
 
+type BreakoutRange = { from: number; until: number; highUsd: number | null; midpointUsd: number | null };
+
 export type DecisionTrace = {
+  range?: BreakoutRange;
   at: number;
   book: DecisionBook;
   signals: SignalReading[];
@@ -57,7 +60,7 @@ export type PairedSide = {
   signals: SignalReading[];
   signalPass: boolean | null;
   orders: NonNullable<DecisionTrace['order']>[];
-  decisionSignal?: { at: number; readings: SignalReading[] };
+  decisionSignal?: { at: number; readings: SignalReading[]; range?: BreakoutRange };
   unpricedOrders?: UnpricedDecisionOrder[];
 };
 
@@ -101,6 +104,7 @@ export type SignalTrace = {
     kind: string;
     bookSequence: number | null;
     sampledAt: number | null;
+    range?: BreakoutRange;
     before: (number | null)[];
     after: (number | null)[];
     passed: boolean | null;

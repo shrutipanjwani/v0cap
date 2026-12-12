@@ -5,6 +5,7 @@ import { document } from '@market-reps/execution';
 
 type Kind = 'place' | 'cancel' | `close:${number}`;
 export type PilotDispatchState = 'observed' | 'rpc-accepted' | 'awaiting-rpc' | 'approval-expired' | 'blockhash-expired' | 'risk-blocked';
+export class PilotCheckFailed extends Error {}
 export type PilotDispatch<T> = { signature: Signature; signed: string; lastValidBlockHeight: string; expiresAt: number; data: T };
 type Observation = { slot: bigint; confirmationStatus: 'processed' | 'confirmed' | 'finalized' | null; err: unknown };
 
@@ -34,7 +35,7 @@ export async function resolvePilotDispatch<T>(dispatch: PilotDispatch<T>, transp
   status(signature: Signature): Promise<Observation | null | undefined>;
   blockHeight(): Promise<bigint>;
   broadcast(signed: string): Promise<Signature>;
-}, check: (dispatch: PilotDispatch<T>) => Promise<number | void>): Promise<{ state: PilotDispatchState; observation?: Observation }> {
+}, check: (dispatch: PilotDispatch<T>) => Promise<number | void>): Promise<{ state: PilotDispatchState; observation?: Observation; reason?: string }> {
   try {
     const observation = await transport.status(dispatch.signature);
     if (observation) return { state: 'observed', observation };
@@ -43,10 +44,12 @@ export async function resolvePilotDispatch<T>(dispatch: PilotDispatch<T>, transp
     if (Date.now() >= dispatch.expiresAt) return { state: 'approval-expired' };
     let freshThrough: number | void;
     try { freshThrough = await check(dispatch); }
-    catch { return { state: 'risk-blocked' }; }
+    catch (error) { return { state: 'risk-blocked', reason: error instanceof PilotCheckFailed ? error.message : 'The final venue check was unavailable.' }; }
     if (await transport.blockHeight() > heightLimit) return { state: 'blockhash-expired' };
     if (Date.now() >= dispatch.expiresAt) return { state: 'approval-expired' };
-    if (freshThrough !== undefined && Date.now() > freshThrough) return { state: 'risk-blocked' };
+    if (freshThrough !== undefined && Date.now() > freshThrough) {
+      return { state: 'risk-blocked', reason: 'The book passed its freshness cutoff during the final RPC check.' };
+    }
 
     const signature = await transport.broadcast(dispatch.signed);
     return { state: signature === dispatch.signature ? 'rpc-accepted' : 'awaiting-rpc' };

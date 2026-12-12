@@ -7,12 +7,12 @@ import type { CrossVenuePerpContext, ThesisTrial } from '@market-reps/arena-cont
 import { labVariantRef } from '@market-reps/arena-contract';
 import { createOrderedLoop, document, ndjson, sha256, startDirectionalLoop } from '@market-reps/execution';
 import type { DirectionalEvent, DirectionalIntent, DirectionalLeg, DirectionalProposal, OrderJournal } from '@market-reps/execution';
-import { entryDepthPercent, phoenixMetric, bidDepthNodeId, cappedPrice, compilePhoenixSignalGraph, fillDisplayedDepth, midpoint, midpointNodeId, parseBookSnapshot, visibleDepth } from '@market-reps/execution/phoenix';
+import { entryDepthPercent, phoenixMetric, bidDepthNodeId, cappedPrice, compilePhoenixSignalGraph, fillDisplayedDepth, midpoint, midpointNodeId, priorWindowBooks, parseBookSnapshot, visibleDepth } from '@market-reps/execution/phoenix';
 import type { PhoenixSignalGraph } from '@market-reps/execution/phoenix';
 import type { BookSnapshot } from '@market-reps/execution/phoenix/tape';
 import { hasVerifiedForwardLock } from './capital-readiness.ts';
 import { createPerpForwardLock, exitTailMs } from './forward-protocol.ts';
-import { buildLabSignalGraph } from './lab-signal-graph.ts';
+import { buildPhoenixStrategyGraph } from '@market-reps/execution/phoenix';
 
 const legacyProtocol = 'v0cap-phoenix-directional-paper-v1';
 const graphProtocol = 'v0cap-phoenix-directional-paper-v2';
@@ -33,10 +33,10 @@ function directionalLock(source: Source, startedAt: number, durationMs: number, 
   if ((status !== 'complete' && !freshLock) || !hasVerifiedForwardLock(frozen) || !execution?.marketRules || !execution.market ||
       !Number.isSafeInteger(startedAt) || startedAt < lockedAt || !Number.isSafeInteger(durationMs) || durationMs < 60_000 || durationMs > 900_000 ||
       (protocol !== legacyProtocol && protocol !== graphProtocol)) {
-    throw new Error('Use a frozen Phoenix momentum or momentum with bid-depth lock and a 60–900 second paper capture.');
+    throw new Error('Use a frozen Phoenix strategy lock and a 60–900 second paper capture.');
   }
-  const signalGraph = buildLabSignalGraph(variants.map(variant => variant.draft));
-  if (!signalGraph) throw new Error('Select a frozen momentum graph for directional paper capture.');
+  const signalGraph = buildPhoenixStrategyGraph(variants.map(variant => variant.draft));
+  if (!signalGraph) throw new Error('Select a frozen strategy graph for directional paper capture.');
   const cutoffAt = startedAt + durationMs;
   const clock = { sourceJson: JSON.stringify(frozen), startedAt, cutoffAt, throughAt: cutoffAt + exitTailMs(execution) };
   return protocol === legacyProtocol ? { protocol, ...clock } :
@@ -52,7 +52,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
   if (document(lock) !== document(directionalLock(source, lock.startedAt, lock.cutoffAt - lock.startedAt, lock.protocol))) {
     throw new Error('The directional shadow lock changed.');
   }
-  const graphSpec = lock.protocol === graphProtocol ? lock.signalGraph : buildLabSignalGraph(source.variants.map(variant => variant.draft))!;
+  const graphSpec = lock.protocol === graphProtocol ? lock.signalGraph : buildPhoenixStrategyGraph(source.variants.map(variant => variant.draft))!;
   const graph = compilePhoenixSignalGraph(graphSpec);
   const execution = source.execution!;
   const rules = execution.marketRules!;
@@ -62,7 +62,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
   const tick = BigInt(rules.tickSize) * scale;
   const feeRate = BigInt(feeRateToMicro(rules.takerFee));
   const frames: { at: number; book?: BookSnapshot }[] = [];
-  const decisions: { at: number; windowAt: number; reference: string; momentumBps: number; bidDepthSharePct?: number; action: string }[] = [];
+  const decisions: { at: number; windowAt: number; reference: string; momentumBps?: number; bidDepthSharePct?: number; action: string }[] = [];
   const signals: ({ at: number; slot: number } & ReturnType<typeof graph.evaluate>)[] = [];
   const intents: (DirectionalIntent & { reference: string })[] = [];
   const accounts: (Extract<DirectionalEvent, { kind: 'account' }> & { reference: string; at: number; leg: DirectionalLeg;
@@ -177,17 +177,17 @@ export function startDirectionalShadow(lock: DirectionalShadowLock, journalFor?:
       at, prior, entryDepth: () => entryDepthPercent(execution, event.book, rules), context,
       basis: () => basisAt(basisFrames, at),
       flow: ago => phoenixLiveFlowAt(flowFrames, at, ago),
-    }));
+    }), ago => priorWindowBooks(frames, at, ago, row => row.at, row => row.book));
     if (lock.protocol === graphProtocol) signals.push({ at, slot: event.book.slot, ...observed });
     const momentum = observed.values[midpointNodeId(4_000)];
     const bidDepth = observed.values[bidDepthNodeId];
-    if (typeof momentum !== 'number' || (graphSpec.version === 'v0cap-phoenix-signal-graph-v1' && observed.outputs.some(rule => rule.passes === null))) return;
+    if ((graphSpec.version !== 'v0cap-phoenix-signal-graph-v3' && typeof momentum !== 'number') || (graphSpec.version === 'v0cap-phoenix-signal-graph-v1' && observed.outputs.some(rule => rule.passes === null))) return;
     const windowAt = firstSignalAt + Math.floor((at - firstSignalAt) / windowMs) * windowMs;
     observed.outputs.forEach((rule, index) => {
       if (rule.passes === null) return;
       const result = rule.passes ? dispatch(variants[index], { kind: 'market', windowAt }, at) : undefined;
-      decisions.push({ at, windowAt, reference: rule.reference, momentumBps: momentum, bidDepthSharePct: typeof bidDepth === 'number' ? bidDepth : undefined,
-        action: !rule.base ? 'below-momentum' : rule.blocked ? 'rule-skip' : result?.kind === 'skip' ? result.reason : 'submit-entry' });
+      decisions.push({ at, windowAt, reference: rule.reference, momentumBps: typeof momentum === 'number' ? momentum : undefined, bidDepthSharePct: typeof bidDepth === 'number' ? bidDepth : undefined,
+        action: !rule.base ? (source.variants[index].draft.kind === 'momentum' ? 'below-momentum' : 'base-rule-missed') : rule.blocked ? 'rule-skip' : result?.kind === 'skip' ? result.reason : 'submit-entry' });
     });
     advance(at, true);
   });

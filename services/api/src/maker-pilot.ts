@@ -8,13 +8,14 @@ import Fastify, { type FastifyReply } from 'fastify';
 import { openOrderJournal, sha256 } from '@market-reps/execution';
 import { comparePilotQueues, readCalibrationBooks } from './maker-pilot-model.ts';
 import { blindVersion } from './blind-maker.ts';
+import { confirmPilotExpiry, readPilotExpiry } from './pilot-expiry.ts';
 import { capturePhoenixAccountHistory, importPhoenixAccountHistory } from './phoenix-account-history.ts';
 import { capturePhoenixTape } from '@market-reps/execution/phoenix/tape';
 import type { PhoenixLiveFillFrame, TapeEvent } from '@market-reps/execution/phoenix/tape';
 import { loadPhoenixLiveFills } from '@market-reps/execution/phoenix/tape';
 import { makerPolicy } from '@market-reps/execution/phoenix';
 import { reconcileMakerOrders } from './phoenix-order-reconciliation.ts';
-import { openPilotDispatches, resolvePilotDispatch } from './pilot-dispatch.ts';
+import { PilotCheckFailed, openPilotDispatches, resolvePilotDispatch } from './pilot-dispatch.ts';
 import type { PilotDispatch, PilotDispatchState } from './pilot-dispatch.ts';
 import { nextMakerPilotQuotes, recordPilotCancelRequest, recordPilotObservation, recordPilotPlacement, recordPilotRejection } from './pilot-order-journal.ts';
 import { createPilotVenue, getPilotBook, pilotLimits, verifyPilotApproval } from './phoenix-pilot-venue.ts';
@@ -62,11 +63,13 @@ async function serve(venue: Venue, advance: boolean) {
   }, 1);
   let root = round === 1 ? walletRoot : join(walletRoot, 'round-' + round);
   if (advance) {
-    const result = JSON.parse(await readFile(join(root, 'calibration.json'), 'utf8'));
+    const expired = await readPilotExpiry(root);
+    const result = expired ? undefined : JSON.parse(await readFile(join(root, 'calibration.json'), 'utf8'));
     const prior = openOrderJournal(join(root, 'order-journal.sqlite'), 'SOL-PERP');
     try {
       const { orders, positionBaseLots } = prior.snapshot();
-      if (positionBaseLots !== '0' || result.report?.orders?.length !== 2 || orders.length < 2 ||
+      const terminalPair = expired ? orders.length === 2 && orders.every(order => order.status === 'rejected') : result?.report?.orders?.length === 2;
+      if (positionBaseLots !== '0' || !terminalPair || orders.length < 2 ||
           orders.some(order => !['cancelled', 'filled', 'rejected'].includes(order.status))) {
         throw new Error('Reconcile the prior round and close its inventory first.');
       }
@@ -182,7 +185,10 @@ async function serve(venue: Venue, advance: boolean) {
     if (error.code !== 'ENOENT') throw error;
     return '';
   });
-  const observedEvents = new Set<string>(priorJournal.trim().split('\n').filter(Boolean).map(line => JSON.parse(line).id).filter(Boolean));
+  const previousEvents = priorJournal.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const observedEvents = new Set<string>(previousEvents.map(event => event.id).filter(Boolean));
+
+  let lastPlacementBlock = previousEvents.filter(event => event.kind === 'placement-blocked' && event.signature === placement?.signature).at(-1)?.reason as string | undefined;
 
   function recordedEntry(): MarketEntry | undefined {
     if (!stream?.active || !stream.traderReady) return;
@@ -207,19 +213,23 @@ async function serve(venue: Venue, advance: boolean) {
       }
       await sleep(150, undefined, { signal: stop.signal });
     }
-    throw new Error('No fresh two-sided Phoenix book aligned with the RPC slot and connected streams. Prepare fresh quotes.');
+    throw new PilotCheckFailed('No fresh two-sided Phoenix book aligned with the RPC slot and connected streams. Prepare fresh quotes.');
   }
 
   async function checkPlacement(draft: Draft, resume: boolean) {
-    pilotOrderPackets(draft.intents, BigInt(draft.rules.tickSize) * 100n, BigInt(draft.lastValidSlot));
+    pilotOrderPackets(draft.intents, draft.rules, BigInt(draft.lastValidSlot));
     if (resume && !stream?.active) startTape();
-    await venue.reviewAccount();
+    try { await venue.reviewAccount(); }
+    catch (error) {
+      if (error instanceof PilotCheckFailed) throw error;
+      throw new PilotCheckFailed('Could not confirm wallet balance, margin and open orders with Phoenix.');
+    }
     const { entry, slot } = await placementBook(Math.min(Date.now() + 3_000, draft.approval.expiresAt));
-    if (Date.now() >= draft.approval.expiresAt || BigInt(draft.lastValidSlot) <= slot + 10n) throw new Error('Pilot quote expired during final checks.');
+    if (Date.now() >= draft.approval.expiresAt || BigInt(draft.lastValidSlot) <= slot + 10n) throw new PilotCheckFailed('Pilot quote expired during final checks.');
     if (draft.intents.some(row => row.side === 'buy' ?
       BigInt(row.limitPriceQuoteLotsPerSol) >= BigInt(Math.round(entry.book.asks[0][0] * 1e6)) :
       BigInt(row.limitPriceQuoteLotsPerSol) <= BigInt(Math.round(entry.book.bids[0][0] * 1e6)))) {
-      throw new Error('The quote would cross the current book. Prepare two fresh post-only prices.');
+      throw new PilotCheckFailed('The quote would cross the current book. Prepare two fresh post-only prices.');
     }
     return entry;
   }
@@ -233,13 +243,19 @@ async function serve(venue: Venue, advance: boolean) {
       const { approval } = saved.data;
       if (stop.signal.aborted || saved.expiresAt !== approval.expiresAt || saved.lastValidBlockHeight !== approval.lastValidBlockHeight ||
         await verifyPilotApproval(approval, saved.signed) !== saved.signature) {
-        throw new Error('The saved pilot approval could not be verified.');
+        throw new PilotCheckFailed('The saved pilot approval could not be verified.');
       }
       const entry = await check();
       stop.signal.throwIfAborted();
       if (entry) return (entry.book.transport === 'http' ? entry.book.requestedAt : entry.receivedAt) + makerPolicy.bookMaxAgeMs;
     }).then(result => {
-      if (kind === 'place') placementDelivery = result.state;
+      if (kind === 'place') {
+        placementDelivery = result.state;
+        if (result.reason && result.reason !== lastPlacementBlock) {
+          journal({ kind: 'placement-blocked', at: Date.now(), signature: dispatch.signature, reason: result.reason });
+          lastPlacementBlock = result.reason;
+        }
+      }
       else cancellationDelivery = result.state;
       return result;
     }).finally(() => sending.delete(kind));
@@ -277,8 +293,11 @@ async function serve(venue: Venue, advance: boolean) {
           detail = 'Placement failed onchain. No pilot orders rested.';
           return;
         }
-        if (!signatureStatus && placementDelivery === 'blockhash-expired') {
-          detail = 'The placement blockhash expired with no observed transaction. Check the wallet and Phoenix before starting another pilot.';
+        if (!signatureStatus && placementDelivery === 'blockhash-expired' && activePlacement) {
+          const expiry = await confirmPilotExpiry(root, venue, activePlacement.lastValidBlockHeight);
+          recordPilotRejection(orders, expiry.recording.scope.endAt);
+          settled = true;
+          detail = 'Placement expired. Phoenix verified flat with no matching orders. Excluded from fill accuracy.';
           return;
         }
         if (placementStatus && !placementStatus.failed) {
@@ -310,8 +329,7 @@ async function serve(venue: Venue, advance: boolean) {
             const books = stream?.id === placed.capture ? stream.books :
               await readCalibrationBooks(join(root, placed.capture, 'book.ndjson')).catch(() => []);
             const accountFrames: TraderFrame[] = stream?.id === placed.capture ? stream.traderFrames :
-              priorJournal.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
-                .filter(row => row.kind === 'trader-frame' && row.capture === placed.capture);
+              previousEvents.filter(row => row.kind === 'trader-frame' && row.capture === placed.capture);
             calibration = report.orders.map(row => {
               const seen = row.observed;
               const ackSlot = seen.acknowledgement!.slot;
@@ -352,6 +370,14 @@ async function serve(venue: Venue, advance: boolean) {
   }
 
   const savedResult = await readSaved<{ at: number; report: Report; calibration: typeof calibration }>(join(root, 'calibration.json'));
+  const expiry = await readPilotExpiry(root);
+  if (expiry) {
+    if (savedResult) throw new Error('Conflicting terminal evidence for this placement.');
+    recordPilotRejection(orders, expiry.recording.scope.endAt);
+    settled = true;
+    placementDelivery = 'blockhash-expired';
+    detail = 'Placement expired. Phoenix verified flat with no matching orders. Excluded from fill accuracy.';
+  }
   if (savedResult) {
     recordPilotObservation(orders, savedResult.report.orders, savedResult.at, cancelled);
     observation = { at: savedResult.at, report: savedResult.report, issues: [] };
@@ -370,7 +396,7 @@ async function serve(venue: Venue, advance: boolean) {
   const closeTimer = setInterval(() => { void close.poll(); }, 2_000);
   app.addHook('preClose', async () => { clearInterval(closeTimer); stop.abort(); await close.poll(); });
   app.get('/api/maker-pilot', async () => ({ wallet: venue.wallet, trader: venue.trader, round, limits: pilotLimits, placementStatus, cancelStatus,
-    placementDelivery, cancellationDelivery,
+    placementDelivery, lastPlacementBlock, cancellationDelivery,
     placementSignature: placement?.signature, cancelSignature: cancelled?.signature, lastValidSlot: placement?.lastValidSlot,
     prepared: prepared && { intents: prepared.intents, lastValidSlot: prepared.lastValidSlot }, observation, calibration, settled, detail,
     orderJournal: orders.snapshot(), ...close.state(),
@@ -394,15 +420,15 @@ async function serve(venue: Venue, advance: boolean) {
     const tick = BigInt(rules.tickSize) * 10n ** BigInt(rules.baseLotsDecimals);
     const intents = nextMakerPilotQuotes(orders, live.book, tick, tape.id, live.receivedAt);
     const lastValidSlot = slot + BigInt(pilotLimits.orderLifetimeSlots);
-    const wire = await venue.place(intents, tick, lastValidSlot);
+    const wire = await venue.place(intents, rules, lastValidSlot);
     const approval: Approval = { id: sha256(document(wire)), kind: 'place', expiresAt: live.receivedAt + pilotLimits.maxApprovalMs, ...wire };
     prepared = { approval, intents, lastValidSlot: String(lastValidSlot), rules, capture: tape.id, startAt: live.receivedAt, blindLock: await blindVersion() };
     journal({ kind: 'prepared', at: Date.now(), intents, lastValidSlot: String(lastValidSlot), approvalId: approval.id,
       policy: makerPolicy.version, limits: pilotLimits, book: live.book });
     const prices = intents.map(order => order.limitPriceQuoteLotsPerSol);
     return { approval, intents, lastValidSlot: String(lastValidSlot),
-      makerFeeUsd: Math.max(...prices.map(price => estimatedTradingFee(price, rules.makerFee * account.makerMultiplier))),
-      closeFeeUsd: Math.max(...prices.map(price => estimatedTradingFee(price, rules.takerFee * account.takerMultiplier))) };
+      makerFeeUsd: Math.max(...prices.map(price => estimatedTradingFee(price, rules.makerFee * account.makerMultiplier, rules))),
+      closeFeeUsd: Math.max(...prices.map(price => estimatedTradingFee(price, rules.takerFee * account.takerMultiplier, rules))) };
   }));
 
   app.post('/api/maker-pilot/prepare-cancel', guarded(async () => {

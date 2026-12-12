@@ -1,19 +1,19 @@
 import { document, ndjson } from '../artifacts.ts';
 import { makerLifecycleProtocol, sha256 } from '../order-evidence.ts';
-import { legacyPaperPilotPolicy, makerPolicy, paperPilotPolicy } from './maker-policy.ts';
+import { legacyPaperPilotPolicy, makerPolicy, marketPaperPilotPolicy, paperPilotPolicy } from './maker-policy.ts';
 import { createMakerShadow, parseMakerEvent } from './maker-runtime.ts';
-import type { PhoenixMakerRules } from './market.ts';
+import { isPhoenixSymbol, type PhoenixMakerRules } from './market.ts';
 
 export type MakerLock = {
-  policy: typeof makerPolicy | typeof legacyPaperPilotPolicy | typeof paperPilotPolicy;
+  policy: typeof makerPolicy | typeof legacyPaperPilotPolicy | typeof paperPilotPolicy | typeof marketPaperPilotPolicy;
   rules: PhoenixMakerRules;
   lockedAt?: number;
 };
 
 export function readMakerLock(raw: string): MakerLock {
   const lock = JSON.parse(raw) as MakerLock | null;
-  if (!lock || ![document(makerPolicy), document(legacyPaperPilotPolicy), document(paperPilotPolicy)].includes(document(lock.policy)) ||
-      lock.rules?.symbol !== 'SOL' || !Number.isSafeInteger(lock.rules.tickSize) || lock.rules.tickSize <= 0 ||
+  if (!lock || ![document(makerPolicy), document(legacyPaperPilotPolicy), document(paperPilotPolicy), document(marketPaperPilotPolicy)].includes(document(lock.policy)) ||
+      !isPhoenixSymbol(lock.rules?.symbol) || (lock.policy.version !== marketPaperPilotPolicy.version && lock.rules.symbol !== 'SOL') || !Number.isSafeInteger(lock.rules.tickSize) || lock.rules.tickSize <= 0 ||
       !Number.isSafeInteger(lock.rules.baseLotsDecimals) || lock.rules.baseLotsDecimals < 0 || lock.rules.baseLotsDecimals > 18 ||
       (lock.lockedAt !== undefined && (!Number.isSafeInteger(lock.lockedAt) || lock.lockedAt <= 0))) {
     throw new Error('The maker run needs a supported policy and valid frozen Phoenix SOL market rules.');

@@ -36,9 +36,9 @@ async function verify(source: string, temporary: string, legacy = false) {
       else assert.deepEqual(intents.map(row => [row.side, row.at, row.limitPriceQuoteLotsPerSol]),
         recorded.map(row => [row.side, row.at, row.limitPriceQuoteLotsPerSol]));
       const expiry = BigInt(event.book.slot + paperPilotPolicy.orderLifetimeSlots);
-      if (legacy) assert.throws(() => pilotOrderPackets(intents, tick, expiry));
-      const packets = legacy ? [] : pilotOrderPackets(intents, tick, expiry);
-      assert.throws(() => pilotOrderPackets(intents.map(order => ({ ...order, requestedBaseLots: '2' })), tick, expiry));
+      if (legacy) assert.throws(() => pilotOrderPackets(intents, lock.rules, expiry));
+      const packets = legacy ? [] : pilotOrderPackets(intents, lock.rules, expiry);
+      assert.throws(() => pilotOrderPackets(intents.map(order => ({ ...order, requestedBaseLots: '2' })), lock.rules, expiry));
       packets.forEach((packet, i) => {
         assert.deepEqual([String(packet.clientOrderId), String(packet.priceInTicks * tick), String(packet.numBaseLots),
           packet.side === Side.Bid ? 'buy' : 'sell', packet.lastValidSlot, packet.slide, packet.cancelExisting],
@@ -82,13 +82,13 @@ async function verify(source: string, temporary: string, legacy = false) {
       assert.deepEqual(pilot.snapshot(), paper.orderState());
       assert.equal(recordPilotObservation(pilot, observe(), at + 3), 0);
       if (legacy) return { mode: 'legacy-paper-cancel-race', positionBaseLots: String(pilot.position), verifiedAfterRestart: true };
-      const close = pilotClosePacket(pilot.position, tick, event.book.bids[0][0], event.book.asks[0][0], expiry, 123n);
+      const close = pilotClosePacket(pilot.position, lock.rules, event.book.bids[0][0], event.book.asks[0][0], expiry, 123n);
       assert.equal(close.orderFlags, OrderFlags.ReduceOnly);
       assert.equal(close.side, Side.Ask);
       assert.equal(close.minBaseLotsToFill, 1n);
       assert.equal(close.numBaseLots, 1n);
-      assert.equal(pilotClosePacket(-1n, tick, event.book.bids[0][0], event.book.asks[0][0], expiry, 124n).side, Side.Bid);
-      assert.throws(() => pilotClosePacket(0n, tick, 57, 58, expiry, 125n));
+      assert.equal(pilotClosePacket(-1n, lock.rules, event.book.bids[0][0], event.book.asks[0][0], expiry, 124n).side, Side.Bid);
+      assert.throws(() => pilotClosePacket(0n, lock.rules, 57, 58, expiry, 125n));
       const terms = { side: 'sell' as const, clientOrderId: '123', position: '1', lastValidSlot: String(expiry),
         price: String(close.priceInTicks * tick), estimatedFeeUsd: 0.01 * event.book.bids[0][0] * 0.00035 };
       recordCloseIntent(pilot, terms, at + 4);

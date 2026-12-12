@@ -1,5 +1,6 @@
 'use client';
 
+import MarketLotPreview from './market-lot-preview';
 import { useRef, useState } from 'react';
 import { describeLabRule, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
 import type { ArenaInstrument, ArenaMarket } from '@market-reps/arena-contract';
@@ -31,7 +32,8 @@ export function MarketPicker({ market, instruments, changeMarket, disabled }: Ma
   </>;
 }
 
-export default function ResearchStart({ busy, start, market, instruments, changeMarket }: MarketSelection & {
+export default function ResearchStart({ agentFirst, busy, start, market, instruments, changeMarket }: MarketSelection & {
+  agentFirst: boolean;
   busy: string;
   start: (title: string, notionalUsd: number, starterId?: string) => void;
 }) {
@@ -49,29 +51,29 @@ export default function ResearchStart({ busy, start, market, instruments, change
 
   return <>
     <header className="research-heading">
-      <h1 id="thesis-title">What do you want to test?</h1>
-      <p>Take a trading idea from a question to a replay you can inspect.</p>
+      <h1 id="thesis-title">{agentFirst ? 'What should your agent test?' : 'What do you want to test?'}</h1>
+      {agentFirst && <p>Save the market and question to connect Claude Code or Codex to this private round.</p>}
+
     </header>
-    <div className="research-grid">
+    <div className="research-entry">
       <form className="research-form" onSubmit={event => {
         event.preventDefault();
-        if (instrument && !viewOnly && question.trim() && Number(size) > 0) start(question.trim(), Number(size), starter?.id);
+        if (instrument && !viewOnly && question.trim() && Number(size) > 0) start(question.trim(), Number(size), agentFirst ? undefined : starter?.id);
       }}>
         <div className="research-composer">
           <div className="research-field-title">
             <label htmlFor="research-question">Research question</label>
             <MarketPicker instruments={instruments} market={market} changeMarket={changeMarket} disabled={!!busy} />
           </div>
-          <p className="market-capability" role="status">{instrument ? [instrument.assetClass, instrument.sharedReplay ? 'Shared tape available' : 'No shared tape',
-            instrument.coinGeckoId ? 'CoinGecko derivatives mapped' : 'Phoenix signals only'].join(' · ') : 'Loading instrument details…'}</p>
+          <p className="market-capability" role="status">{instrument ? (instrument.sharedReplay ? 'Recorded Phoenix tape' : viewOnly ? 'View only' : '3-minute paper recording') : 'Loading instrument details…'}</p>
           {instrument?.paperBlocker && instrument.sharedReplay && <p className="market-capability">{instrument.paperBlocker}</p>}
           <textarea id="research-question" ref={input} required maxLength={120} rows={2} disabled={!!busy} value={question}
             placeholder={`When does a ${marketBase(market)} selloff turn into a buy?`} onChange={event => setCustomQuestion(event.target.value)} />
-          <div className="research-presets" role="group" aria-label="Starting questions">
+          <details className="research-options"><summary>Choose a starting question</summary><div className="research-presets" role="group" aria-label="Starting questions">
             {starters.map(option => <button type="button" key={option.id} disabled={!!busy}
               aria-pressed={starter?.id === option.id} onClick={() => { setPresetId(option.id); setCustomQuestion(undefined); }}>{option.label}</button>)}
             <button type="button" disabled={!!busy} onClick={() => { setCustomQuestion(''); input.current?.focus(); }}>Write my own</button>
-          </div>
+          </div></details>
         </div>
         <div className="research-submit">
           <label htmlFor="research-size">Paper order size
@@ -79,26 +81,16 @@ export default function ResearchStart({ busy, start, market, instruments, change
               type="number" min="0.01" step="0.01" inputMode="decimal" value={size} disabled={!!busy} required onChange={event => setSize(event.target.value)} /></span>
           </label>
           <button type="submit" className="research-primary" disabled={!!busy || !question.trim() || !instrument || viewOnly}>
-            {busy || (viewOnly ? 'View only' : !starter ? 'Continue to agent' : instrument?.sharedReplay ? 'Run first replay' : 'Record first paper round')}<span aria-hidden="true">↗</span>
+            {busy || (viewOnly ? 'View only' : agentFirst || !starter ? 'Continue to agent' : instrument?.sharedReplay ? 'Run first replay' : 'Record first paper round')}<span aria-hidden="true">↗</span>
           </button>
         </div>
       </form>
-      {viewOnly ? <aside className="research-plan" aria-label="Recording availability">
-        <div className="research-plan-title"><h2>Recording unavailable</h2></div>
-        <p className="research-agent-note">{instrument.paperBlocker}</p>
-        <p className="research-plan-note">Select another Phoenix instrument to run a paper strategy.</p>
-      </aside> : <aside className="research-plan" aria-label="Replay plan">
-        <div className="research-plan-title"><h2>{starter ? 'Rules to compare' : 'Your agent'}</h2>
-          <span>{starter ? (instrument?.sharedReplay ? 'Recorded replay' : 'Fresh paper round') : 'Claude Code / Codex'}</span></div>
-        {starter ? <ol className="research-rules">
-          {starter.variants.map((variant, index) => <li key={variant.name}>
-            <span>{index === 0 ? 'Baseline' : 'Challenger'}</span>
-            <h3>{variant.name}</h3>
-            <p>{describeLabRule(variant.draft)}</p>
-          </li>)}
-        </ol> : <p className="research-agent-note">Connect your agent to inspect recorded Phoenix data and propose rules for this question. Review its proposals before locking a forward round.</p>}
-        <p className="research-plan-note">{starter ? (instrument?.sharedReplay ? 'Both rules use the same recorded Phoenix market and order size.' : 'Lock both rules before collecting 3 minutes of fresh Phoenix data. Orders are simulated with a 1s book cutoff.') : 'Your agent can draft and replay. You approve what gets locked.'}</p>
-      </aside>}
+      {viewOnly ? <p role="status">{instrument.paperBlocker}</p> : !agentFirst && starter && <details className="research-options">
+        <summary>Review the two rules</summary>
+        <ol className="research-rules">{starter.variants.map(variant =>
+          <li key={variant.name}><strong>{variant.name}</strong><p>{describeLabRule(variant.draft)}</p></li>)}</ol>
+      </details>}
+      <MarketLotPreview key={market} market={market} />
     </div>
   </>;
 }

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { decisionsDiverge, labVariantRef, remainingLabExposure } from '@market-reps/arena-contract';
 import type { LabReport, PairedDecision as Pair, ThesisVariant } from '@market-reps/arena-contract';
+import { requestArena } from './arena-api';
 import DecisionTraceViewer from './decision-trace';
 import PairedDecision from './paired-decision';
 
@@ -33,10 +34,8 @@ export default function SavedPairedDecision({ report, variants, endpoint, token,
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
-    fetch(path, { headers: { Authorization: 'Bearer ' + token }, signal: controller.signal })
-      .then(async response => {
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error || 'The paired evidence is unavailable.');
+    requestArena<Pair>(path, { headers: { Authorization: 'Bearer ' + token }, signal: controller.signal })
+      .then(body => {
         if (!controller.signal.aborted) setState({ url: path, pair: body });
       }).catch(error => {
         if (!controller.signal.aborted) setState({ url: path, error: error instanceof Error ? error.message : 'The paired evidence could not load.' });
@@ -75,7 +74,7 @@ export default function SavedPairedDecision({ report, variants, endpoint, token,
         setRetry(count => count + 1);
       }}>Retry paired evidence</button></div> : <p role="status" className="thesis-note">Loading paired evidence…</p>}
     {roundId && current?.pair && (() => {
-      const sides = current.pair.sides.filter(side => side.variant.draft.kind === 'momentum');
+      const sides = current.pair.sides;
       const side = sides[traceSide] ?? sides[0];
       if (!side) return null;
       const tracePath = endpoint + '/rounds/' + encodeURIComponent(roundId) + '/decision-trace?' +

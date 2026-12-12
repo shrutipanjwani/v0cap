@@ -21,7 +21,7 @@ const deliveryStatus = {
 };
 type Status = { wallet: string; round: number; trader: string; detail: string; settled: boolean; canCancel: boolean; canClose: boolean; closeStatus: string; closeSignature?: string;
   orderJournal: { positionBaseLots: string }; placementSignature?: string;
-  placementDelivery?: keyof typeof deliveryStatus; cancellationDelivery?: keyof typeof deliveryStatus;
+  lastPlacementBlock?: string; placementDelivery?: keyof typeof deliveryStatus; cancellationDelivery?: keyof typeof deliveryStatus;
   cancelSignature?: string; observation?: { report: { orders: Seen[]; summary: { matchedFillInventoryChangeBaseLots: string | null } } };
   calibration: Comparison[] };
 type Review = { approval: Approval; intents?: Intent[]; lastValidSlot?: string; sequences?: string[]; makerFeeUsd?: number; closeFeeUsd?: number;
@@ -133,6 +133,7 @@ export default function PilotPage() {
       {state.closeStatus && <p role="status">{state.closeStatus}</p>}
       {state.detail && !state.closeStatus && <p role="status">{state.detail}</p>}
       {state.placementDelivery && <p>Placement · {deliveryStatus[state.placementDelivery]}</p>}
+      {state.lastPlacementBlock && <p>Last placement check that paused delivery · {state.lastPlacementBlock}</p>}
       {state.cancellationDelivery && <p>Cancellation · {deliveryStatus[state.cancellationDelivery]}</p>}
       {error && <p role="alert" className="order-error">{error}</p>}
       {review && !expired && <section className="pilot-review" aria-labelledby="pilot-review">
@@ -162,7 +163,7 @@ export default function PilotPage() {
       {state.canClose && (!review || expired) && <button type="button" className="primary" disabled={working}
         onClick={() => void prepare('/prepare-close')}>Review reduce-only close</button>}
       {state.closeSignature && <p><a href={'https://explorer.solana.com/tx/' + state.closeSignature}>Close transaction</a></p>}
-      {state.placementSignature && <p><a href={'https://explorer.solana.com/tx/' + state.placementSignature}>Placement transaction</a>
+      {state.placementSignature && <p><a href={'https://explorer.solana.com/tx/' + state.placementSignature}>{state.placementDelivery === 'blockhash-expired' ? 'Reviewed placement signature' : 'Placement transaction'}</a>
         {state.cancelSignature && <> · <a href={'https://explorer.solana.com/tx/' + state.cancelSignature}>Cancellation transaction</a></>}</p>}
       {result && <section className="pilot-review" aria-labelledby="pilot-evidence">
         <h2 id="pilot-evidence">Order evidence</h2>

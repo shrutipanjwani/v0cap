@@ -193,6 +193,10 @@ export default function PairedDecision({ pair, instrument, notionalUsd, context,
           return <tr key={key}><th scope="row">{(a ?? b)?.name}</th><td>{signalColumn(a)}</td><td>{signalColumn(b)}</td></tr>;
         })}</tbody>
       </table>}
+      {pair.sides.map(side => {
+        const range = side.decisionSignal?.range;
+        return range && <p className="pair-note" key={side.variant.draft.variantId ?? side.variant.draft.kind}>{side.variant.name} · Prior 8s high {range.highUsd ?? 'unavailable'} USD · Current midpoint {range.midpointUsd ?? 'unavailable'} USD · Range ends before <Timestamp at={range.until} /></p>;
+      })}
       {context?.status === 'available' && [...leftReadings, ...rightReadings].some(reading => reading.source.startsWith('CoinGecko')) &&
         <p className="pair-note">CoinGecko snapshot <Timestamp at={context.receivedAt} /></p>}
     </section>

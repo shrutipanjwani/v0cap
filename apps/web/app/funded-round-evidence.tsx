@@ -60,7 +60,7 @@ export default function FundedRoundEvidence({ evidence, report, variants, traceE
   const curve = evidence.variants.map((row, position) => ({ reference: row.reference,
     color: labSeriesColor(report, position), values: visibleWindows.map(point => unitValue(row.windows[point].realizedNetQuoteLots, evidence.quoteLotsPerUsd)) }));
 
-  const tracePath = window && variants[selected]?.draft.kind === 'momentum' && report.windows.some(row => row.startAt === window.startAt)
+  const tracePath = window && variants[selected] && report.windows.some(row => row.startAt === window.startAt)
     ? traceEndpoint + '?' + new URLSearchParams({ commitment: report.commitment, reference: active.reference, windowStartAt: String(window.startAt) })
     : undefined;
 

@@ -6,7 +6,7 @@ import type { QuoteLifecycleEvent } from '../order-evidence.ts';
 import type { OrderIntent, OrderSide } from '../strategy.ts';
 import { midpoint } from './displayed-fill.ts';
 import { makerPublicPrint, makerQueueFill } from './maker-matching.ts';
-import { legacyPaperPilotPolicy, makerPolicy, paperPilotPolicy } from './maker-policy.ts';
+import { legacyPaperPilotPolicy, makerPolicy, marketPaperPilotPolicy, paperPilotPolicy } from './maker-policy.ts';
 import { isPhoenixSymbol, parseBookSnapshot } from './market.ts';
 import type { BookSnapshot, PhoenixMakerRules, PhoenixPrint } from './market.ts';
 import { makerQuoter } from './quoter.ts';
@@ -42,7 +42,7 @@ const summarizeOrder = ({ side, policy, baseLots, limitPriceQuoteLotsPerSol }: O
   ({ side, policy, baseLots: String(baseLots), limitPriceQuoteLotsPerSol: String(limitPriceQuoteLotsPerSol) });
 
 export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PERP',
-  policy: typeof makerPolicy | typeof legacyPaperPilotPolicy | typeof paperPilotPolicy = makerPolicy,
+  policy: typeof makerPolicy | typeof legacyPaperPilotPolicy | typeof paperPilotPolicy | typeof marketPaperPilotPolicy = makerPolicy,
   { queueModel = 'displayed-depth', quoteNotBefore = 0, budget, gapsBeforeTimers = false }: {
     queueModel?: MakerQueueModel; quoteNotBefore?: number; budget?: { quoteUsd: number; inventoryUsd: number }; gapsBeforeTimers?: boolean;
   } = {}) {
@@ -57,7 +57,7 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
   };
   const strategy = makerQuoter(tick, BigInt(policy.quoteBaseLots), inventoryCap, budget && { ...budget, baseLotsDecimals: rules.baseLotsDecimals });
   const paperPilot = policy.version !== makerPolicy.version;
-  if (paperPilot && (rules.symbol !== 'SOL' || rules.baseLotsDecimals !== 2)) {
+  if (paperPilot && policy.version !== marketPaperPilotPolicy.version && (rules.symbol !== 'SOL' || rules.baseLotsDecimals !== 2)) {
     throw new Error('The legacy paper pilot needs one SOL base lot to equal 0.01 SOL.');
   }
   const decisions: unknown[] = [];

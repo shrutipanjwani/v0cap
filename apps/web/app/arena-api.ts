@@ -4,43 +4,46 @@ import type { LabDraft, LabReport } from '@market-reps/arena-contract';
 export type { Decision, MarketBar, Observation, Setup, Verdict } from '@market-reps/arena-contract';
 export type Mode = 'replay' | 'live';
 
-async function request<T>(url: string, init: RequestInit): Promise<T> {
+export async function requestArena<T>(url: string, init: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: 'no-store', ...init });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.error ?? 'v0cap.trade could not reach its API.');
+    const message = typeof body?.error === 'string' ? body.error
+      : response.status >= 500 ? 'The Arena API is unavailable. Try again shortly.' : 'Arena could not complete this request.';
+    throw Object.assign(new Error(message), { retryAt: body?.retryAt });
   }
+  if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Arena returned an unexpected response.');
   return response.json();
 }
 
 export function getObservation(mode: Mode, signal?: AbortSignal) {
-  return request<Observation>(mode === 'live' ? '/api/live' : '/replay.json', { signal });
+  return requestArena<Observation>(mode === 'live' ? '/api/live' : '/replay.json', { signal });
 }
 
 export function getExecutionReplay(notional?: string, signal?: AbortSignal) {
-  return request<ExecutionReplayReport>(executionReplayUrl(notional), { signal });
+  return requestArena<ExecutionReplayReport>(executionReplayUrl(notional), { signal });
 }
 
 export function getStrategyExample(signal?: AbortSignal) {
-  return request<StrategyReplayReport>('/api/strategy-example', { signal });
+  return requestArena<StrategyReplayReport>('/api/strategy-example', { signal });
 }
 
 export function getPerpForwardExample(signal?: AbortSignal) {
-  return request<PerpForwardSummary>('/api/perp-forward-example', { signal });
+  return requestArena<PerpForwardSummary>('/api/perp-forward-example', { signal });
 }
 
 export function getLabExample(signal?: AbortSignal) {
-  return request<LabReport>('/api/lab/example', { signal });
+  return requestArena<LabReport>('/api/lab/example', { signal });
 }
 
 export function lockLabDrafts(drafts: LabDraft[]) {
-  return request<{ id: string; commitment: string }>('/api/lab/lock', {
+  return requestArena<{ id: string; commitment: string }>('/api/lab/lock', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ drafts }),
   });
 }
 
 export function replayLabDrafts(id: string) {
-  return request<LabReport>('/api/lab/replay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  return requestArena<LabReport>('/api/lab/replay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
 }
 
 export function executionReplayUrl(notional?: string) {
@@ -48,7 +51,7 @@ export function executionReplayUrl(notional?: string) {
 }
 
 export function runComparison(observationId: string, setup: Setup, signal?: AbortSignal) {
-  return request<ComparisonResult>('/api/compare', {
+  return requestArena<ComparisonResult>('/api/compare', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ observationId, setup } satisfies ComparisonRequest),
@@ -57,13 +60,13 @@ export function runComparison(observationId: string, setup: Setup, signal?: Abor
 }
 
 export function getOrderReview(input: OrderReviewRequest, signal?: AbortSignal) {
-  return request<OrderReview>('/api/order-review', {
+  return requestArena<OrderReview>('/api/order-review', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal,
   });
 }
 
 export function simulateOrderReview(input: OrderSimulationRequest, signal?: AbortSignal) {
-  return request<OrderSimulation>('/api/order-review/simulate', {
+  return requestArena<OrderSimulation>('/api/order-review/simulate', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal,
   });
 }

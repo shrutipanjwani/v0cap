@@ -1,0 +1,474 @@
+{
+  "strategy": "Phoenix momentum",
+  "rule": "Enter when the midpoint gains 2 bps in 4s.",
+  "capBps": 8,
+  "immediate": {
+    "runId": "226f0d74cd76123c66b41dc38df2e88a9346d22e61f2cf7498804b3322198307",
+    "complete": true,
+    "terms": {
+      "market": "BTC-PERP",
+      "signalHash": "e11f4d91c5f2014b97115a06db17e53cb53d4fbdf857a8e447245a56192f3991",
+      "tapeHash": "1301c3f152febd1bf8d700f92ddbe1198dbb9c9801e996372fc98e05a6424d62",
+      "start": 1797068925695,
+      "deadline": 1797068955695,
+      "latencyMs": 250,
+      "side": "buy",
+      "quantityLots": "5249",
+      "capQuoteLots": "47663000000",
+      "slices": 1,
+      "bookMaxAgeMs": 1000,
+      "baseLotsDecimals": 4,
+      "tickSize": 100,
+      "takerFee": 0.00035
+    },
+    "ledger": [
+      {
+        "arrivalAgeMs": 250,
+        "arrivalAt": 1797068925945,
+        "coveredAtDecision": "5249",
+        "decisionAgeMs": 0,
+        "decisionAt": 1797068925695,
+        "feeAtoms": "8751354",
+        "filledLots": "5249",
+        "index": 0,
+        "levels": [
+          {
+            "availableLots": "50",
+            "displayedLots": "50",
+            "price": 47630,
+            "usedLots": "50"
+          },
+          {
+            "availableLots": "1233",
+            "displayedLots": "1233",
+            "price": 47631,
+            "usedLots": "1233"
+          },
+          {
+            "availableLots": "200",
+            "displayedLots": "200",
+            "price": 47636,
+            "usedLots": "200"
+          },
+          {
+            "availableLots": "4724",
+            "displayedLots": "4724",
+            "price": 47637,
+            "usedLots": "3766"
+          },
+          {
+            "availableLots": "800",
+            "displayedLots": "800",
+            "price": 47642,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "11453",
+            "displayedLots": "11453",
+            "price": 47643,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "25060",
+            "displayedLots": "25060",
+            "price": 47648,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "37920",
+            "displayedLots": "37920",
+            "price": 47654,
+            "usedLots": "0"
+          }
+        ],
+        "reason": "Filled",
+        "requestedLots": "5249",
+        "signalPriceUsd": 47635.48580682035,
+        "slot": 480560674,
+        "turnoverAtoms": "25003866500"
+      }
+    ],
+    "ledgerHash": "d26c931c204261c98f7a61ea2b3e8113fb668040ee948a77672b2d15850ccf6c",
+    "filledLots": "5249",
+    "remainingLots": "0",
+    "vwapUsd": 47635.48580682035,
+    "feesUsd": 8.751354,
+    "startMidUsd": 47625.5,
+    "deadlineMidUsd": 47620,
+    "shortfallUsd": 13.992904
+  },
+  "twap": {
+    "runId": "50328f593cf8fa19e9f730a168bed337919da50c72896970d5b776e07de50f0d",
+    "complete": true,
+    "terms": {
+      "market": "BTC-PERP",
+      "signalHash": "e11f4d91c5f2014b97115a06db17e53cb53d4fbdf857a8e447245a56192f3991",
+      "tapeHash": "1301c3f152febd1bf8d700f92ddbe1198dbb9c9801e996372fc98e05a6424d62",
+      "start": 1797068925695,
+      "deadline": 1797068955695,
+      "latencyMs": 250,
+      "side": "buy",
+      "quantityLots": "5249",
+      "capQuoteLots": "47663000000",
+      "slices": 5,
+      "bookMaxAgeMs": 1000,
+      "baseLotsDecimals": 4,
+      "tickSize": 100,
+      "takerFee": 0.00035
+    },
+    "ledger": [
+      {
+        "arrivalAgeMs": 250,
+        "arrivalAt": 1797068925945,
+        "coveredAtDecision": "1050",
+        "decisionAgeMs": 0,
+        "decisionAt": 1797068925695,
+        "feeAtoms": "1750438",
+        "filledLots": "1050",
+        "index": 0,
+        "levels": [
+          {
+            "availableLots": "50",
+            "displayedLots": "50",
+            "price": 47630,
+            "usedLots": "50"
+          },
+          {
+            "availableLots": "1233",
+            "displayedLots": "1233",
+            "price": 47631,
+            "usedLots": "1000"
+          },
+          {
+            "availableLots": "200",
+            "displayedLots": "200",
+            "price": 47636,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "4724",
+            "displayedLots": "4724",
+            "price": 47637,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "800",
+            "displayedLots": "800",
+            "price": 47642,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "11453",
+            "displayedLots": "11453",
+            "price": 47643,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "25060",
+            "displayedLots": "25060",
+            "price": 47648,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "37920",
+            "displayedLots": "37920",
+            "price": 47654,
+            "usedLots": "0"
+          }
+        ],
+        "reason": "Filled",
+        "requestedLots": "1050",
+        "signalPriceUsd": 47630.952380952374,
+        "slot": 480560674,
+        "turnoverAtoms": "5001250000"
+      },
+      {
+        "arrivalAgeMs": 380,
+        "arrivalAt": 1797068931945,
+        "coveredAtDecision": "1050",
+        "decisionAgeMs": 130,
+        "decisionAt": 1797068931695,
+        "feeAtoms": "1750293",
+        "filledLots": "1050",
+        "index": 1,
+        "levels": [
+          {
+            "availableLots": "1233",
+            "displayedLots": "1233",
+            "price": 47627,
+            "usedLots": "1050"
+          },
+          {
+            "availableLots": "4724",
+            "displayedLots": "4724",
+            "price": 47633,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "50",
+            "displayedLots": "50",
+            "price": 47635,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "11453",
+            "displayedLots": "11453",
+            "price": 47639,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "200",
+            "displayedLots": "200",
+            "price": 47641,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "25060",
+            "displayedLots": "25060",
+            "price": 47644,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "800",
+            "displayedLots": "800",
+            "price": 47647,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "36320",
+            "displayedLots": "36320",
+            "price": 47650,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "1600",
+            "displayedLots": "1600",
+            "price": 47659,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "48707",
+            "displayedLots": "48707",
+            "price": 47661,
+            "usedLots": "0"
+          }
+        ],
+        "reason": "Filled",
+        "requestedLots": "1050",
+        "signalPriceUsd": 47627,
+        "slot": 480560702,
+        "turnoverAtoms": "5000835000"
+      },
+      {
+        "arrivalAgeMs": 311,
+        "arrivalAt": 1797068937945,
+        "coveredAtDecision": "1050",
+        "decisionAgeMs": 61,
+        "decisionAt": 1797068937695,
+        "feeAtoms": "1750256",
+        "filledLots": "1050",
+        "index": 2,
+        "levels": [
+          {
+            "availableLots": "1233",
+            "displayedLots": "1233",
+            "price": 47626,
+            "usedLots": "1050"
+          },
+          {
+            "availableLots": "4724",
+            "displayedLots": "4724",
+            "price": 47632,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "50",
+            "displayedLots": "50",
+            "price": 47634,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "11453",
+            "displayedLots": "11453",
+            "price": 47638,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "200",
+            "displayedLots": "200",
+            "price": 47640,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "25060",
+            "displayedLots": "25060",
+            "price": 47643,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "800",
+            "displayedLots": "800",
+            "price": 47646,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "36320",
+            "displayedLots": "36320",
+            "price": 47649,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "1600",
+            "displayedLots": "1600",
+            "price": 47658,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "48707",
+            "displayedLots": "48707",
+            "price": 47660,
+            "usedLots": "0"
+          }
+        ],
+        "reason": "Filled",
+        "requestedLots": "1050",
+        "signalPriceUsd": 47626,
+        "slot": 480560730,
+        "turnoverAtoms": "5000730000"
+      },
+      {
+        "arrivalAgeMs": 373,
+        "arrivalAt": 1797068943945,
+        "coveredAtDecision": "1050",
+        "decisionAgeMs": 123,
+        "decisionAt": 1797068943695,
+        "feeAtoms": "1750440",
+        "filledLots": "1050",
+        "index": 3,
+        "levels": [
+          {
+            "availableLots": "1232",
+            "displayedLots": "1232",
+            "price": 47631,
+            "usedLots": "1050"
+          },
+          {
+            "availableLots": "4724",
+            "displayedLots": "4724",
+            "price": 47637,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "50",
+            "displayedLots": "50",
+            "price": 47640,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "11453",
+            "displayedLots": "11453",
+            "price": 47643,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "200",
+            "displayedLots": "200",
+            "price": 47646,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "25060",
+            "displayedLots": "25060",
+            "price": 47648,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "800",
+            "displayedLots": "800",
+            "price": 47652,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "36320",
+            "displayedLots": "36320",
+            "price": 47654,
+            "usedLots": "0"
+          }
+        ],
+        "reason": "Filled",
+        "requestedLots": "1050",
+        "signalPriceUsd": 47631,
+        "slot": 480560759,
+        "turnoverAtoms": "5001255000"
+      },
+      {
+        "arrivalAgeMs": 564,
+        "arrivalAt": 1797068949945,
+        "coveredAtDecision": "1049",
+        "decisionAgeMs": 314,
+        "decisionAt": 1797068949695,
+        "feeAtoms": "1748626",
+        "filledLots": "1049",
+        "index": 4,
+        "levels": [
+          {
+            "availableLots": "1283",
+            "displayedLots": "1283",
+            "price": 47627,
+            "usedLots": "1049"
+          },
+          {
+            "availableLots": "4924",
+            "displayedLots": "4924",
+            "price": 47633,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "12253",
+            "displayedLots": "12253",
+            "price": 47639,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "25060",
+            "displayedLots": "25060",
+            "price": 47644,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "36320",
+            "displayedLots": "36320",
+            "price": 47650,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "1600",
+            "displayedLots": "1600",
+            "price": 47651,
+            "usedLots": "0"
+          },
+          {
+            "availableLots": "48707",
+            "displayedLots": "48707",
+            "price": 47661,
+            "usedLots": "0"
+          }
+        ],
+        "reason": "Filled",
+        "requestedLots": "1049",
+        "signalPriceUsd": 47627,
+        "slot": 480560786,
+        "turnoverAtoms": "4996072300"
+      }
+    ],
+    "ledgerHash": "ce66b8f818e5a4b65a47a4a079cfb3af6567a10041ac52cb888379feefd12096",
+    "filledLots": "5249",
+    "remainingLots": "0",
+    "vwapUsd": 47628.39074109354,
+    "feesUsd": 8.750053,
+    "startMidUsd": 47625.5,
+    "deadlineMidUsd": 47620,
+    "shortfallUsd": 10.267403
+  },
+  "commitment": "24d2c4b4fb52db56d69ec733400d65b4854dfb061d55a55107984b55b34e3853"
+}

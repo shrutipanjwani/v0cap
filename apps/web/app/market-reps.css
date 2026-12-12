@@ -459,3 +459,17 @@ section[id] { scroll-margin-top: 22px; }
 .devnet-release-form { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(180px, 2fr) auto; align-items: end; gap: 8px; margin-top: 7px; }
 .devnet-release-form button.review-link { margin: 0; }
 @media (max-width: 650px) { .devnet-release-form { grid-template-columns: minmax(0, 1fr); } }
+
+.arena-functions-trigger { font: inherit; color: inherit; background: transparent; border: 0; padding: 6px 10px; cursor: pointer; }
+.arena-functions-trigger kbd { font-size: 10px; opacity: .7; }
+.replay-topbar .arena-functions-trigger { margin-left: auto; }
+.replay-topbar .round-nav { margin-left: 10px; }
+.arena-functions-dialog { position: fixed; inset: 12vh auto auto 50%; transform: translateX(-50%); width: min(400px, 94vw); padding: 10px; border: 1px solid #48525a; border-radius: 5px; background: #161c22; color: #e3e8ed; }
+.arena-functions-dialog::backdrop { background: #0008; }
+.arena-functions-dialog form, .arena-functions-dialog > button { display: flex; align-items: center; gap: 12px; }
+.arena-functions-dialog input { flex: 1; min-width: 0; background: transparent; border: 0; color: inherit; padding: 10px; }
+.arena-functions-dialog button { color: inherit; background: transparent; border: 0; cursor: pointer; }
+.arena-functions-dialog > button { width: 100%; text-align: left; padding: 10px; }
+.arena-functions-dialog > button:hover, .arena-functions-dialog > button:focus-visible { background: #29342f; }
+.arena-functions-dialog code { min-width: 80px; color: #acd1bd; }
+@media(max-width: 600px) { .arena-functions-trigger kbd { display: none; } }

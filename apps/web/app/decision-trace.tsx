@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { requestArena } from './arena-api';
 import type { SignalTrace } from '@market-reps/arena-contract';
 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 });
@@ -18,11 +19,8 @@ export default function DecisionTraceViewer({ path, token, anchor, sequence }: {
     if (!opened) return;
     const controller = new AbortController();
     async function load() {
-      const response = await fetch(path, { signal: controller.signal, headers: { Authorization: 'Bearer ' + token } });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Trace unavailable.');
+      const evidence = await requestArena<SignalTrace>(path, { signal: controller.signal, headers: { Authorization: 'Bearer ' + token } });
       if (controller.signal.aborted) return;
-      const evidence = data as SignalTrace;
       const cursor = sequence === undefined ? sessionStorage.getItem(path) : String(sequence);
       let initial = cursor === null ? -1 : evidence.frames.findIndex(row => row.sequence === Number(cursor));
       if (sequence !== undefined && initial < 0) throw new Error('This event is absent from the verified window.');
@@ -76,7 +74,10 @@ export default function DecisionTraceViewer({ path, token, anchor, sequence }: {
                 <tr key={i}><td>{value(book.bids[i]?.[1] ?? null)}</td><td>{value(book.bids[i]?.[0] ?? null)}</td>
                 <td>{value(book.asks[i]?.[0] ?? null)}</td><td>{value(book.asks[i]?.[1] ?? null)}</td></tr>)}</tbody></table>
           </> : <p>Book unavailable at this event.</p>}</div>
-          <div><h4>Frozen signals</h4><table><thead><tr><th>Signal</th><th>Before</th><th>After</th><th>Rule</th></tr></thead>
+          <div><h4>Frozen signals</h4>
+            {frame.range && <p>Prior 8s high {frame.range.highUsd === null ? 'unavailable' : '$' + value(frame.range.highUsd)} · Current midpoint {frame.range.midpointUsd === null ? 'unavailable' : '$' + value(frame.range.midpointUsd)}
+              <br />Range from {time(frame.range.from)} up to, excluding, {time(frame.range.until)} UTC</p>}
+            <table><thead><tr><th>Signal</th><th>Before</th><th>After</th><th>Rule</th></tr></thead>
             <tbody>{trace.rules.map((rule, i) => <tr key={i}><th>{rule.name} ({rule.unit})</th>
               <td>{signalValue(frame.before[i])}</td><td>{signalValue(frame.after[i])}</td><td>{rule.operator === 'gte' ? '≥' : '≤'} {rule.threshold}</td></tr>)}</tbody></table>
             <p>{frame.sampledAt === null ? 'Last sampled values' : frame.passed === null ? 'Missing signal input' : frame.passed ? 'Thresholds met' : 'Thresholds missed'}</p>

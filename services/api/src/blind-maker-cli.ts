@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { document, sha256 } from '@market-reps/execution';
 import { predict, publishBlind, criteria, type BlindTerms, type Prediction } from './blind-maker.ts';
 import { recordedTerms, scoreRound, summarize, type Score } from './blind-maker-score.ts';
+import { readPilotExpiry, scoreExpiredPlacement } from './pilot-expiry.ts';
 
 const [action, folder, destination, ...extra] = process.argv.slice(2);
 assert.ok(folder && !extra.length, 'Use export <round> <public-folder>, seal <public-folder>, reveal <round> <public-folder>, or report <wallet-folder>.');
@@ -47,7 +48,8 @@ if (action === 'export' && destination) {
   const { terms } = await recordedTerms(folder);
   const sealed = await checkPrediction(terms, join(destination, 'prediction.json'), join(folder, terms.capture));
   await publishBlind(join(folder, 'blind-prediction.json'), sealed);
-  const result = await scoreRound(folder, sealed.prediction);
+  const expiry = await readPilotExpiry(folder);
+  const result = expiry ? scoreExpiredPlacement(sealed.prediction, expiry) : await scoreRound(folder, sealed.prediction);
   await publishBlind(join(folder, 'blind-score.json'), result);
   console.log(document(result).trimEnd());
 } else if (action === 'report' && !destination) {
@@ -60,7 +62,8 @@ if (action === 'export' && destination) {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; pending.push(dir); continue; }
     const { terms } = await recordedTerms(dir);
     const sealed = await checkPrediction(terms, join(dir, 'blind-prediction.json'), join(dir, terms.capture));
-    const verified = await scoreRound(dir, sealed.prediction);
+    const expiry = await readPilotExpiry(dir);
+    const verified = expiry ? scoreExpiredPlacement(sealed.prediction, expiry) : await scoreRound(dir, sealed.prediction);
     assert.equal(document(verified), raw);
     scores.push(verified);
   }

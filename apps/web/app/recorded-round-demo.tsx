@@ -85,7 +85,7 @@ export default function RecordedRoundDemo({ round }: { round: RecordedRound }) {
           </li>)}</ol>
         </section>
       </div>
-      <section className="decision-inspector" ref={inspector} tabIndex={-1} aria-label="Decision inspector">
+      <section id="decision-inspector" className="decision-inspector" ref={inspector} tabIndex={-1} aria-label="Decision inspector">
         <PairedDecision key={selected} pair={round.comparisons[selected]} instrument={round.instrument} notionalUsd={round.notionalUsd}
           context={round.context} action={<Link href="/workspace#saved-thesis">Test your own strategy</Link>} />
       </section>

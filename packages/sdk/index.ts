@@ -1,8 +1,16 @@
+export { startPhoenixRunner } from '../execution/phoenix/paper-runners.ts';
+export type { MakerEvent as PhoenixRunnerEvent } from '../execution/phoenix/maker-runtime.ts';
+export type { GridSpec, RunnerSpec, RunnerMarket } from '../execution/phoenix/paper-runners.ts';
+export type { TaSpec, IndicatorRule } from '../execution/phoenix/ta-runner.ts';
+export { priceForSize } from '../execution/phoenix/price-for-size.ts';
+export { openPaperTwap } from '../execution/phoenix/twap.ts';
+export type { ExecutionFrame, PaperParent } from '../execution/phoenix/twap.ts';
+export { buildPhoenixStrategyGraph } from '../execution/phoenix/strategy-graph.ts';
 export { replayPhoenixPaperRound } from '../execution/phoenix/paper-archive.ts';
 export { lockPaperStream, startPaperStream } from '../execution/phoenix/paper-loop.ts';
 export type { PaperEvent, PaperPacket, PaperStreamLock } from '../execution/phoenix/paper-loop.ts';
 export type { PhoenixReplayRules } from '../execution/phoenix/rules.ts';
-export { compilePhoenixSignalGraph } from '../execution/phoenix/signal-graph.ts';
+export { compilePhoenixSignalGraph, priorWindowBooks } from '../execution/phoenix/signal-graph.ts';
 export type { PhoenixSignalGraph, SignalNode } from '../execution/phoenix/signal-graph.ts';
 export { labMetrics as phoenixMetrics } from '../arena-contract/lab-metrics.ts';
 export type { LabMetricQuery as PhoenixMetricQuery } from '../arena-contract/lab-metrics.ts';

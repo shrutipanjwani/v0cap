@@ -1,0 +1,455 @@
+{
+  "version": 1,
+  "mode": "paper",
+  "spec": {
+    "network": "solana-mainnet",
+    "program": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+    "margin": "cross",
+    "source": "https://perp-api.phoenix.trade/v1/view/exchange/market/BTC",
+    "symbol": "BTC",
+    "marketPubkey": "AXFz1MuzMUBHi5UKJuK3FDCQ73o3rSzubGU2mPr4LLU7",
+    "tickSize": 100,
+    "baseLotsDecimals": 4,
+    "makerFee": 0.00005,
+    "takerFee": 0.00035,
+    "capturedAt": 1797003585690
+  },
+  "policy": "phoenix-market-maker-paper-v1",
+  "capUsd": "10",
+  "tapeHash": "479a6e0318c984a38bc74733f73e1932664c7fdfe4915558865b162ca28c248e",
+  "lockHash": "536668e18b7b824e5b60d0d2d937fb049887e6429858285109ac722505ff2691",
+  "journalHash": "9024022d481011b2a8bd98dc03f49d5cfa06712059cef0430d4f493e3bf112c3",
+  "replayHash": "912d42a4f1c9145f0a94defe83bede35fe419df958139a8896733658edcab3e9",
+  "reviewedAt": 1797003586629,
+  "quotes": [
+    {
+      "side": "buy",
+      "clientId": "185109676314422934063032339998419601999",
+      "price": 46353,
+      "notional": 4.6353,
+      "lots": "1"
+    },
+    {
+      "side": "sell",
+      "clientId": "14908048391152548269983738011420826094",
+      "price": 46360,
+      "notional": 4.636,
+      "lots": "1"
+    }
+  ],
+  "outcomes": [
+    {
+      "kind": "intent",
+      "at": 1797003586629,
+      "clientOrderId": "185109676314422934063032339998419601999",
+      "side": "buy",
+      "requestedBaseLots": "1",
+      "limitPriceQuoteLotsPerSol": "46353000000",
+      "acceptedBaseLots": "1",
+      "acknowledgedAt": 1797003586879,
+      "fills": [],
+      "filledBaseLots": "0",
+      "unfilledBaseLots": "1",
+      "endedAt": 1797003605656,
+      "endedReason": "expired"
+    },
+    {
+      "kind": "intent",
+      "at": 1797003586629,
+      "clientOrderId": "14908048391152548269983738011420826094",
+      "side": "sell",
+      "requestedBaseLots": "1",
+      "limitPriceQuoteLotsPerSol": "46360000000",
+      "acceptedBaseLots": "1",
+      "acknowledgedAt": 1797003586879,
+      "fills": [],
+      "filledBaseLots": "0",
+      "unfilledBaseLots": "1",
+      "endedAt": 1797003605656,
+      "endedReason": "expired"
+    }
+  ],
+  "scenario": {
+    "trace": [
+      {
+        "label": "Review post-only quote",
+        "event": {
+          "kind": "intent",
+          "orderId": "185109676314422934063032339998419601999",
+          "eventId": "185109676314422934063032339998419601999:intent",
+          "receivedAt": 1797003586629,
+          "side": "buy",
+          "requestedBaseLots": "1",
+          "limitPriceQuoteLotsPerUnit": "46353000000"
+        },
+        "position": "0"
+      },
+      {
+        "label": "Review post-only quote",
+        "event": {
+          "kind": "intent",
+          "orderId": "14908048391152548269983738011420826094",
+          "eventId": "14908048391152548269983738011420826094:intent",
+          "receivedAt": 1797003586629,
+          "side": "sell",
+          "requestedBaseLots": "1",
+          "limitPriceQuoteLotsPerUnit": "46360000000"
+        },
+        "position": "0"
+      },
+      {
+        "label": "Paper acknowledgment",
+        "event": {
+          "kind": "ack",
+          "orderId": "185109676314422934063032339998419601999",
+          "eventId": "185109676314422934063032339998419601999:ack",
+          "acceptedBaseLots": "1",
+          "venueOrderId": "1",
+          "receivedAt": 1797003586879
+        },
+        "position": "0"
+      },
+      {
+        "label": "Paper acknowledgment",
+        "event": {
+          "kind": "ack",
+          "orderId": "14908048391152548269983738011420826094",
+          "eventId": "14908048391152548269983738011420826094:ack",
+          "acceptedBaseLots": "1",
+          "venueOrderId": "2",
+          "receivedAt": 1797003586879
+        },
+        "position": "0"
+      },
+      {
+        "label": "Assume bid fills",
+        "event": {
+          "kind": "fill",
+          "orderId": "185109676314422934063032339998419601999",
+          "eventId": "185109676314422934063032339998419601999:scenario-fill",
+          "receivedAt": 1797003586880,
+          "filledBaseLots": "1"
+        },
+        "position": "1"
+      },
+      {
+        "label": "Request ask cancellation",
+        "event": {
+          "kind": "cancel-requested",
+          "orderId": "14908048391152548269983738011420826094",
+          "eventId": "14908048391152548269983738011420826094:cancel",
+          "receivedAt": 1797003586880
+        },
+        "position": "1"
+      },
+      {
+        "label": "Release unfilled ask",
+        "event": {
+          "kind": "cancelled",
+          "orderId": "14908048391152548269983738011420826094",
+          "eventId": "14908048391152548269983738011420826094:released",
+          "receivedAt": 1797003587130,
+          "releasedBaseLots": "1"
+        },
+        "position": "1"
+      },
+      {
+        "label": "Review reduce-only close",
+        "event": {
+          "kind": "intent",
+          "orderId": "261488731435211532866039645754734933836",
+          "eventId": "261488731435211532866039645754734933836:intent",
+          "receivedAt": 1797003587130,
+          "requestedBaseLots": "1",
+          "side": "sell",
+          "limitPriceQuoteLotsPerUnit": "46353000000"
+        },
+        "position": "1"
+      },
+      {
+        "label": "Acknowledge close",
+        "event": {
+          "kind": "ack",
+          "orderId": "261488731435211532866039645754734933836",
+          "eventId": "261488731435211532866039645754734933836:ack",
+          "receivedAt": 1797003587380,
+          "acceptedBaseLots": "1"
+        },
+        "position": "1"
+      },
+      {
+        "label": "Close against recorded bid",
+        "event": {
+          "kind": "fill",
+          "orderId": "261488731435211532866039645754734933836",
+          "eventId": "261488731435211532866039645754734933836:fill",
+          "receivedAt": 1797003587380,
+          "filledBaseLots": "1"
+        },
+        "position": "0"
+      }
+    ],
+    "final": {
+      "positionBaseLots": "0",
+      "orders": [
+        {
+          "orderId": "185109676314422934063032339998419601999",
+          "side": "buy",
+          "requestedBaseLots": "1",
+          "limitPriceQuoteLotsPerUnit": "46353000000",
+          "status": "filled",
+          "acceptedBaseLots": "1",
+          "filledBaseLots": "1",
+          "releasedBaseLots": "0",
+          "venueOrderId": "1"
+        },
+        {
+          "orderId": "14908048391152548269983738011420826094",
+          "side": "sell",
+          "requestedBaseLots": "1",
+          "limitPriceQuoteLotsPerUnit": "46360000000",
+          "status": "cancelled",
+          "acceptedBaseLots": "1",
+          "filledBaseLots": "0",
+          "releasedBaseLots": "1",
+          "venueOrderId": "2"
+        },
+        {
+          "orderId": "261488731435211532866039645754734933836",
+          "side": "sell",
+          "requestedBaseLots": "1",
+          "limitPriceQuoteLotsPerUnit": "46353000000",
+          "status": "filled",
+          "acceptedBaseLots": "1",
+          "filledBaseLots": "1",
+          "releasedBaseLots": "0"
+        }
+      ]
+    },
+    "closePrice": 46353,
+    "makerFee": 0.00023176500000000001,
+    "closeFee": 0.001622355
+  },
+  "observedEvents": [
+    {
+      "event": {
+        "kind": "intent",
+        "at": 1797003586629,
+        "clientOrderId": "185109676314422934063032339998419601999",
+        "side": "buy",
+        "requestedBaseLots": "1",
+        "limitPriceQuoteLotsPerSol": "46353000000"
+      },
+      "bookAt": 1797003586629
+    },
+    {
+      "event": {
+        "kind": "intent",
+        "at": 1797003586629,
+        "clientOrderId": "14908048391152548269983738011420826094",
+        "side": "sell",
+        "requestedBaseLots": "1",
+        "limitPriceQuoteLotsPerSol": "46360000000"
+      },
+      "bookAt": 1797003586629
+    },
+    {
+      "event": {
+        "kind": "paper-accepted",
+        "at": 1797003586879,
+        "clientOrderId": "185109676314422934063032339998419601999",
+        "paperQuoteId": 1,
+        "acceptedBaseLots": "1"
+      },
+      "bookAt": 1797003586629
+    },
+    {
+      "event": {
+        "kind": "paper-accepted",
+        "at": 1797003586879,
+        "clientOrderId": "14908048391152548269983738011420826094",
+        "paperQuoteId": 2,
+        "acceptedBaseLots": "1"
+      },
+      "bookAt": 1797003586629
+    },
+    {
+      "event": {
+        "kind": "paper-ended",
+        "at": 1797003605656,
+        "clientOrderId": "185109676314422934063032339998419601999",
+        "reason": "expired"
+      },
+      "bookAt": 1797003605656
+    },
+    {
+      "event": {
+        "kind": "paper-ended",
+        "at": 1797003605656,
+        "clientOrderId": "14908048391152548269983738011420826094",
+        "reason": "expired"
+      },
+      "bookAt": 1797003605656
+    }
+  ],
+  "scenarioBooks": [
+    1797003586629,
+    1797003586629,
+    1797003586629,
+    1797003586629,
+    1797003586629,
+    1797003586629,
+    1797003586629,
+    1797003586629,
+    1797003587190,
+    1797003587190
+  ],
+  "books": [
+    {
+      "receivedAt": 1797003586629,
+      "slot": 480255769,
+      "bids": [
+        [
+          46353,
+          0.1267
+        ],
+        [
+          46347,
+          0.4903
+        ],
+        [
+          46342,
+          1.1768
+        ],
+        [
+          46341,
+          0.02
+        ],
+        [
+          46336,
+          2.5101
+        ]
+      ],
+      "asks": [
+        [
+          46360,
+          0.005
+        ],
+        [
+          46363,
+          0.1267
+        ],
+        [
+          46366,
+          0.02
+        ],
+        [
+          46369,
+          0.4853
+        ],
+        [
+          46372,
+          0.08
+        ]
+      ]
+    },
+    {
+      "receivedAt": 1797003605656,
+      "slot": 480255861,
+      "bids": [
+        [
+          46420,
+          0.005
+        ],
+        [
+          46419,
+          0.1268
+        ],
+        [
+          46414,
+          0.02
+        ],
+        [
+          46413,
+          0.4855
+        ],
+        [
+          46408,
+          1.2573
+        ]
+      ],
+      "asks": [
+        [
+          46433,
+          0.005
+        ],
+        [
+          46439,
+          0.02
+        ],
+        [
+          46444,
+          0.1268
+        ],
+        [
+          46445,
+          0.08
+        ],
+        [
+          46450,
+          0.4855
+        ]
+      ]
+    },
+    {
+      "receivedAt": 1797003587190,
+      "slot": 480255772,
+      "bids": [
+        [
+          46353,
+          0.1267
+        ],
+        [
+          46348,
+          0.005
+        ],
+        [
+          46347,
+          0.4853
+        ],
+        [
+          46342,
+          1.1968
+        ],
+        [
+          46336,
+          2.5901
+        ]
+      ],
+      "asks": [
+        [
+          46361,
+          0.005
+        ],
+        [
+          46363,
+          0.1267
+        ],
+        [
+          46367,
+          0.02
+        ],
+        [
+          46369,
+          0.4853
+        ],
+        [
+          46373,
+          0.08
+        ]
+      ]
+    }
+  ],
+  "maxBookAgeMs": 1000,
+  "quoteLifetimeSlot": "480255859"
+}

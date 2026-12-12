@@ -27,6 +27,7 @@ import { checkPhoenixDevnet } from './phoenix-devnet.ts';
 import { compareSolExecution } from './sol-execution-study.ts';
 import { loadStrategyLab, parsePerpStrategySpec } from './strategy-evaluation.ts';
 import { openTheses } from './thesis-store.ts';
+import { marketQuotePreview } from './market-quote-preview.ts';
 import { handleThesisMcp, thesisMcpProtocols } from './thesis-mcp-protocol.ts';
 
 type Params = { id: string };
@@ -79,6 +80,15 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   app.get('/api/phoenix/markets', async (_request, reply) => {
     try { return await catalog(); }
     catch { return reply.code(503).send({ error: 'Phoenix market catalog is temporarily unavailable. Retry shortly.' }); }
+  });
+  app.get<{ Params: { market: string } }>('/api/phoenix/markets/:market/paper-quote', async ({ params }, reply) => {
+    if (!isArenaMarket(params.market)) return reply.code(400).send({ error: 'Choose a Phoenix perpetual market.' });
+    reply.header('Cache-Control', 'no-store');
+    try { return await marketQuotePreview(marketBase(params.market)); }
+    catch (error) {
+      return reply.code(422).send({ error: error instanceof Error && error.name !== 'TimeoutError' && error.message !== 'fetch failed'
+        ? error.message : 'Phoenix did not return a fresh market preview. Try again.' });
+    }
   });
   const store = openTheses(directory);
   const captures = new Map<string, { controller: AbortController; done: Promise<void> }>();
@@ -239,8 +249,8 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       if (commitment !== round.commitment) return reply.code(409).send({ error: 'This round has a different lock.' });
       const variant = round.variants.find(item => labVariantRef(item.draft) === reference);
       const at = Number(windowStartAt);
-      if (!reference || variant?.draft.kind !== 'momentum' || !round.report.windows.some(row => row.startAt === at)) {
-        return reply.code(400).send({ error: 'Select a saved momentum rule and decision window.' });
+      if (!reference || !variant || !round.report.windows.some(row => row.startAt === at)) {
+        return reply.code(400).send({ error: 'Select a saved strategy rule and decision window.' });
       }
       const ledger = store.paperRun(thesis.id, round);
       if (!ledger) return reply.code(409).send({ error: 'This round has no verified paper ledger.' });

@@ -58,6 +58,32 @@ Its result exposes the receipt as an object and each ledger as NDJSON text.
 This archive format covers the built-in two-sided maker strategy.
 Arena directional trial directories use a separate format.
 
+## Range breakout on Phoenix
+
+The breakout rule measures how far the current midpoint has risen above the highest observed midpoint during the previous eight seconds.
+At sample time `t`, the graph takes the fresh midpoint as of `t - 8s` as its starting value and examines book updates in `[t - 8s, t)` on the replay clock.
+All updates at `t` are excluded from the high, including earlier sequences with that same timestamp.
+The midpoint is calculated from best bid and ask in integer quote lots.
+The rule requires fresh reference books at offsets of 2, 4, 6 and 8 seconds.
+Missing required inputs produce an unavailable signal.
+
+```ts
+import { buildPhoenixStrategyGraph, compilePhoenixSignalGraph, priorWindowBooks } from '@v0cap/sdk';
+
+const definition = buildPhoenixStrategyGraph([{ kind: 'breakout', threshold: 0.5 }])!;
+const graph = compilePhoenixSignalGraph(definition);
+const sample = graph.evaluate(currentBook, freshBookAtLookback, undefined,
+  ago => priorWindowBooks(orderedFrames, sampledAt, ago, frame => frame.at, frame => frame.book));
+```
+
+Supply ordered frames and the sample timestamp on the same clock, and resolve lookbacks with the trial's book freshness cutoff.
+The output is `10_000 × (current midpoint - prior high) / prior high`, in basis points.
+For example, a recorded SOL-PERP update at 14:35:52.343 UTC on 11 December 2026 had a prior high of $56.625 and a midpoint of $56.655.
+Its 5.298 bps reading passed the 0.5 bps threshold.
+An entry still depends on position, window and execution constraints.
+In Arena, choose Range breakout, replay the pair and open **Inspect this decision**.
+A saved forward round also offers **Trace this decision** to step through the book, threshold and paper order intent checked against the ledger.
+
 ## Evaluate a signal at a book update
 
 ```ts
@@ -143,3 +169,56 @@ It uses the first approved quote pair per UTC day, treats the day as the indepen
 Interpreting these bounds assumes independent, representative days with a stable distribution of outcomes.
 Missing round reports block the gate.
 The result applies to replay at this market, size and order type.
+
+## Compare immediate execution with TWAP
+
+`priceForSize(book, side, quantityLots, marketUnits, limitQuoteLotsPerUnit?)` walks the indicated side of a Phoenix book.
+It returns the covered base lots and the volume-weighted price in USD if all requested lots fit.
+In graph v4, a `price-for-size-usd` node accepts a side, base-lot count as a decimal string, and the instrument’s tick size and lot precision.
+Use the full-size value as a numeric input to a threshold or change node.
+
+`openPaperTwap(databasePath, parent, frames, throughAt)` replays an execution schedule on recorded books in receipt order.
+Use a null book for a feed gap and a verified tape end time for `throughAt`.
+The parent locks market, signal and tape hashes, side, quantity in lots, absolute cap in quote lots per base unit, tick and fee terms, schedule, freshness and latency.
+One call to `next()` atomically journals the next paper child and its remaining displayed liquidity.
+Reopen the same database with the same terms and frames to resume.
+`report()` includes each child, its decision-time indication, arrival depth, fees and deadline shortfall.
+`close()` releases the database handle.
+
+From the repository root, use a frozen directional round and a local database path:
+
+```sh
+bun run paper:twap ROUND_DIRECTORY paper.sqlite result.json 5 2 momentum
+bun run paper:twap ROUND_DIRECTORY paper.sqlite result.json 5 Infinity momentum
+```
+
+The first invocation commits up to two new TWAP children.
+The second finishes the same five-child schedule.
+The comparison uses the first priced entry of the specified frozen strategy, verifies the source receipt, and checks that the immediate control reproduces its original fill and fee.
+The deadline midpoint values outstanding quantity for implementation shortfall.
+It is a reference mark and carries no fill guarantee.
+
+## Grid and technical analysis runners
+
+Open `/workspace/runners` to compare three paper strategies on one archived BTC-PERP market stream.
+The grid posts on both sides of its initial anchor and places the reverse order one spacing away after each completed rung.
+Open orders reserve capacity under the inventory cap.
+Its maker model shares each public print's volume across eligible orders in price and time order and requires a trade strictly through the resting price.
+TA uses closed midpoint bars, warms up after missing data, enters long on a qualifying cross and sells up to the held position on its exit cross.
+The EMA preset uses fast and slow exponential averages and the RSI preset uses Wilder smoothing.
+Both model 250 ms order latency and require a book received within one second.
+The report marks open positions and includes execution fees before funding.
+
+```sh
+bun run paper:strategy grid
+bun run paper:strategy ema
+bun run paper:strategy rsi
+bun run paper:strategy grid demo grid.sqlite 220
+bun run paper:strategy grid demo grid.sqlite Infinity report
+```
+
+Replace the preset with a JSON file matching `RunnerSpec` to configure level count, spacing, size, inventory cap, bar interval or indicator parameters.
+Replace `demo` with a verified Phoenix paper-stream archive folder to run another market.
+The CLI stores the complete decision and order ledger with the input cursor in SQLite.
+A zero packet budget reads the saved status and a subsequent invocation resumes the same locked configuration.
+The SDK function `startPhoenixRunner(rules, spec, tapeHash)` accepts receipt-ordered `PhoenixRunnerEvent` packets through `ingest` and returns the current ledger through `report()`.

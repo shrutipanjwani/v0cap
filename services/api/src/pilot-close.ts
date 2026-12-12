@@ -2,7 +2,7 @@ import { type Signature } from '@solana/kit';
 import { clientOrderId, document, sha256, type OrderJournal } from '@market-reps/execution';
 import { pilotLimits } from '@market-reps/execution/phoenix';
 import { getPilotBook, verifyPilotApproval, type createPilotVenue } from './phoenix-pilot-venue.ts';
-import { estimatedTradingFee, pilotClosePacket } from './phoenix-pilot-orders.ts';
+import { estimatedTradingFee, pilotClosePacket, pilotMarketUnits } from './phoenix-pilot-orders.ts';
 import { resolvePilotDispatch, type openPilotDispatches, type PilotDispatch } from './pilot-dispatch.ts';
 
 type Venue = Awaited<ReturnType<typeof createPilotVenue>>;
@@ -99,15 +99,15 @@ export function pilotClose(venue: Venue, journal: OrderJournal, outbox: ReturnTy
       const account = await venue.reviewAccount(position, 0n, 1n);
       const [rules, slot, live] = await Promise.all([venue.readRules(), venue.slot(), readBook()]);
       if (BigInt(live.book.slot) + 8n < slot || BigInt(live.book.slot) > slot + 15n) throw new Error('Close book and RPC disagree on slot.');
-      const tick = BigInt(rules.tickSize) * 100n;
+      const { tick } = pilotMarketUnits(rules);
       const side = position > 0n ? 'sell' : 'buy';
       const id = clientOrderId(venue.trader + ':close:' + attempt, live.receivedAt, live.book.slot, side);
       const expiry = slot + BigInt(pilotLimits.orderLifetimeSlots);
-      const packet = pilotClosePacket(position, tick, live.book.bids[0][0], live.book.asks[0][0], expiry, BigInt(id));
+      const packet = pilotClosePacket(position, rules, live.book.bids[0][0], live.book.asks[0][0], expiry, BigInt(id));
       const price = String(packet.priceInTicks! * tick);
       const wire = await venue.close(packet);
       const close: Terms = { clientOrderId: id, side, position: String(position), price, lastValidSlot: String(expiry),
-        estimatedFeeUsd: estimatedTradingFee(price, rules.takerFee * account.takerMultiplier) };
+        estimatedFeeUsd: estimatedTradingFee(price, rules.takerFee * account.takerMultiplier, rules) };
       const approval: Approval = { ...wire, id: sha256(document(wire)), kind: 'close', expiresAt: live.receivedAt + pilotLimits.maxApprovalMs };
       draft = { approval, close };
       return draft;

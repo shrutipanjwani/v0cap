@@ -65,3 +65,11 @@
 .market-results button:hover, .market-results button[aria-pressed=true] { background: #e9ede4; }
 .market-results small { display: block; color: #546057; }
 .market-capability { margin-top: 10px; font-size: 12px; color: #546057; }
+
+.research-entry { max-width: 760px; margin: 0 auto; }
+.research-heading:has(+ .research-entry) { max-width: 760px; margin-inline: auto; }
+.research-options { margin-block: 14px; }
+.research-options summary { cursor: pointer; font-size: 13px; color: var(--research-accent); }
+.workspace-views { display: flex; flex-wrap: wrap; gap: 18px; border-bottom: 1px solid currentColor; }
+.workspace-views button { background: transparent; color: inherit; border: 0; border-bottom: 2px solid transparent; padding: 10px 0; cursor: pointer; }
+.workspace-views button[aria-pressed="true"] { border-bottom-color: currentColor; font-weight: 700; }

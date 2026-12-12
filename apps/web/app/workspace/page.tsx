@@ -1,12 +1,9 @@
-import Link from 'next/link';
 import ThesisPanel from '../thesis-panel';
+import WorkspaceHeader from './workspace-header';
 
 export default function Workspace() {
   return <>
-    <header className="header"><div className="shell header-content">
-      <Link href="/" className="brand">v0cap</Link>
-      <nav aria-label="Workspace"><Link href="/#recorded-round">Recorded round</Link></nav>
-    </div></header>
+    <WorkspaceHeader />
     <main className="shell intro"><ThesisPanel /></main>
   </>;
 }

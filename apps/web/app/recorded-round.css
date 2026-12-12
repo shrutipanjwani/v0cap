@@ -84,3 +84,7 @@
   .series-key { display: none; }
   .event-row { grid-template-columns: 59px minmax(0, 1fr) auto; gap: 6px; }
 }
+
+.round-nav { margin-left: auto; font-size: 13px; color: var(--desk-green); text-decoration: none; }
+.replay-paths { display: grid; justify-items: start; gap: 9px; }
+.replay-paths > a + a { color: var(--desk-green); font-size: 13px; }

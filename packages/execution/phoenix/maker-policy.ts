@@ -13,3 +13,5 @@ export const legacyPaperPilotPolicy = { ...makerPolicy, version: 'phoenix-sol-ma
 
 export const paperPilotPolicy = { ...legacyPaperPilotPolicy, version: 'phoenix-sol-maker-paper-pilot-v2',
   quoteBaseLots: pilotLimits.quoteBaseLots, maxInventoryBaseLots: pilotLimits.maxInventoryBaseLots } as const;
+
+export const marketPaperPilotPolicy = { ...paperPilotPolicy, version: 'phoenix-market-maker-paper-v1' } as const;

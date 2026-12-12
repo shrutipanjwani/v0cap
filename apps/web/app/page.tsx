@@ -1,3 +1,4 @@
+import ArenaFunctions from './arena-functions';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import type { RecordedRound } from '@market-reps/arena-contract';
@@ -10,7 +11,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
   if (typeof skip === 'string') redirect('/workspace?skip=' + encodeURIComponent(skip) + '#saved-thesis');
   return <div className="replay-home">
     <header className="replay-topbar">
-      <div className="desk-width"><Link className="brand" href="/">v0cap</Link></div>
+      <div className="desk-width"><Link className="brand" href="/">v0cap</Link><ArenaFunctions /><Link className="round-nav" href="/workspace/fills">BTC execution replay ↗</Link></div>
     </header>
     <main className="desk-width">
       <section className="replay-intro" aria-labelledby="replay-title">
@@ -18,7 +19,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
           <h1 id="replay-title">Test your edge before you trade.</h1>
           <p>Compare strategies on recorded markets. See why they trade and what fills at your size.</p>
         </div>
-        <Link className="replay-start" href="/workspace#saved-thesis">Test a strategy <span aria-hidden="true">↗</span></Link>
+        <div className="replay-paths"><Link className="replay-start" href="/workspace#saved-thesis">Test a strategy <span aria-hidden="true">↗</span></Link><Link href="/workspace?start=agent#saved-thesis">Use Claude Code or Codex</Link></div>
       </section>
       <RecordedRoundDemo round={recordedRound as RecordedRound} />
     </main>
