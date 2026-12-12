@@ -1,7 +1,7 @@
 'use client';
 
 import MarketLotPreview from './market-lot-preview';
-import { useRef, useState } from 'react';
+import { useEffect,useRef, useState } from 'react';
 import { describeLabRule, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
 import type { ArenaInstrument, ArenaMarket } from '@market-reps/arena-contract';
 
@@ -16,6 +16,7 @@ export function MarketPicker({ market, instruments, changeMarket, disabled }: Ma
   const [query, setQuery] = useState('');
   const needle = query.trim().toLowerCase();
   const matches = instruments.filter(item => [item.market, item.name, item.assetClass, ...item.aliases].some(text => text.toLowerCase().includes(needle)));
+
   return <>
     <button type="button" className="market-trigger" disabled={disabled || !instruments.length} aria-haspopup="dialog"
       onClick={() => { setQuery(''); dialog.current?.showModal(); }}>{market} ▾</button>
@@ -35,19 +36,27 @@ export function MarketPicker({ market, instruments, changeMarket, disabled }: Ma
 export default function ResearchStart({ agentFirst, busy, start, market, instruments, changeMarket }: MarketSelection & {
   agentFirst: boolean;
   busy: string;
-  start: (title: string, notionalUsd: number, starterId?: string) => void;
+  start: (title: string, notionalUsd: number, starterId?: string, visibility?: 'public'|'private') => void;
 }) {
   const instrument = instruments.find(item => item.market === market);
   const starters = marketResearchStarters(market).filter(item => item.id !== 'cross-venue-basis' || instrument?.coinGeckoId);
   const [presetId, setPresetId] = useState<string>();
   const viewOnly = !!instrument?.paperBlocker && !instrument.sharedReplay;
   const [customQuestion, setCustomQuestion] = useState<string>();
+  useEffect(()=>{const idea=new URLSearchParams(location.search).get('idea');if(idea)setCustomQuestion(idea.slice(0,120));},[]);
   const defaultId = market === 'SOL-PERP' && instrument?.coinGeckoId ? 'cross-venue-basis' : 'book-depth';
   const preset = starters.find(option => option.id === presetId) ?? starters.find(option => option.id === defaultId) ?? starters[0];
   const question = customQuestion ?? preset.question;
+  const [visibility,setVisibility]=useState<'private'|'public'>('private');
   const [size, setSize] = useState('25000');
   const input = useRef<HTMLTextAreaElement>(null);
   const starter = starters.find(candidate => candidate.question === question.trim());
+  const suggested = customQuestion && !starter ? starters.find(candidate => candidate.id === (
+    /coingecko|cross.venue|venue.*disagree/i.test(customQuestion) ? 'cross-venue-basis' :
+    /breakout|range high/i.test(customQuestion) ? 'range-breakout' :
+    /taker|trade flow|aggressive buy/i.test(customQuestion) ? 'taker-flow' :
+    /depth|liquidity|momentum/i.test(customQuestion) ? 'book-depth' : '')) : undefined;
+
 
   return <>
     <header className="research-heading">
@@ -58,7 +67,7 @@ export default function ResearchStart({ agentFirst, busy, start, market, instrum
     <div className="research-entry">
       <form className="research-form" onSubmit={event => {
         event.preventDefault();
-        if (instrument && !viewOnly && question.trim() && Number(size) > 0) start(question.trim(), Number(size), agentFirst ? undefined : starter?.id);
+        if (instrument && !viewOnly && question.trim() && Number(size) > 0) start(question.trim(), Number(size), agentFirst ? undefined : starter?.id, visibility);
       }}>
         <div className="research-composer">
           <div className="research-field-title">
@@ -69,12 +78,16 @@ export default function ResearchStart({ agentFirst, busy, start, market, instrum
           {instrument?.paperBlocker && instrument.sharedReplay && <p className="market-capability">{instrument.paperBlocker}</p>}
           <textarea id="research-question" ref={input} required maxLength={120} rows={2} disabled={!!busy} value={question}
             placeholder={`When does a ${marketBase(market)} selloff turn into a buy?`} onChange={event => setCustomQuestion(event.target.value)} />
+          {suggested&&!agentFirst&&<button type="button" className="agent-entry" onClick={()=>{setPresetId(suggested.id);setCustomQuestion(undefined);}}>Use the {suggested.label.toLowerCase()} starter ↗</button>}
           <details className="research-options"><summary>Choose a starting question</summary><div className="research-presets" role="group" aria-label="Starting questions">
             {starters.map(option => <button type="button" key={option.id} disabled={!!busy}
               aria-pressed={starter?.id === option.id} onClick={() => { setPresetId(option.id); setCustomQuestion(undefined); }}>{option.label}</button>)}
             <button type="button" disabled={!!busy} onClick={() => { setCustomQuestion(''); input.current?.focus(); }}>Write my own</button>
           </div></details>
         </div>
+        <label id="visibility-choice" className="visibility-choice">Simulation visibility <select value={visibility} disabled={!!busy} onChange={e=>setVisibility(e.target.value==='public'?'public':'private')}>
+          <option value="private">Private workspace</option><option value="public">Public Arena results</option></select></label>
+        {visibility==='public'&&<p className="market-capability">Publishes variant names, market, P&amp;L and trade counts from this workspace. Rules stay owner-scoped.</p>}
         <div className="research-submit">
           <label htmlFor="research-size">Paper order size
             <span className="research-size"><span aria-hidden="true">$</span><input id="research-size" aria-label="Paper order size in USD"

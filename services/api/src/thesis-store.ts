@@ -6,7 +6,7 @@ import type { ArenaMarket, DevnetReleaseTerms, FundedRound, PaperRunLedger, Sele
 import { matchesFundedRound } from './funded-round.ts';
 import { matchesPaperRun, matchesRunFunding } from './paper-run-ledger.ts';
 import type { DevnetWalletChallenge } from './devnet-wallet.ts';
-type Record = { owner: string; agent?: { hash: string; expiresAt: number; selection?: { id: string; origin: string } }; thesis: Thesis; reviewedRoundId?: string;
+type Record = { walletOwner?: string; owner: string; agent?: { hash: string; expiresAt: number; selection?: { id: string; origin: string } }; thesis: Thesis; reviewedRoundId?: string;
   devnetWallet?: string; walletChallenge?: DevnetWalletChallenge;
   devnetReleaseApproval?: { terms: DevnetReleaseTerms; approvedAt: number; signature: string } };
 const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
@@ -75,6 +75,23 @@ export function openTheses(directory: string) {
     return [...trials.values()];
   }
 
+  function archiveReplay(id: string, replay: NonNullable<Thesis['replay']>) {
+    if(!/^[a-f0-9]{64}$/.test(replay.report.commitment)) throw new Error('Invalid replay commitment.');
+    writeImmutable(join(directory,'replays',id,replay.report.commitment+'.json'),replay);
+  }
+  function completedReplays(thesis:Thesis) {
+    const folder=join(directory,'replays',thesis.id);
+    let files:string[]=[];
+    try{files=readdirSync(folder);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    const reports=new Map<string,NonNullable<Thesis['replay']>>();
+    for(const name of files){
+      if(!/^[a-f0-9]{64}\.json$/.test(name))continue;
+      const replay=readArtifact<NonNullable<Thesis['replay']>>(join(folder,name));
+      if(replay && replay.report.commitment+'.json'===name)reports.set(replay.report.commitment,replay);
+    }
+    if(thesis.replay)reports.set(thesis.replay.report.commitment,thesis.replay);
+    return [...reports.values()];
+  }
   const fundedPath = (thesisId: string, trialId: string) => join(directory, 'accounting', thesisId, trialId + '.json');
   function legacyFunding(thesisId: string, trial: ThesisTrial) {
     try {
@@ -173,6 +190,8 @@ export function openTheses(directory: string) {
       }
     },
     archive,
+    archiveReplay,
+    completedReplays,
     completedTrials,
     fundedRound: (thesisId: string, trial: ThesisTrial) => legacyFunding(thesisId, trial)?.evidence,
     legacyFunding,
@@ -219,12 +238,14 @@ export function openTheses(directory: string) {
       record.reviewedRoundId = roundId;
       save(record);
     },
-    create(title: string, notionalUsd: number, variants: Thesis['variants'] = [], market: ArenaMarket = 'SOL-PERP') {
+    publicIds: () => db.prepare("SELECT id FROM theses WHERE json_extract(payload,'$.thesis.visibility')='public'").all().map(row => String(row.id)),
+    walletTheses: (wallet: string) => db.prepare("SELECT id,json_extract(payload,'$.thesis.title') AS title,json_extract(payload,'$.thesis.market') AS market FROM theses WHERE json_extract(payload,'$.walletOwner')=? ORDER BY rowid DESC").all(wallet),
+    create(title: string, notionalUsd: number, variants: Thesis['variants'] = [], market: ArenaMarket = 'SOL-PERP', visibility: 'private' | 'public' = 'private', walletOwner?: string) {
       const id = randomUUID();
       const token = credential();
-      const thesis = { id, title, market, notionalUsd, version: 1, variants,
+      const thesis = { id, title, market, visibility, notionalUsd, version: 1, variants,
         updates: [{ version: 1, at: Date.now(), message: 'Thesis saved.' }] };
-      if (insert.run(id, JSON.stringify({ owner: digest(token), thesis })).changes !== 1) throw new ThesisWriteConflict();
+      if (insert.run(id, JSON.stringify({ owner: digest(token), walletOwner, thesis })).changes !== 1) throw new ThesisWriteConflict();
       return { thesis, token };
     },
     authenticate(id: string, authorization: string | undefined) {

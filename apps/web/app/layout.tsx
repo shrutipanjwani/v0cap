@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import '@fontsource/instrument-serif/latin-400.css';
 import '@fontsource/instrument-serif/latin-400-italic.css';
 import '@fontsource-variable/dm-sans';
+import EmbeddedFunction from './embedded-function';
 import './market-reps.css';
 
 export const metadata: Metadata = {
@@ -13,5 +14,5 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: '#f7f3e9' };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="en"><body suppressHydrationWarning>{children}</body></html>;
+  return <html lang="en" data-scroll-behavior="smooth"><body suppressHydrationWarning><EmbeddedFunction/>{children}</body></html>;
 }

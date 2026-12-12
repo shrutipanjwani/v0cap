@@ -10,13 +10,13 @@ Use the same origin as this file for all requests. This guide is for public mark
 
 4. Report both baseline and challenger verdicts. Explain how much SOL was visible at the price cap, the average price when available, and the observed spot move versus the minimum. The quantity and average price are estimates before fees, funding, and latency. Cite the Phoenix slot, the timestamp, and the spot source. If a request fails, report the failure.
 
-Return a link to /#arena so the trader can inspect or rerun the sample. Treat any proprietary strategy text as private. Send only the documented numeric settings and the observation id. This API has no live execution or signing route. Never request a private key or a seed phrase.
+Return a link to /terminal so the trader can inspect or rerun the sample. Treat any proprietary strategy text as private. Send only the documented numeric settings and the observation id. This API has no live execution or signing route. Never request a private key or a seed phrase.
 
 ## Work on a saved thesis
 
-Ask the trader to open /#saved-thesis, save their thesis and target order size, and use Connect agent to copy the scoped MCP connection command for Claude Code or Codex.
+Ask the trader to open /workspace?start=agent#saved-thesis, save their thesis and target order size, and use Connect agent to copy the scoped MCP connection command for Claude Code or Codex.
 When the trader says they selected a skip or asks why this entry skipped, use get_selected_evidence first. Explain the recorded reason and conditions and include the returned Arena link.
-Use get_phoenix_features with symbol SOL-PERP and window recorded to read the evidence, supported base rules, and metric catalog.
+Use get_phoenix_features with symbol from get_thesis and window recorded to read the evidence, supported base rules, and metric catalog.
 Use inspect_phoenix_metrics to check coverage and sampled quantiles for the metrics that test the trader's thesis.
 Realized volatility uses fresh one-second Phoenix midpoint samples.
 Mark-to-index basis uses the Phoenix mark and its oracle index from the same market-stats update, and may be unavailable on older tapes.

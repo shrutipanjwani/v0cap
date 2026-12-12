@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 const functions = [
+  { code: 'TERM', title: 'Open function terminal', href: '/terminal' },
+  { code: 'PUBLIC', title: 'Browse public simulations', href: '/arena' },
   { code: 'ARENA BTC', title: 'Private BTC workspace', href: '/workspace?market=BTC-PERP' },
   { code: 'ARENA SOL', title: 'Private SOL workspace', href: '/workspace?market=SOL-PERP' },
-  { code: 'TRACE', title: 'Recorded strategy decision', href: '/#decision-inspector' },
+  { code: 'TRACE', title: 'Recorded strategy decision', href: '/round#decision-inspector' },
   { code: 'RUNNERS BTC', title: 'Replay grid and indicator strategies', href: '/workspace/runners' },
   { code: 'TWAP BTC', title: 'Compare immediate and sliced execution', href: '/workspace/execution' },
   { code: 'FILLS BTC', title: 'BTC execution replay', href: '/workspace/fills' },

@@ -26,6 +26,8 @@ import { verifiedDevnetSettlement } from './privacy-rehearsal-state.ts';
 import { checkPhoenixDevnet } from './phoenix-devnet.ts';
 import { compareSolExecution } from './sol-execution-study.ts';
 import { loadStrategyLab, parsePerpStrategySpec } from './strategy-evaluation.ts';
+import { workspaceIdentity } from './workspace-identity.ts';
+import { listArenaSimulations } from './simulation-board.ts';
 import { openTheses } from './thesis-store.ts';
 import { marketQuotePreview } from './market-quote-preview.ts';
 import { handleThesisMcp, thesisMcpProtocols } from './thesis-mcp-protocol.ts';
@@ -91,6 +93,8 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     }
   });
   const store = openTheses(directory);
+  const identity = workspaceIdentity(app,directory,store);
+  app.get('/api/arena/simulations', async (_request,reply) => reply.header('Cache-Control','no-store').send(listArenaSimulations(store)));
   const captures = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const streams = new Set<() => void>();
   const privacyRingsStatus = createPrivacyRingsProbe();
@@ -150,7 +154,9 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   }
 
   function authorize(request: ThesisRequest, reply: FastifyReply, ownerOnly = false) {
-    const access = store.authenticate(request.params.id, request.headers.authorization);
+    const sessionRecord = request.headers.authorization === 'Bearer wallet-session' ? store.get(request.params.id) : undefined;
+    const access = sessionRecord?.walletOwner && identity.wallet(request) === sessionRecord.walletOwner
+      ? {role:'owner' as const, record:sessionRecord} : store.authenticate(request.params.id, request.headers.authorization);
     if (!access) {
       reply.code(401).send({ error: 'A valid thesis key is required.' });
       return;
@@ -172,7 +178,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     await Promise.allSettled([...captures.values()].map(capture => capture.done));
   });
 
-  app.post<{ Body: { title?: unknown; notionalUsd?: unknown; starterId?: unknown; market?: unknown } }>(root, async (request, reply) => {
+  app.post<{ Body: { title?: unknown; notionalUsd?: unknown; starterId?: unknown; market?: unknown; visibility?: unknown } }>(root, async (request, reply) => {
     const title = typeof request.body?.title === 'string' ? request.body.title.trim() : '';
     const size = request.body?.notionalUsd;
     if (!title || title.length > 120 || typeof size !== 'number' || !Number.isFinite(size) || size < 0.01 || size > maxReplayNotionalUsd) {
@@ -189,9 +195,21 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (request.body?.starterId !== undefined && (!selected || selected.question !== title)) {
       return reply.code(400).send({ error: 'Select a supported starting question or start from your own idea.' });
     }
-    return reply.code(201).send(store.create(title, size, selected?.variants, market));
+    const visibility=request.body.visibility ?? 'private';
+    if(visibility!=='private' && visibility!=='public') return reply.code(400).send({error:'Choose public or private.'});
+    const wallet=identity.wallet(request);
+    const created=store.create(title,size,selected?.variants,market,visibility,wallet);
+    return reply.code(201).send(wallet?{thesis:created.thesis,token:'wallet-session'}:created);
   });
 
+  app.post<{Params:Params; Body:{visibility?:unknown}}>(root+'/:id/visibility',async(request,reply)=>{
+    const access=authorize(request,reply,true);
+    if(!access) return;
+    const visibility=request.body?.visibility;
+    if(visibility!=='private' && visibility!=='public') return reply.code(400).send({error:'Choose public or private.'});
+    access.record.thesis.visibility=visibility;
+    return store.update(access.record,'Simulation results are '+visibility+'.');
+  });
   app.get<{ Params: Params }>(root + '/:id', async (request, reply) => authorize(request, reply)?.record.thesis);
 
   app.get<{ Params: Params; Querystring: { commitment?: string; windowStartAt?: string; baseline?: string; challenger?: string; roundId?: string } }>(
@@ -667,6 +685,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const hash = commitment({ protocol: 'strategy-lab-replay-v2', tapeId: source.tapeId, spec, variants, lockedAt });
     const report = source.evaluate(variants.map(variant => variant.draft), hash, lockedAt, undefined, undefined, true);
     if (record.thesis.trial) store.preserveReplayBaseline(record.thesis, record.thesis.trial);
+    if(record.thesis.replay)store.archiveReplay(record.thesis.id,record.thesis.replay);
     record.thesis.replay = { variants, report, ...(request.body?.roundId && { sourceRoundId: request.body.roundId }) };
     store.update(record, `Recorded replay completed with ${report.comparableWindows} comparable windows.`);
     return record.thesis.replay;

@@ -16,7 +16,7 @@ import SavedPairedDecision from './saved-paired-decision';
 import StrategyLabChart, { labSeriesColor } from './strategy-lab-chart';
 import './research-start.css';
 import { requestArena } from './arena-api';
-import { connectionKey } from './thesis-access';
+import { connectionKey, rememberWorkspace } from './thesis-access';
 
 type Connection = { id: string; token: string; seen: number };
 type PinnedSkip = { evidence: SelectedSkip; url: string; expiresAt: number };
@@ -288,8 +288,12 @@ export default function ThesisPanel() {
       const selected = query.has('skip') || query.has('market') ? query.get('market') : localStorage.getItem(activeMarketKey);
       const active = isArenaMarket(selected) ? selected : 'SOL-PERP';
       setMarket(active);
-      const saved = localStorage.getItem(connectionKey(active));
-      if (saved) {
+      const deviceId=query.get('deviceThesis');
+      const saved = deviceId && /^[a-f0-9-]{36}$/.test(deviceId) ? localStorage.getItem('v0cap.saved.'+deviceId) : localStorage.getItem(connectionKey(active));
+      const accountId=query.get('accountThesis');
+      if (accountId && /^[a-f0-9-]{36}$/.test(accountId)) {
+        setConnection({id:accountId,token:'wallet-session',seen:0});
+      } else if (saved && query.get('new')!=='1') {
         const value = JSON.parse(saved) as Connection;
         setConnection(value);
         setSeen(value.seen);
@@ -402,7 +406,7 @@ export default function ThesisPanel() {
     if (next === market) return;
     try {
       localStorage.setItem(activeMarketKey, next);
-      if (connection || localStorage.getItem(connectionKey(next))) window.location.assign(window.location.pathname);
+      if (connection || localStorage.getItem(connectionKey(next))) window.location.assign('/workspace?market='+encodeURIComponent(next));
       else {
         window.history.replaceState(null, '', window.location.pathname + '?market=' + encodeURIComponent(next));
         setMarket(next);
@@ -412,14 +416,18 @@ export default function ThesisPanel() {
     }
   }
 
-  function startResearch(title: string, notionalUsd: number, starterId?: string) {
+  function startResearch(title: string, notionalUsd: number, starterId?: string, visibility: 'private'|'public' = 'private') {
     void act(!starterId ? 'Opening workspace…' : instrument?.sharedReplay ? 'Running replay…' : 'Locking paper round…', async () => {
       const { thesis: created, token } = await request<{ thesis: Thesis; token: string }>('/api/theses', undefined,
-        { title, notionalUsd, starterId, market });
+        { title, notionalUsd, starterId, market, visibility });
       const owner = { id: created.id, token, seen: created.version };
       setConnection(owner);
       setThesis(created);
       setSeen(owner.seen);
+      const previous=localStorage.getItem(connectionKey(market));
+      if(previous){const item=JSON.parse(previous) as Connection;if(!localStorage.getItem('v0cap.saved.'+item.id))rememberWorkspace({...item,title:market+' workspace',market});}
+      rememberWorkspace({...owner,title:created.title,market});
+      window.history.replaceState(null,'',window.location.pathname+'?market='+encodeURIComponent(market)+'&'+(token==='wallet-session'?'accountThesis':'deviceThesis')+'='+created.id);
       localStorage.setItem(connectionKey(market), JSON.stringify(owner));
       if (starterId) {
         if (instrument?.sharedReplay) await request(endpoint(created.id) + '/replay', token, {});
@@ -507,6 +515,10 @@ export default function ThesisPanel() {
         <div className="thesis-market-switch"><MarketPicker instruments={instruments} market={market} changeMarket={changeMarket} disabled={!!busy} />
           <span role="status">{campaignActive ? 'Campaign active' : live ? 'Paper workspace' : 'Connecting…'}</span></div>
       </header>
+      <details className="research-options"><summary>Visibility · {thesis.visibility??'private'}</summary>
+        <p>Public Arena shows the market, variant names, P&amp;L and trades for this workspace. Rules and wallet details stay private.</p>
+        <button type="button" disabled={!!busy} onClick={()=>void act('Saving visibility…',async()=>setThesis(await request<Thesis>(thesisEndpoint+'/visibility',connection.token,
+          {visibility:thesis.visibility==='public'?'private':'public'})))}>{thesis.visibility==='public'?'Remove from public Arena':'Publish results to Arena'}</button></details>
       {hasResults && <nav className="workspace-views" aria-label="Thesis views">
         <button type="button" aria-pressed={activeView === 'results'} onClick={() => setView('results')}>Results</button>
         <button type="button" aria-pressed={activeView === 'rules'} onClick={() => setView('rules')}>Strategy rules</button>

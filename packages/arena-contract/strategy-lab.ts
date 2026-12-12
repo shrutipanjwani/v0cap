@@ -234,6 +234,7 @@ export function summarizeLabExecution(report: LabReport, reference: string) {
   return summary;
 }
 export type Thesis = {
+  visibility?: 'private' | 'public';
   id: string;
   title: string;
   market?: ArenaMarket;

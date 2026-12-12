@@ -38,6 +38,8 @@ section[id] { scroll-margin-top: 22px; }
 
 .header { border-bottom: 1px solid var(--line); }
 .header-content { min-height: 78px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.in-terminal .header,.in-terminal .product-nav,.in-terminal .replay-topbar{display:none}
+.in-terminal main.intro{padding-top:20px}
 .brand { font: 400 26px/1 'Departure Mono', var(--mono); letter-spacing: .015em; -webkit-text-stroke: .35px; text-decoration: none; white-space: nowrap; }
 .header nav { display: flex; align-items: center; gap: 24px; font-size: 14px; font-weight: 650; }
 .header nav a { text-decoration: none; }

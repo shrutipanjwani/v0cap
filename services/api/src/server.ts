@@ -9,6 +9,7 @@ import { defaultReplaySetup, readRecordedReplayRules, replayFills } from './fill
 import { observeMarket, prepareObservation } from './market.ts';
 import { OrderReviewError, reviewOrder } from './order-review.ts';
 import { simulateOrder } from './order-transaction.ts';
+import { registerTerminalGraph } from './terminal-graph.ts';
 import { registerPaperRunners } from './public-runners.ts';
 import { registerPublicExecutionStudy } from './public-twap.ts';
 import { registerStrategyLab } from './strategy-lab.ts';
@@ -84,6 +85,7 @@ app.get('/replay.json', async () => recorded);
 app.get('/api/strategy-example', async () => strategyExample);
 app.get('/api/forward-example', async () => forwardExample);
 app.get('/api/perp-forward-example', async () => perpForwardExample);
+registerTerminalGraph(app);
 registerPublicExecutionStudy(app);
 registerPaperRunners(app);
 await registerStrategyLab(app);
