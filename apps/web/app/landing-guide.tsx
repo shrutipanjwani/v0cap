@@ -125,6 +125,12 @@ export function LandingFooter() {
               </a>{' '}
               <span>price and cross-venue derivatives data</span>
             </p>
+            <p>
+              <a className="footer-source" href="https://solana.com/">
+                <img src="/solana-mark.svg" alt="" width="16" height="16" />Solana
+              </a>{' '}
+              <span>onchain slots for Phoenix perp order book updates</span>
+            </p>
           </div>
         </div>
         <div className="footer-credits">
