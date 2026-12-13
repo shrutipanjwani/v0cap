@@ -2,7 +2,21 @@ import type { FastifyInstance } from 'fastify';
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import type { ExecutionFrame } from '@market-reps/execution/phoenix';
-type Quote = { at: number; bid: number; ask: number };
+import type { TerminalQuote } from '@market-reps/arena-contract';
+import { isArenaMarket, marketBase } from '@market-reps/arena-contract';
+import { readPhoenixBook } from './phoenix-book.ts';
+
+function quote(book: NonNullable<ExecutionFrame['book']>, at: number): TerminalQuote {
+  return {
+    at,
+    slot: book.slot,
+    bid: book.bids[0][0],
+    ask: book.asks[0][0],
+    bids: book.bids.slice(0, 8),
+    asks: book.asks.slice(0, 8),
+  };
+}
+
 async function read(market: string) {
   let frames: ExecutionFrame[];
   if (market === 'BTC-PERP') {
@@ -17,8 +31,8 @@ async function read(market: string) {
       .filter((r) => r.kind === 'book' || r.kind === 'gap')
       .map((r) => ({ at: r.receivedAt, book: r.kind === 'book' ? r : null }));
   }
-  const segments: Quote[][] = [];
-  let current: Quote[] = [];
+  const segments: TerminalQuote[][] = [];
+  let current: TerminalQuote[] = [];
   for (const frame of frames) {
     const bid = frame.book?.bids[0]?.[0],
       ask = frame.book?.asks[0]?.[0],
@@ -26,19 +40,43 @@ async function read(market: string) {
     if (!bid || !ask || bid >= ask || (prior && frame.at - prior.at > 1000)) {
       current = [];
     }
-    if (bid && ask && bid < ask) {
+    if (frame.book && bid && ask && bid < ask) {
       if (!current.length) segments.push(current);
-      current.push({ at: frame.at, bid, ask });
+      current.push(quote(frame.book, frame.at));
     }
   }
   return { market, segments };
 }
 export function registerTerminalGraph(app: FastifyInstance) {
-  app.get<{ Params: { market: string } }>('/api/terminal/markets/:market/chart', async ({ params }, reply) => {
-    if (!['BTC-PERP', 'SOL-PERP'].includes(params.market))
-      return reply
-        .code(404)
-        .send({ error: 'No public recorded price series for this market. Open a worksheet to record a paper round.' });
-    return read(params.market);
+  const pending = new Map<string, Promise<TerminalQuote>>();
+  app.get<{ Params: { market: string } }>('/api/terminal/markets/:market/book', async ({ params }, reply) => {
+    if (!isArenaMarket(params.market)) return reply.code(400).send({ error: 'Choose a Phoenix market.' });
+    reply.header('Cache-Control', 'no-store');
+    const market = params.market;
+    let request = pending.get(market);
+    if (!request) {
+      request = readPhoenixBook(marketBase(market))
+        .then(({ book, receivedAt }) => quote(book, receivedAt))
+        .finally(() => pending.delete(market));
+      pending.set(market, request);
+    }
+    try {
+      return await request;
+    } catch {
+      return reply.code(503).send({ error: 'Phoenix book unavailable. Retrying live feed.' });
+    }
   });
+  app.get<{ Params: { market: string } }>(
+    '/api/terminal/markets/:market/chart',
+    async ({ params }, reply) => {
+      if (!['BTC-PERP', 'SOL-PERP'].includes(params.market))
+        return reply
+          .code(404)
+          .send({
+            error:
+              'No public recorded price series for this market. Open a worksheet to record a paper round.',
+          });
+      return read(params.market);
+    },
+  );
 }

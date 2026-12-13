@@ -1,79 +1,82 @@
 'use client';
 import { useEffect, useState } from 'react';
+import type { TerminalQuote } from '@market-reps/arena-contract';
 import { requestArena } from '../../arena-api';
-type Quote = { at: number; bid: number; ask: number };
-const clock = (n: number) => new Date(n).toISOString().slice(11, 23);
-export default function Graph({ market }: { market: string }) {
-  const [groups, set] = useState<Quote[][]>([]),
+import MarketPanel from '../market-panel';
+
+export default function Graph({ market, live = false }: { market: string; live?: boolean }) {
+  const [mode, setMode] = useState(live ? 'live' : 'recorded');
+  return (
+    <main className="market-viewer">
+      <nav aria-label="Market data source">
+        <button aria-pressed={mode === 'live'} onClick={() => setMode('live')}>
+          Live book
+        </button>
+        {['SOL-PERP', 'BTC-PERP'].includes(market) && (
+          <button aria-pressed={mode === 'recorded'} onClick={() => setMode('recorded')}>
+            Recorded tape
+          </button>
+        )}
+      </nav>
+      <MarketFeed key={market + mode} market={market} live={mode === 'live'} />
+    </main>
+  );
+}
+
+function MarketFeed({ market, live }: { market: string; live: boolean }) {
+  const [groups, set] = useState<TerminalQuote[][]>([]),
     [index, choose] = useState(0),
-    [error, fail] = useState('');
+    [message, say] = useState('');
   useEffect(() => {
     const abort = new AbortController();
-    set([]);
-    fail('');
-    choose(0);
-    void requestArena<{ segments: Quote[][] }>('/api/terminal/markets/' + encodeURIComponent(market) + '/chart', {
-      signal: abort.signal,
-    })
-      .then((r) => {
-        set(r.segments);
-        choose(r.segments.flat().length - 1);
-      })
-      .catch((e) => {
-        if (!abort.signal.aborted) fail(e.message);
-      });
-    return () => abort.abort();
-  }, [market]);
-  const all = groups.flat(),
-    q = all[index],
-    first = all[0],
-    last = all.at(-1),
-    mid = (q: Quote) => (q.ask + q.bid) / 2;
-  const ys = all.map(mid),
-    lo = Math.min(...ys),
-    hi = Math.max(...ys);
-  const x = (r: Quote) => ((r.at - first.at) / (last!.at - first.at || 1)) * 590 + 5,
-    y = (r: Quote) => 150 - ((mid(r) - lo) / (hi - lo || 1)) * 135;
+    let timer: ReturnType<typeof setTimeout>;
+    const path = '/api/terminal/markets/' + encodeURIComponent(market);
+    async function refresh() {
+      try {
+        if (live) {
+          const quote = await requestArena<TerminalQuote>(path + '/book', { signal: abort.signal });
+          if (abort.signal.aborted) return;
+          set((groups) => {
+            const history = groups[0] ?? [],
+              previous = history.at(-1);
+            if (
+              previous &&
+              (quote.at <= previous.at || quote.slot < previous.slot || quote.at - previous.at > 5000)
+            )
+              return [[quote]];
+            return [[...history.slice(-119), quote]];
+          });
+        } else {
+          const tape = await requestArena<{ segments: TerminalQuote[][] }>(path + '/chart', {
+            signal: abort.signal,
+          });
+          if (abort.signal.aborted) return;
+          set(tape.segments);
+          choose(Math.max(0, tape.segments.flat().length - 1));
+        }
+        say('');
+      } catch (error) {
+        if (abort.signal.aborted) return;
+        set([]);
+        say(error instanceof Error ? error.message : 'Market data unavailable.');
+      } finally {
+        if (live && !abort.signal.aborted) timer = setTimeout(refresh, 2000);
+      }
+    }
+    void refresh();
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [market, live]);
   return (
-    <main className="market-graph">
-      <p className="product-label">GP / PHOENIX / RECORDED</p>
-      <h1>{market}</h1>
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : q && last ? (
-        <>
-          <h2>{mid(q).toLocaleString('en-US', { style: 'currency', currency: 'USD' })}</h2>
-          <p>Midpoint · {clock(q.at)} UTC</p>
-          <svg viewBox="0 0 600 166" role="img" aria-label="Recorded Phoenix midpoint by receipt time">
-            {groups.map((g, i) => (
-              <polyline
-                key={i}
-                points={g.map((q) => x(q) + ',' + y(q)).join(' ')}
-                fill="none"
-                stroke="#88dec8"
-                strokeWidth="2"
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-            <circle cx={x(q)} cy={y(q)} r="4" fill="white" />
-          </svg>
-          <label>
-            Inspect quote{' '}
-            <input
-              type="range"
-              min={0}
-              max={all.length - 1}
-              value={index}
-              onChange={(e) => choose(Number(e.target.value))}
-            />
-          </label>
-          <p>
-            Bid {q.bid} · Ask {q.ask} · {new Date(first.at).toISOString().slice(0, 10)} UTC
-          </p>
-        </>
-      ) : (
-        <p>Loading recorded quotes…</p>
-      )}
-    </main>
+    <MarketPanel
+      market={market}
+      groups={groups}
+      index={live ? (groups[0]?.length ?? 0) - 1 : index}
+      onIndex={live ? undefined : choose}
+      message={message}
+      source={live ? (groups.length ? 'Live · sampled' : 'Awaiting feed') : 'Recorded tape'}
+    />
   );
 }

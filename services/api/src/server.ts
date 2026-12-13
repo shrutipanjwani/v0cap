@@ -68,7 +68,7 @@ const orderSimulationSchema = {
 };
 
 const app = Fastify({
-  logger: true,
+  logger: { serializers: { req: request => ({ method: request.method, url: request.url?.split('?')[0] }) } },
   bodyLimit: 4_096,
   requestTimeout: 10_000,
   keepAliveTimeout: 60_000,

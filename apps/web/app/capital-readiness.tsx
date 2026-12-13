@@ -120,13 +120,13 @@ export default function CapitalReadinessPanel({ endpoint, token, version, live, 
             <button type="button" className="review-link" onClick={() => void verifyRing()} disabled={checking}>{checking ? 'Checking…' : 'Check devnet'}</button>
             {ringError && <p role="alert">{ringError}</p>}
             {ring && <p role="status">{ring.status === 'verified'
-              ? <>Verified at finalized slot {ring.slot?.toLocaleString('en-US')}. <a href={`https://explorer.solana.com/address/${ring.program}?cluster=devnet`} target="_blank" rel="noreferrer">View program ↗</a></>
+              ? <>Verified at finalized slot {ring.slot?.toLocaleString('en-US')}. <a href={`https://explorer.solana.com/address/${ring.program}?cluster=devnet`} target="_blank" rel="noreferrer">View program</a></>
               : ring.status === 'mismatch' ? 'The cluster or account owners did not match the expected deployment.' : 'Solana devnet did not return the required accounts.'}</p>}
           </li>
           <li><strong>Reconcile a wallet-authorized devnet SOL deposit and withdrawal.</strong> {settlement ? <>
             Verified.
-            <p><a href={`https://explorer.solana.com/tx/${settlement.deposit.signature}?cluster=devnet`} target="_blank" rel="noreferrer">Finalized deposit ↗</a>
-              {' · '}<a href={`https://explorer.solana.com/tx/${settlement.withdrawal.signature}?cluster=devnet`} target="_blank" rel="noreferrer">Finalized withdrawal ↗</a></p>
+            <p><a href={`https://explorer.solana.com/tx/${settlement.deposit.signature}?cluster=devnet`} target="_blank" rel="noreferrer">Finalized deposit</a>
+              {' · '}<a href={`https://explorer.solana.com/tx/${settlement.withdrawal.signature}?cluster=devnet`} target="_blank" rel="noreferrer">Finalized withdrawal</a></p>
             <p>Test wallet shielded balance · {settlement.shieldedAfterDepositLamports / 1_000_000_000} SOL after deposit · {settlement.shieldedAfterWithdrawLamports / 1_000_000_000} SOL after withdrawal</p>
           </> : readiness?.boundDevnetWallet ? 'Awaiting finalized settlement for this wallet.' : 'Verify your wallet to view its settlement receipt.'}</li>
           <li><strong>Review conditional release to Phoenix.</strong>

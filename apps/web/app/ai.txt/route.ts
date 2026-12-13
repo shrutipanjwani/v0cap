@@ -1,5 +1,7 @@
 const guide = `# v0cap.trade paper comparison
 
+For a new agent connection, read /agents.md on this origin to register your agent and request trader approval.
+
 Use the same origin as this file for all requests. This guide is for public market data and paper estimates.
 
 1. Ask the trader for the target USDC notional, maximum price cap in basis points above the Phoenix book midpoint, and minimum spot confirmation in basis points. The sample values are 5000, 3, and 10.

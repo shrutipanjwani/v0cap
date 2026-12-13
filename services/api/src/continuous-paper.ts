@@ -299,21 +299,25 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
       }
       return true;
     },
-    publicResults(thesis: string): ArenaSimulation[] {
+    publicResults(thesis: string, phase: 'active' | 'finished'): ArenaSimulation[] {
       const result: ArenaSimulation[] = [];
+      const filter = phase === 'active' ? "status='running'" : "status!='running'";
       for (const row of db
-        .prepare('SELECT id,digest,market,status,summary FROM runs WHERE thesis=? ORDER BY rowid DESC')
+        .prepare("SELECT id,digest,market,status,summary,lock FROM runs WHERE thesis=? AND " + filter + " ORDER BY rowid DESC")
         .iterate(thesis)) {
         const summary =
           runs.get(String(row.id))?.account.summary() ??
           (row.summary ? (JSON.parse(String(row.summary)) as ReturnType<ReturnType<typeof account>['summary']>) : null);
         if (!summary) continue;
+        const source = runs.get(String(row.id))?.source ?? JSON.parse((JSON.parse(String(row.lock)) as Lock).sourceJson) as Source;
         const cohort = hash('paper-arena:' + String(row.digest)).slice(0, 24);
         for (const [i, v] of summary.variants.entries()) {
           const scored = row.status !== 'failed' && !summary.missingFunding && v.closed > 0;
           result.push({
             id: hash(cohort + ':' + i).slice(0, 24),
             label: v.name,
+            agent:source.variants[i]?.agent,
+            observedAt:summary.lastBookAt ?? undefined,
             cohort,
             market: String(row.market),
             mode: 'Continuous',

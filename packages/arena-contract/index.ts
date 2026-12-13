@@ -13,10 +13,14 @@ export type { SelectedSkip, SkipSelection } from './strategy-lab.ts';
 export type { DevnetReleaseReview, DevnetReleaseTerms, PhoenixDevnetDestination } from './strategy-lab.ts';
 export type { CrossVenuePerpContext, ForwardTrialReport, ForwardTrialSummary, PerpCohortCandidate, PerpCohortReport, PerpCohortSummary, PerpFlowEvidence, PerpForwardReport, PerpForwardSummary, PerpStrategySpec, SpotFlowEvidence, StrategyFill, StrategyReplayReport, StrategyRun, StrategySpec } from './strategy-replay.ts';
 
-export type ArenaSimulation = { id: string; label: string; market: string; mode: 'Replay' | 'Forward' | 'Continuous'; cohort: string;
+export type AgentCredit = { id: string; name: string; host: string; trader: string };
+export const agentHosts = ['Claude', 'ChatGPT', 'Grok', 'Muse', 'Hermes', 'Codex', 'Other'] as const;
+export type ArenaSimulation = { agent?: AgentCredit; observedAt?: number; id: string; label: string; market: string; mode: 'Replay' | 'Forward' | 'Continuous'; cohort: string;
   status: string; curve: number[]; pnl: number | null; trades: number; drawdown: number | null; funding: boolean; eligible: boolean };
 export type MarketBar = { time: number; close: number };
 export type BookLevel = [price: number, quantity: number];
+
+export type TerminalQuote = { at: number; slot: number; bid: number; ask: number; bids: BookLevel[]; asks: BookLevel[] };
 
 export type Observation = {
   id: string;

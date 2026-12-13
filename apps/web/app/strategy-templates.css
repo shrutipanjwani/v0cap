@@ -1,0 +1,100 @@
+.product.strategy-library-page,
+.strategy-templates {
+  color: #f2f2f2;
+  background: #101010;
+}
+.landing-research > .strategy-templates { width: 100%; }
+.template-content {
+  width: min(1190px, 91%);
+  margin-inline: auto;
+  padding-block: clamp(64px, 7vw, 104px);
+  text-align: center;
+}
+.template-intro { margin-bottom: clamp(30px, 4vw, 56px); }
+.template-intro :is(h1, h2) {
+  max-width: 20ch;
+  margin: 0 auto;
+  font-size: clamp(36px, 5vw, 70px);
+  line-height: 1.02;
+  font-weight: 500;
+  letter-spacing: -.055em;
+  text-wrap: balance;
+}
+.template-intro p {
+  margin: 18px auto 0;
+  color: #b6b6b6;
+  font-size: clamp(16px, 1.4vw, 20px);
+  text-wrap: balance;
+}
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+  text-align: left;
+}
+.template-grid article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: clamp(20px, 2.2vw, 34px);
+  border: 1px solid #383838;
+  background: #1a1a1a;
+}
+.template-market {
+  color: #b6b6b6;
+  font-size: 12px;
+  letter-spacing: .055em;
+}
+.template-grid :is(h2, h3) {
+  margin: 20px 0 8px;
+  font-size: clamp(21px, 2vw, 28px);
+  line-height: 1.12;
+  letter-spacing: -.04em;
+  font-weight: 550;
+}
+.template-grid article > p {
+  margin: 0 0 24px;
+  color: #bcbcbc;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.template-preview {
+  gap: 10px;
+  max-width: 1050px;
+  margin-inline: auto;
+}
+.template-preview article { padding: 18px 20px; }
+.template-preview h3 {
+  margin: 10px 0 5px;
+  font-size: 20px;
+}
+.template-preview article > p {
+  margin-bottom: 14px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.template-grid .prompt-example button,
+.template-content .template-browse {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid #555;
+  border-radius: 0;
+  background: transparent;
+  color: #f2f2f2;
+  font: 550 14px/1.4 var(--font-sans);
+  text-decoration: none;
+}
+.template-content .template-browse {
+  margin-top: 28px;
+  background: #eee;
+  border-color: #eee;
+  color: #191919;
+}
+.template-grid button:hover { border-color: #aaa; }
+.template-content .template-browse:hover { background: #fff; }
+.template-content :is(button, a):focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+@media (min-width: 920px) {
+  .template-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

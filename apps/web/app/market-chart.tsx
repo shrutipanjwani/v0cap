@@ -33,7 +33,7 @@ function drawChart(chart: HTMLCanvasElement, bars: MarketBar[]) {
     ctx.moveTo(x(bars[0].time), y(prices[0]));
     for (const bar of bars.slice(1)) ctx.lineTo(x(bar.time), y(bar.close));
   };
-  ctx.font = '11px ui-monospace, monospace';
+  ctx.font = `11px ${getComputedStyle(chart).fontFamily}`;
   ctx.fillStyle = '#bed0c7';
   ctx.strokeStyle = '#47635b';
   for (let i = 0; i < 5; i += 1) {
@@ -80,7 +80,9 @@ export default function MarketChart({ bars }: { bars?: MarketBar[] }) {
     redraw();
     const observer = new ResizeObserver(redraw);
     observer.observe(canvas);
-    return () => observer.disconnect();
+    let mounted = true;
+    void document.fonts.ready.then(() => { if (mounted) redraw(); });
+    return () => { mounted = false; observer.disconnect(); };
   }, [bars]);
 
   const first = bars?.[0];

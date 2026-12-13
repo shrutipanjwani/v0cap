@@ -41,7 +41,7 @@ export default function PerpCohortPanel({ cohort }: { cohort?: PerpCohortSummary
       </>}
       <div className="strategy-sharing">
         <span>Export drafts from your assistant and lock them before capturing a fresh tape.</span>
-        <div><button type="button" className="review-link" onClick={() => void copyPrompt()}>Copy prompt for five drafts</button><a href="/ai.txt" target="_blank" rel="noreferrer">Agent guide ↗</a></div>
+        <div><button type="button" className="review-link" onClick={() => void copyPrompt()}>Copy prompt for five drafts</button><a href="/ai.txt" target="_blank" rel="noreferrer">Agent guide</a></div>
         {status && <span role="status">{status}</span>}
       </div>
     </details>

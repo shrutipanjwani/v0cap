@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAddress } from '@solana/kit';
 import { fetchPhoenixMarketRules } from '@market-reps/execution/phoenix/tape';
-import { isArenaMarket, crossVenueBasisMetric, describeLabRule, labMetricCatalogVersion, labMetrics, labRulePayload, labSignals, labVariantRef, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
+import { agentHosts, isArenaMarket, crossVenueBasisMetric, describeLabRule, labMetricCatalogVersion, labMetrics, labRulePayload, labSignals, labVariantRef, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
 import type { ArenaMarket, DevnetReleaseReview, DevnetReleaseTerms, DevnetSettlementReceipt, LabDraft, LabMetricQuery, PaperCampaignLock, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { evaluateCapitalReadiness, hasVerifiedForwardLock, isVerifiedPrivateRound } from './capital-readiness.ts';
@@ -29,7 +29,8 @@ import { loadStrategyLab, parsePerpStrategySpec } from './strategy-evaluation.ts
 import { workspaceIdentity } from './workspace-identity.ts';
 import { openContinuousPaper } from './continuous-paper.ts';
 import { phoenixContinuousFeed } from './continuous-feed.ts';
-import { listArenaSimulations } from './simulation-board.ts';
+import { registerPublicSimulationFeed } from './public-simulation-feed.ts';
+import { publicSimulationSnapshot } from './simulation-board.ts';
 import { openTheses } from './thesis-store.ts';
 import { marketQuotePreview } from './market-quote-preview.ts';
 import { handleThesisMcp, thesisMcpProtocols } from './thesis-mcp-protocol.ts';
@@ -55,9 +56,9 @@ function skipLink(origin: string, id: string, market?: ArenaMarket) {
 }
 
 function freezeVariants(variants: Thesis['variants'], market: ArenaMarket): ThesisTrial['variants'] {
-  return variants.map(({ name, draft, hypothesis }) => {
+  return variants.map(({ name, draft, hypothesis, agent }) => {
     const rulePayload = JSON.stringify(labRulePayload(draft, market));
-    return { name, draft, ...(hypothesis && { hypothesis }), rulePayload, ruleFingerprint: createHash('sha256').update(rulePayload).digest('hex') };
+    return { name, draft, ...(agent && {agent}), ...(hypothesis && { hypothesis }), rulePayload, ruleFingerprint: createHash('sha256').update(rulePayload).digest('hex') };
   });
 }
 
@@ -96,7 +97,35 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   });
   const store = openTheses(directory);
   const identity = workspaceIdentity(app,directory,store);
-  app.get('/api/arena/simulations', async (_request,reply) => reply.header('Cache-Control','no-store').send(listArenaSimulations(store,continuous.publicResults)));
+  app.post<{Body:{name?:string;host?:string}}>('/api/agent-connections', async (request,reply) => {
+    const {name,host}=request.body ?? {};
+    if (typeof name !== 'string' || !name.trim() || name.trim().length>48 || typeof host !== 'string' || !agentHosts.some(h=>h===host))
+      return reply.code(400).send({error:'Provide an agent name and a supported host.'});
+    const grant=store.requestAgent(name.trim(),host);
+    return reply.header('Cache-Control','no-store').code(201).send({...grant,approvalPath:'/connect/'+grant.id});
+  });
+  app.get<{Params:Params}>('/api/agent-connections/:id', async (request,reply) => {
+    const row=store.pairing(request.params.id);
+    if (!row) return reply.code(404).send({error:'Connection expired. Request a new approval link.'});
+    return reply.header('Cache-Control','no-store').send({name:row.name,host:row.host,approved:!!row.thesis});
+  });
+  app.post<{Params:Params;Body:{market?:string;notionalUsd?:number;visibility?:string}}>('/api/agent-connections/:id/approve', async(request,reply)=>{
+    const user=identity.account(request);
+    if (!user || !identity.originOf(request)) return reply.code(401).send({error:'Sign in on v0cap to approve your agent.'});
+    const {market,notionalUsd:size,visibility}=request.body ?? {};
+    if (!isArenaMarket(market) || typeof size!=='number' || !Number.isFinite(size) || size<0.01 || size>maxReplayNotionalUsd ||
+      (visibility!=='public' && visibility!=='private')) return reply.code(400).send({error:'Choose a market, visibility and valid paper size.'});
+    const listing=await catalog().catch(()=>undefined);
+    if (!listing?.markets.some(m=>m.market===market && !m.paperBlocker)) return reply.code(409).send({error:'Market unavailable for paper simulation.'});
+    return {thesisId:store.approvePairing(request.params.id,user,market,size,visibility)};
+  });
+  app.get<{Params:Params}>('/api/agent-connections/:id/status',async(request,reply)=>{
+    const token=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization ?? '')?.[1];
+    const row=token && store.connectionStatus(request.params.id,token);
+    if (!row) return reply.code(401).send({error:'Invalid or expired connection.'});
+    if (row.thesis && !store.authenticate(String(row.thesis),request.headers.authorization)) return reply.code(401).send({error:'Connection revoked.'});
+    return reply.header('Cache-Control','no-store').send(row.thesis ? {status:'approved',workspace:'/api/theses/'+row.thesis,mcp:'/api/theses/'+row.thesis+'/mcp'} : {status:'pending'});
+  });
   const captures = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const streams = new Set<() => void>();
   const privacyRingsStatus = createPrivacyRingsProbe();
@@ -157,7 +186,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
 
   function authorize(request: ThesisRequest, reply: FastifyReply, ownerOnly = false) {
     const sessionRecord = request.headers.authorization === 'Bearer wallet-session' ? store.get(request.params.id) : undefined;
-    const access = sessionRecord?.walletOwner && identity.wallet(request) === sessionRecord.walletOwner
+    const access = sessionRecord?.walletOwner && identity.account(request)?.keys.includes(sessionRecord.walletOwner)
       ? {role:'owner' as const, record:sessionRecord} : store.authenticate(request.params.id, request.headers.authorization);
     if (!access) {
       reply.code(401).send({ error: 'A valid thesis key is required.' });
@@ -176,6 +205,10 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     return Number.isSafeInteger(limit) && limit > 0 && !evidence.reserveLiveCapture(Date.now(),15_000,limit);
   }), message => app.log.warn(message));
 
+  const snapshot = publicSimulationSnapshot(store, continuous.publicResults);
+  registerPublicSimulationFeed(app, snapshot);
+  app.get('/api/arena/simulations', async (_request,reply) => reply.header('Cache-Control','no-store').send(snapshot()));
+
   app.get<{Params:Params}>(root+'/:id/continuous', async (request,reply) => {
     const access = authorize(request,reply);
     if (!access) return;
@@ -190,8 +223,9 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     return reply.header('Cache-Control','no-store').send(ledger);
   });
   app.post<{Params:Params;Body:{reviewedVersion?:number}}>(root+'/:id/continuous', async (request,reply) => {
-    const access = authorize(request,reply,true);
+    const access = authorize(request,reply);
     if (!access) return;
+    if (access.role==='agent' && !access.record.agent?.paper) return reply.code(403).send({error:'Ask the owner to approve a paper connection.'});
     const {thesis} = access.record;
     const market = thesis.market ?? 'SOL-PERP';
     if (request.body?.reviewedVersion !== thesis.version) return reply.code(409).send({error:'Review the current rules before starting.'});
@@ -204,6 +238,9 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const marketRules = await fetchPhoenixMarketRules(marketBase(market)).catch(()=>undefined);
     if (!marketRules) return reply.code(503).send({error:'Fresh Phoenix market rules are unavailable.'});
     if (store.get(thesis.id)?.thesis.version !== thesis.version) return reply.code(409).send({error:'Rules changed during review. Try again.'});
+    const current=authorize(request,reply);
+    if (!current) return;
+    if (current.role==='agent' && !current.record.agent?.paper) return reply.code(403).send({error:'Paper permission required.'});
     continuous.start(thesis.id,{...defaults,market,marketRules,notionalUsd:thesis.notionalUsd,bookMaxAgeMs:1000},variants);
     return reply.code(202).send({run:continuous.latest(thesis.id)});
   });
@@ -242,7 +279,8 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     }
     const visibility=request.body.visibility ?? 'private';
     if(visibility!=='private' && visibility!=='public') return reply.code(400).send({error:'Choose public or private.'});
-    const wallet=identity.wallet(request);
+    const wallet=identity.account(request)?.owner;
+    if (visibility==='public' && !wallet) return reply.code(401).send({error:'Sign in to publish a simulation.'});
     const created=store.create(title,size,selected?.variants,market,visibility,wallet);
     return reply.code(201).send(wallet?{thesis:created.thesis,token:'wallet-session'}:created);
   });
@@ -252,6 +290,11 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if(!access) return;
     const visibility=request.body?.visibility;
     if(visibility!=='private' && visibility!=='public') return reply.code(400).send({error:'Choose public or private.'});
+    if (visibility==='public') {
+      const user=identity.account(request);
+      if (!user || (access.record.walletOwner && !user.keys.includes(access.record.walletOwner))) return reply.code(403).send({error:'Sign in with the owning account to publish.'});
+      access.record.walletOwner ??= user.owner;
+    }
     access.record.thesis.visibility=visibility;
     return store.update(access.record,'Simulation results are '+visibility+'.');
   });
@@ -665,7 +708,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     }
     if (!existing && variants.length >= 5) return reply.code(409).send({ error: 'Remove a proposal in v0cap before adding another variant.' });
     if (existing?.name === name && existing.hypothesis === hypothesis && JSON.stringify(labRulePayload(existing.draft, record.thesis.market)) === payload) return record.thesis;
-    const proposal = { name, draft, ...(hypothesis && { hypothesis }) };
+    const proposal = { name, draft, ...(access.role === 'agent' && record.agent?.paper && record.connection && {agent:record.connection}), ...(hypothesis && { hypothesis }) };
     record.thesis.variants = existing ? variants.map(variant => variant === existing ? proposal : variant) : [...variants, proposal];
     return store.update(record, `${name} ${existing ? 'revised' : 'proposed'}. ${describeLabRule(proposal.draft)}`);
   });

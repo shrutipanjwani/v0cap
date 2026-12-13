@@ -166,7 +166,7 @@ export default function ExecutionReplay() {
           </section>
           <footer className="replay-footer">
             <p>Single-leg estimates use displayed Phoenix liquidity and recorded taker fees.</p>
-            <div><a href="/api/execution-replay/tape">Download market tape</a><a href={executionReplayUrl(String(report.setup.notionalUsd))} target="_blank" rel="noreferrer">Replay report ↗</a></div>
+            <div><a href="/api/execution-replay/tape">Download market tape</a><a href={executionReplayUrl(String(report.setup.notionalUsd))} target="_blank" rel="noreferrer">Replay report</a></div>
           </footer>
         </>
       )}

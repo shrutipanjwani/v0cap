@@ -5,9 +5,9 @@ import type { openTheses } from './thesis-store.ts';
 
 const digest = (...fields: unknown[]) => createHash('sha256').update(JSON.stringify(fields)).digest('hex').slice(0, 24);
 
-export function listArenaSimulations(store: ReturnType<typeof openTheses>, continuous?: (id:string)=>ArenaSimulation[]): ArenaSimulation[] {
+export function listArenaSimulations(store: ReturnType<typeof openTheses>, continuous?: (id:string)=>ArenaSimulation[], ids = store.publicIds()): ArenaSimulation[] {
   const rows: ArenaSimulation[] = [];
-  for (const id of store.publicIds()) {
+  for (const id of ids) {
     const thesis = store.get(id)?.thesis;
     if (thesis?.visibility !== 'public') continue;
     if (continuous) rows.push(...continuous(id));
@@ -17,6 +17,7 @@ export function listArenaSimulations(store: ReturnType<typeof openTheses>, conti
       for (const [i, s] of report.series.entries())
         rows.push({
           id: digest(id, report.commitment, i),
+          agent: replay.variants.find(v => labVariantRef(v.draft) === labVariantRef(s.draft))?.agent,
           label:
             replay.variants.find((v) => labVariantRef(v.draft) === labVariantRef(s.draft))?.name ??
             'Variant ' + (i + 1),
@@ -51,6 +52,7 @@ export function listArenaSimulations(store: ReturnType<typeof openTheses>, conti
         rows.push({
           id: digest(id, trial.commitment, i),
           label: v.name,
+          agent:v.agent,
           market,
           mode: 'Forward',
           cohort: digest('forward', trial.commitment, ledger?.accountedThrough),
@@ -75,4 +77,25 @@ export function listArenaSimulations(store: ReturnType<typeof openTheses>, conti
     }
   }
   return rows;
+}
+
+export function publicSimulationSnapshot(
+  store: ReturnType<typeof openTheses>,
+  continuous: (id: string, phase: 'active' | 'finished') => ArenaSimulation[],
+) {
+  let key = '';
+  let refreshAt = 0;
+  let history: ArenaSimulation[] = [];
+  return () => {
+    const revisions = store.publicRevisions();
+    const ids = revisions.map(row => String(row.id));
+    const active = ids.flatMap(id => continuous(id, 'active'));
+    const nextKey = JSON.stringify([revisions, active.map(row => row.id)]);
+    if (nextKey !== key || Date.now() >= refreshAt) {
+      history = listArenaSimulations(store, id => continuous(id, 'finished'), ids);
+      key = nextKey;
+      refreshAt = Date.now() + 15000;
+    }
+    return [...active, ...history];
+  };
 }

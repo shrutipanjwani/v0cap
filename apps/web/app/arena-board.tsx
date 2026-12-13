@@ -1,54 +1,20 @@
 'use client';
-import { useEffect, useState } from 'react';
-import type { ArenaSimulation } from '@market-reps/arena-contract';
-import { requestArena } from './arena-api';
-import sample from './recorded-round.json';
+import { useState } from 'react';
+import { usePublicSimulations } from './use-public-simulations';
+import { referenceSimulations } from './reference-simulations';
 
 const money = (v: number) =>
   v.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 const colors = ['#88dec8', '#dfac72', '#a0aadf', '#db98b3', '#c2d588'];
-const examples: ArenaSimulation[] = sample.variants.map((v, i) => ({
-  id: 'example-' + i,
-  label: v.name,
-  mode: 'Replay',
-  market: sample.instrument.symbol,
-  cohort: 'reference',
-  status: v.fills ? 'Recorded' : 'No entries',
-  curve: v.cumulativeUsd,
-  pnl: v.fills ? v.netPnlUsd : null,
-  drawdown: v.drawdownUsd,
-  trades: v.closed,
-  funding: false,
-  eligible: false,
-}));
-export default function ArenaBoard({ compact = false }: { compact?: boolean }) {
-  const [published, setPublished] = useState<ArenaSimulation[]>([]),
-    [error, setError] = useState(false),
-    [loaded, setLoaded] = useState(false),
-    [selected, select] = useState(''),
-    [highlight, focus] = useState('');
-  useEffect(() => {
-    const abort = new AbortController();
-    const update = () =>
-      requestArena<ArenaSimulation[]>('/api/arena/simulations', { signal: abort.signal })
-        .then((rows) => {
-          setPublished(rows);
-          setError(false);
-          setLoaded(true);
-        })
-        .catch(() => {
-          if (!abort.signal.aborted) setError(true);
-        });
-    void update();
-    const timer = setInterval(update, 30000);
-    return () => {
-      abort.abort();
-      clearInterval(timer);
-    };
-  }, []);
-  const all = [...published, ...examples],
+export default function ArenaBoard({ simulation = '' }: { simulation?: string }) {
+  const { published, status } = usePublicSimulations();
+  const [selected, select] = useState(''),
+    [highlight, focus] = useState(simulation);
+  const all = [...published, ...referenceSimulations],
     cohorts = [...new Set(all.map((row) => row.cohort))];
-  const group = cohorts.includes(selected) ? selected : cohorts[0],
+  const group = cohorts.includes(selected)
+      ? selected
+      : (published.find((r) => r.id === simulation)?.cohort ?? cohorts[0]),
     rows = all
       .filter((r) => r.cohort === group)
       .sort((a, b) => Number(b.eligible) - Number(a.eligible) || (b.pnl ?? -Infinity) - (a.pnl ?? -Infinity));
@@ -59,7 +25,7 @@ export default function ArenaBoard({ compact = false }: { compact?: boolean }) {
     y = (v: number) => 12 + ((hi - v) / (hi - lo || 1)) * 130;
   const active = rows.find((r) => r.id === highlight);
   return (
-    <section className={'sim-board' + (compact ? ' compact' : '')} aria-label="Simulation Arena">
+    <section className="sim-board" aria-label="Simulation Arena">
       <header>
         <div>
           <span className="board-kicker">SIMULATION ARENA</span>
@@ -87,8 +53,9 @@ export default function ArenaBoard({ compact = false }: { compact?: boolean }) {
         )}
       </header>
       <div className="board-meta">
-        {rows[0]?.market} <span>/</span> {group === 'reference' ? '5 minutes · 9 windows' : rows[0]?.mode + ' round'}{' '}
-        <span>/</span> {rows[0]?.funding ? 'Funding reconciled' : 'Before funding'}
+        {rows[0]?.market} <span>/</span>{' '}
+        {group === 'reference' ? '5 minutes · 9 windows' : rows[0]?.mode + ' round'} <span>/</span>{' '}
+        {rows[0]?.funding ? 'Funding reconciled' : 'Before funding'}
       </div>
       <div className="board-plot">
         <div>
@@ -121,7 +88,11 @@ export default function ArenaBoard({ compact = false }: { compact?: boolean }) {
             ))}
           </svg>
         ) : (
-          <p>{rows[0]?.mode === 'Continuous' ? 'Waiting for a closed paper position with funding accounted for.' : 'Waiting for the first completed window.'}</p>
+          <p>
+            {rows[0]?.mode === 'Continuous'
+              ? 'Waiting for a closed paper position with funding accounted for.'
+              : 'Waiting for the first completed window.'}
+          </p>
         )}
         <div className="plot-scale">
           <span>Round start</span>
@@ -162,16 +133,16 @@ export default function ArenaBoard({ compact = false }: { compact?: boolean }) {
         </table>
       </div>
       <footer>
-        {error
+        {status === 'unavailable'
           ? 'Community feed unavailable.'
-          : !loaded
+          : status === 'loading'
             ? 'Loading public rounds…'
             : published.length + ' published simulation' + (published.length === 1 ? '' : 's')}
-        <a href={compact ? '/arena' : group === 'reference' ? '/round' : '/workspace?new=1'}>
-          {compact ? 'Explore Arena' : group === 'reference' ? 'Inspect decisions' : 'Start a simulation'} ↗
+        <a href={group === 'reference' ? '/round' : '/workspace?new=1'}>
+          {group === 'reference' ? 'Inspect decisions' : 'Start a simulation'}
         </a>
       </footer>
-      {!compact && published.length > 0 && (
+      {published.length > 0 && (
         <div className="board-scroll">
           <table aria-label="Every public simulation">
             <thead>
@@ -192,7 +163,7 @@ export default function ArenaBoard({ compact = false }: { compact?: boolean }) {
                         focus(row.id);
                       }}
                     >
-                      {row.label} ↗
+                      {row.label}
                     </button>
                   </th>
                   <td>{row.market}</td>
@@ -204,12 +175,10 @@ export default function ArenaBoard({ compact = false }: { compact?: boolean }) {
           </table>
         </div>
       )}
-      {!compact && (
-        <p className="board-caption">
-          Ranks compare scored variants within their round. Forward ranking requires reconciled funding and closed
-          exposure. Reference curves come from a recorded example.
-        </p>
-      )}
+      <p className="board-caption">
+        Ranks compare scored variants within their round. Forward ranking requires reconciled funding and
+        closed exposure. Reference curves come from a recorded example.
+      </p>
     </section>
   );
 }

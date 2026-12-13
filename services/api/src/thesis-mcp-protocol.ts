@@ -11,6 +11,7 @@ const metricProperties = {
 };
 const roundId = { type: 'string', description: 'Use this thesis’s completed forward tape for research. Omit to use the shared recording.' };
 const tools = [
+  { name:'start_paper_simulation', description:'Start the current frozen variants on live Phoenix data with the paper size and visibility already approved by the owner. Requires a paper connection.',inputSchema:{type:'object',properties:{reviewedVersion:{type:'integer'}},required:['reviewedVersion'],additionalProperties:false} },
   { name: 'get_continuous_paper', description: 'Read the locked continuous paper account, last book, fees, funding and per-strategy results for this workspace.',
     inputSchema: {type:'object',properties:{},additionalProperties:false}, annotations:{readOnlyHint:true} },
   { name: 'get_phoenix_execution_skill', description: 'Read the v0cap Phoenix execution guide before proposing or reviewing Phoenix perp strategies, paper fills, and funding evidence.',
@@ -73,6 +74,7 @@ async function call(api: ThesisApi, name: unknown, args: Record<string, unknown>
       const { variants, report } = await api<NonNullable<Thesis['replay']>>('/replay', { roundId: args.roundId });
       return { variants, ...summarize(report) };
     }
+    case 'start_paper_simulation': return api('/continuous', {reviewedVersion:args.reviewedVersion});
     case 'get_continuous_paper': return api('/continuous');
     case 'get_capital_readiness': return api('/readiness');
     case 'get_thesis': {

@@ -8,7 +8,8 @@
 
 :root {
   color-scheme: light;
-  font-family: 'DM Sans Variable', 'Helvetica Neue', sans-serif;
+  --font-sans: 'DM Sans Variable', Arial, sans-serif;
+  font-family: var(--font-sans);
   color: #172a2c;
   background: #f7f3e9;
   --paper: #f7f3e9;
@@ -18,8 +19,8 @@
   --teal: #d0e2df;
   --ember: #a43c29;
   --accent: #ff785c;
-  --display: 'Instrument Serif', Georgia, serif;
-  --mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --display: var(--font-sans);
+  --mono: var(--font-sans);
 }
 
 * { box-sizing: border-box; }
@@ -28,7 +29,9 @@
 html { scroll-behavior: smooth; }
 body { margin: 0; min-width: 320px; }
 h1, h2, h3, p, dl, dd { margin: 0; }
-button, input { font: inherit; }
+button, input, select, textarea, option { font: inherit; }
+pre, code, kbd, samp { font-family: var(--font-sans); }
+table { font-variant-numeric: tabular-nums; }
 button, summary { cursor: pointer; }
 button:disabled { cursor: wait; }
 a { color: inherit; text-underline-offset: 3px; }
@@ -40,7 +43,7 @@ section[id] { scroll-margin-top: 22px; }
 .header-content { min-height: 78px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .in-terminal .header,.in-terminal .product-nav,.in-terminal .replay-topbar{display:none}
 .in-terminal main.intro{padding-top:20px}
-.brand { font: 400 26px/1 'Departure Mono', var(--mono); letter-spacing: .015em; -webkit-text-stroke: .35px; text-decoration: none; white-space: nowrap; }
+.brand { font: 400 26px/1 'Departure Mono', monospace; letter-spacing: .015em; -webkit-text-stroke: .35px; text-decoration: none; white-space: nowrap; }
 .header nav { display: flex; align-items: center; gap: 24px; font-size: 14px; font-weight: 650; }
 .header nav a { text-decoration: none; }
 .header nav a:hover { text-decoration: underline; }

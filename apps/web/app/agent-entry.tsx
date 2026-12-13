@@ -1,45 +1,82 @@
 'use client';
+
 import { useRef, useState } from 'react';
-export default function AgentEntry() {
-  const dialog = useRef<HTMLDialogElement>(null),
-    [copied, setCopied] = useState(false),
-    [prompt, setPrompt] = useState('');
+import { agentHosts } from '@market-reps/arena-contract';
+import { agentPrompt } from './agent-prompt';
+import './agent-entry.css';
+
+const logos = [
+  ['Codex', 'codex'],
+  ['Claude', 'claude'],
+  ['ChatGPT', 'openai'],
+  ['Grok', 'grok'],
+];
+
+export default function AgentEntry({ label }: { label: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const promptText = useRef<HTMLParagraphElement>(null);
+  const [origin, setOrigin] = useState('https://v0cap.trade');
+  const [host, setHost] = useState('');
+  const [idea, setIdea] = useState('');
+  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const prompt = agentPrompt(origin, idea, host);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setStatus('copied');
+    } catch {
+      if (promptText.current) {
+        const range = document.createRange();
+        range.selectNodeContents(promptText.current);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+      setStatus('manual');
+    }
+  }
+
   return (
     <>
-      <button
-        className="agent-entry"
-        onClick={() => {
-          setCopied(false);
-          setPrompt(
-            'Read ' +
-              location.origin +
-              '/agents.md and help me simulate my perp strategy on Phoenix. Compare variants at my size and explain what actually fills.',
-          );
-          dialog.current?.showModal();
-        }}
-      >
-        Use my own AI ↗
-      </button>
-      <dialog ref={dialog} className="product-dialog">
-        <button aria-label="Close" className="dialog-close" onClick={() => dialog.current?.close()}>
-          ×
-        </button>
-        <h2>Connect your agent</h2>
-        <p>
-          Paste this into Claude Code or Codex. Save your thesis, then connect with the scoped key from your workspace.
-        </p>
-        <textarea aria-label="Agent setup prompt" value={prompt} readOnly onFocus={(e) => e.target.select()} />
-        <button
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(prompt)
-              .then(() => setCopied(true))
-              .catch(() => dialog.current?.querySelector('textarea')?.select())
-          }
-        >
-          {copied ? 'Copied' : 'Copy prompt'}
-        </button>
-        <a href="/workspace?start=agent">Open agent setup ↗</a>
+      <button type="button" className="agent-entry" aria-haspopup="dialog" onClick={() => {
+        setOrigin(window.location.origin);
+        setStatus('idle');
+        dialog.current?.showModal();
+      }}>{label}</button>
+      <dialog ref={dialog} className="agent-prompt-dialog" aria-label="Add v0cap to your agent">
+        <button type="button" className="agent-prompt-close" aria-label="Close" onClick={() => dialog.current?.close()}>×</button>
+        <h2>Add v0cap to your agent</h2>
+        <p className="agent-provider-note">Use Codex, Claude, ChatGPT, Grok, Muse or Hermes with an HTTP connector.</p>
+        <div className="agent-prompt-sheet">
+          <div className="agent-prompt-heading">
+            <span>Your prompt</span>
+            <div className="agent-provider-logos" aria-hidden="true">
+              {logos.map(([name, file]) => <span key={file} title={name}><img src={'/agents/' + file + '.svg'} alt="" width="17" height="17" /></span>)}
+            </div>
+          </div>
+          <p ref={promptText} className="agent-prompt-text">{prompt}</p>
+          <details className="agent-prompt-custom">
+            <summary>Customize prompt</summary>
+            <label>Agent
+              <select aria-label="Agent host" value={host} onChange={(event) => { setHost(event.target.value); setStatus('idle'); }}>
+                <option value="">Any compatible agent</option>
+                {agentHosts.map((name) => <option key={name}>{name}</option>)}
+              </select>
+            </label>
+            <label>Strategy idea
+              <textarea rows={2} value={idea} placeholder="What would you like to test on Phoenix?"
+                onChange={(event) => { setIdea(event.target.value); setStatus('idle'); }} />
+            </label>
+          </details>
+          <button type="button" onClick={copy}><span aria-live="polite">{status === 'copied' ? 'Copied' : 'Copy prompt'}</span></button>
+          {status === 'manual' && <small role="status">Select and copy the prompt above.</small>}
+        </div>
+        <ol className="agent-prompt-steps">
+          <li>Copy the prompt</li>
+          <li>Paste into your agent</li>
+          <li>Approve the connection on v0cap</li>
+        </ol>
       </dialog>
     </>
   );

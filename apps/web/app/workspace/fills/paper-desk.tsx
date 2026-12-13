@@ -91,7 +91,7 @@ export default function PaperDesk() {
         <p className="fill-book-age">Book age <b>{selected.at - book.receivedAt} ms</b> · {receipt.maxBookAgeMs / 1000}s cutoff</p>
       </section>
     </div>
-    <footer className="fill-footer"><Link href="/workspace/execution">Compare immediate execution with TWAP ↗</Link><details><summary>Execution receipt</summary><dl>
+    <footer className="fill-footer"><Link href="/workspace/execution">Compare immediate execution with TWAP</Link><details><summary>Execution receipt</summary><dl>
       <dt>Selected client order ID</dt><dd>{selected.orderId}</dd>
       <dt>Book slot</dt><dd>{book.slot}</dd><dt>Market account</dt><dd>{spec.marketPubkey}</dd>
       <dt>Market and policy lock</dt><dd>{receipt.lockHash}</dd><dt>Ordered tape</dt><dd>{receipt.tapeHash}</dd>

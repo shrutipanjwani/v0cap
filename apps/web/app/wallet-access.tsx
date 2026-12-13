@@ -6,7 +6,13 @@ import { deviceWorkspaces } from './thesis-access';
 import { requestArena } from './arena-api';
 
 type Wallet = ReturnType<ReturnType<typeof getWallets>['get']>[number];
-type Identity = { wallet: string | null; workspaces: { id: string; title: string; market: string }[] };
+export type Identity = {
+  signedIn: boolean;
+  handle: string | null;
+  xEnabled: boolean;
+  wallet: string | null;
+  workspaces: { agentName?: string; host?: string; grantExpires?: number; id: string; title: string; market: string }[];
+};
 const post = <T,>(path: string, body: unknown) =>
   requestArena<T>('/api/identity/' + path, {
     method: 'POST',
@@ -22,7 +28,11 @@ export default function WalletAccess() {
     [busy, setBusy] = useState(false);
   const read = () => requestArena<Identity>('/api/identity', {}).then(setState);
   useEffect(() => {
-    void read().catch(() => {});
+    const sync = () => {
+      void read().catch(() => {});
+    };
+    sync();
+    window.addEventListener('v0cap-identity', sync);
     const registry = getWallets();
     const refresh = () =>
       setWallets(registry.get().filter((w) => w.features['standard:connect'] && w.features['solana:signMessage']));
@@ -30,6 +40,7 @@ export default function WalletAccess() {
     const a = registry.on('register', refresh),
       b = registry.on('unregister', refresh);
     return () => {
+      window.removeEventListener('v0cap-identity', sync);
       a();
       b();
     };
@@ -51,8 +62,34 @@ export default function WalletAccess() {
       ).signMessage({ account, message: new TextEncoder().encode(message) });
       await post('verify', { signature: btoa(String.fromCharCode(...signed.signature)) });
       await read();
+      window.dispatchEvent(new Event('v0cap-identity'));
+      dialog.current?.close();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to sign in.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function xLogin() {
+    setBusy(true);
+    try {
+      const { url } = await post<{ url: string }>('x/start', { back: location.pathname });
+      location.assign(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'X sign-in unavailable.');
+      setBusy(false);
+    }
+  }
+  async function revoke(id: string) {
+    setBusy(true);
+    try {
+      await requestArena('/api/theses/' + id + '/agent', {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer wallet-session' },
+      });
+      await read();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not revoke access.');
     } finally {
       setBusy(false);
     }
@@ -70,25 +107,52 @@ export default function WalletAccess() {
           dialog.current?.showModal();
         }}
       >
-        {state?.wallet ? 'Account' : 'Sign in'}
+        {state?.signedIn ? 'Account' : 'Sign in'}
       </button>
       <dialog ref={dialog} className="product-dialog">
         <button className="dialog-close" onClick={() => dialog.current?.close()} aria-label="Close">
           ×
         </button>
-        <h2>{state?.wallet ? 'Your workspaces' : 'Sign in with your wallet'}</h2>
-        {state?.wallet ? (
+        <h2>{state?.signedIn ? 'Your agents & workspaces' : 'Sign in to v0cap'}</h2>
+        {state?.signedIn ? (
           <>
             <p>
-              {state.wallet.slice(0, 5)}…{state.wallet.slice(-5)}
+              {state.handle && '@' + state.handle + ' '}{' '}
+              {state.wallet && state.wallet.slice(0, 5) + '…' + state.wallet.slice(-5)}
             </p>
+            {!state.handle && state.xEnabled && (
+              <button disabled={busy} onClick={() => void xLogin()}>
+                Link X account
+              </button>
+            )}
+            {!state.wallet &&
+              wallets.map((w) => (
+                <button key={w.name} disabled={busy} onClick={() => void sign(w)}>
+                  Link {w.name}
+                </button>
+              ))}
+            {state.workspaces.some((w) => w.agentName) && (
+              <p>Revoking access disconnects the agent. You can stop a running simulation in its workspace.</p>
+            )}
             {state.workspaces.map((w) => (
               <p key={w.id}>
-                <a href={'/workspace?accountThesis=' + w.id + '&market=' + encodeURIComponent(w.market)}>{w.title} ↗</a>
+                <a href={'/workspace?accountThesis=' + w.id + '&market=' + encodeURIComponent(w.market)}>{w.title}</a>
+                {w.agentName && (
+                  <>
+                    <small> · {w.host}</small>{' '}
+                    {w.grantExpires && w.grantExpires > Date.now() ? (
+                      <button disabled={busy} onClick={() => void revoke(w.id)}>
+                        Revoke access
+                      </button>
+                    ) : (
+                      <small>Access inactive</small>
+                    )}
+                  </>
+                )}
               </p>
             ))}
             <p>
-              <a href="/workspace?new=1">Start a simulation ↗</a>
+              <a href="/workspace?new=1">Start a simulation</a>
             </p>
             <button
               onClick={() =>
@@ -102,17 +166,17 @@ export default function WalletAccess() {
           </>
         ) : (
           <>
-            <p>Sign one message to reopen your simulations on another device.</p>
+            <p>Sign in with X or verify your Solana wallet to approve a paper agent.</p>
+            <button disabled={busy || !state?.xEnabled} onClick={() => void xLogin()}>
+              Continue with X
+            </button>
+            {state && !state.xEnabled && <p>X sign-in is awaiting app configuration.</p>}
             {wallets.map((w) => (
               <button key={w.name} disabled={busy} onClick={() => void sign(w)}>
                 {w.name}
               </button>
             ))}
-            {!wallets.length && (
-              <p>
-                Open this page in a browser with a Solana wallet, or <a href="/workspace">continue on this device</a>.
-              </p>
-            )}
+            {!wallets.length && <p>Open this page in a browser with a Solana wallet to sign a login message.</p>}
           </>
         )}
         {local.length > 0 && (
@@ -120,7 +184,7 @@ export default function WalletAccess() {
             <h3>On this device</h3>
             {local.map((w) => (
               <p key={w.id}>
-                <a href={'/workspace?deviceThesis=' + w.id + '&market=' + encodeURIComponent(w.market)}>{w.title} ↗</a>
+                <a href={'/workspace?deviceThesis=' + w.id + '&market=' + encodeURIComponent(w.market)}>{w.title}</a>
               </p>
             ))}
           </section>

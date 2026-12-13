@@ -10,8 +10,9 @@ const functions = [
     title: 'Worksheet',
     keys: /worksheet|workspace|research|simulate|simulation|build|test|strategy|strategies|create|coingecko|funding|basis|momentum|breakout/i,
   },
+  { code: 'MKT', title: 'Market viewer', keys: /market|live book|live depth/i },
   { code: 'ARENA', title: 'Public simulations', keys: /arena|public|everyone|rank/i },
-  { code: 'GP', title: 'Price graph', keys: /graph|chart|price history|midpoint/i },
+  { code: 'GP', title: 'Recorded price graph', keys: /graph|chart|price history|midpoint/i },
   { code: 'TRACE', title: 'Decision trace', keys: /trace|skip|decision/i, market: 'SOL-PERP' },
   { code: 'BOOK', title: 'Book and fills', keys: /ladder|depth|book|fills?/i, market: 'BTC-PERP' },
   { code: 'TWAP', title: 'Execution comparison', keys: /twap|slice|execution cost/i, market: 'BTC-PERP' },
@@ -19,13 +20,21 @@ const functions = [
 ];
 type Tab = { id: string; code: string; market: string; idea?: string };
 type Pane = { tabs: Tab[]; active: string };
-const tab = (code: string, market: string, idea?: string): Tab => ({ id: crypto.randomUUID(), code, market, idea });
-const initial: Pane[] = [{ active: 'initial', tabs: [{ id: 'initial', code: 'W', market: 'SOL-PERP' }] }];
+const tab = (code: string, market: string, idea?: string): Tab => ({
+  id: crypto.randomUUID(),
+  code,
+  market,
+  idea,
+});
+const initial: Pane[] = [{ active: 'initial', tabs: [{ id: 'initial', code: 'MKT', market: 'SOL-PERP' }] }];
 function url(t: Tab) {
+  if (t.code === 'MKT') return '/terminal/graph?mode=live&market=' + encodeURIComponent(t.market);
   if (t.code === 'GP') return '/terminal/graph?market=' + encodeURIComponent(t.market);
   if (t.code === 'W')
     return (
-      '/workspace?market=' + encodeURIComponent(t.market) + (t.idea ? '&new=1&idea=' + encodeURIComponent(t.idea) : '')
+      '/workspace?market=' +
+      encodeURIComponent(t.market) +
+      (t.idea ? '&new=1&idea=' + encodeURIComponent(t.idea) : '')
     );
   return (
     {
@@ -58,7 +67,7 @@ function valid(data: unknown): data is Pane[] {
     )
   );
 }
-export default function Terminal() {
+export default function Terminal({ entryMarket }: { entryMarket?: string }) {
   const [panes, setPanes] = useState(initial),
     [ready, setReady] = useState(false),
     [focused, setFocused] = useState(0);
@@ -66,16 +75,34 @@ export default function Terminal() {
     [market, choose] = useState('SOL-PERP');
   const [command, type] = useState(''),
     [hint, say] = useState('');
-  const field = useRef<HTMLInputElement>(null),
+  const picker = useRef<HTMLDialogElement>(null),
+    field = useRef<HTMLInputElement>(null),
     drag = useRef('');
   useEffect(() => {
+    let restored = initial;
     try {
-      const p = JSON.parse(localStorage.getItem('v0cap.terminal.v1') ?? 'null');
-      if (valid(p)) {
-        setPanes(p);
-        choose(p[0].tabs.find((t) => t.id === p[0].active)!.market);
-      }
+      const saved = JSON.parse(localStorage.getItem('v0cap.terminal.v1') ?? 'null');
+      if (valid(saved)) restored = saved;
     } catch {}
+    let paneIndex = 0;
+    if (entryMarket && isArenaMarket(entryMarket)) {
+      const existingPane = restored.findIndex((p) =>
+        p.tabs.some((t) => t.code === 'MKT' && t.market === entryMarket),
+      );
+      const freePane = restored.findIndex((p) => p.tabs.length < 12);
+      paneIndex = existingPane >= 0 ? existingPane : freePane >= 0 ? freePane : 0;
+      const pane = restored[paneIndex];
+      const existing = pane.tabs.find((t) => t.code === 'MKT' && t.market === entryMarket);
+      if (existing || freePane >= 0) {
+        const item = existing ?? tab('MKT', entryMarket);
+        restored = restored.map((p, i) =>
+          i === paneIndex ? { tabs: existing ? p.tabs : [...p.tabs, item], active: item.id } : p,
+        );
+      } else say('Close a tab to open another market.');
+    }
+    setPanes(restored);
+    setFocused(paneIndex);
+    choose(restored[paneIndex].tabs.find((t) => t.id === restored[paneIndex].active)!.market);
     setReady(true);
     const abort = new AbortController();
     void requestArena<{ markets: ArenaInstrument[] }>('/api/phoenix/markets', { signal: abort.signal })
@@ -84,6 +111,7 @@ export default function Terminal() {
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (!picker.current?.open) picker.current?.showModal();
         field.current?.focus();
       }
     };
@@ -92,7 +120,7 @@ export default function Terminal() {
       abort.abort();
       window.removeEventListener('keydown', shortcut);
     };
-  }, []);
+  }, [entryMarket]);
   useEffect(() => {
     if (ready)
       try {
@@ -114,20 +142,36 @@ export default function Terminal() {
     }
     const next = exists ?? tab(code, symbol, idea);
     setPanes(
-      panes.map((pane, j) => (j === i ? { tabs: exists ? pane.tabs : [...pane.tabs, next], active: next.id } : pane)),
+      panes.map((pane, j) =>
+        j === i ? { tabs: exists ? pane.tabs : [...pane.tabs, next], active: next.id } : pane,
+      ),
     );
     choose(symbol);
     say('');
     type('');
+    picker.current?.close();
   }
   function run() {
     const q = command.trim();
     if (!q) return;
     const words: string[] = q.toUpperCase().match(/[A-Z0-9_-]+/g) ?? [];
-    const symbol = instruments.find((m) => words.includes(m) || words.includes(m.replace(/-PERP$/, ''))) ?? market;
+    const symbol =
+      instruments.find(
+        (m) => words.includes(m.toUpperCase()) || words.includes(m.toUpperCase().replace(/-PERP$/, '')),
+      ) ?? market;
     const explicit = words.find((w) => w.endsWith('-PERP'));
-    if (explicit && !instruments.includes(explicit)) {
+    if (explicit && !instruments.some((m) => m.toUpperCase() === explicit)) {
       say('This market is absent from the available Phoenix catalog.');
+      return;
+    }
+    if (
+      words.length === 1 &&
+      instruments.some(
+        (m) =>
+          m.toUpperCase() === q.toUpperCase() || m.toUpperCase().replace(/-PERP$/, '') === q.toUpperCase(),
+      )
+    ) {
+      open('MKT', symbol);
       return;
     }
     const exact = functions.find((f) => words[0] === f.code);
@@ -173,93 +217,153 @@ export default function Terminal() {
     setFocused(0);
     choose(next.length ? next[0].tabs.find((t) => t.id === next[0].active)!.market : 'SOL-PERP');
   }
+  const query = command.trim().toLowerCase();
+  const matchingMarkets = instruments.filter((m) => m.toLowerCase().includes(query));
+  const searchedMarket = matchingMarkets.find(
+    (m) => m.toLowerCase() === query || m.slice(0, -5).toLowerCase() === query,
+  );
+  const actionMarket = searchedMarket ?? market;
+  const actions = functions.filter((f) =>
+    searchedMarket
+      ? !f.market || f.market === searchedMarket
+      : (f.title + ' ' + f.code).toLowerCase().includes(query),
+  );
+  const watchlist = [...new Set([market, 'SOL-PERP', 'BTC-PERP', ...instruments])];
   return (
     <main className="terminal">
       <header className="terminal-tools">
         <b>Terminal</b>
-        <select aria-label="Instrument for next function" value={market} onChange={(e) => choose(e.target.value)}>
-          {instruments.map((m) => (
-            <option key={m}>{m}</option>
-          ))}
-        </select>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            run();
+        <button
+          className="market-search"
+          onClick={() => {
+            type('');
+            say('');
+            picker.current?.showModal();
           }}
         >
-          <label htmlFor="desk-command">Function</label>
-          <input
-            ref={field}
-            id="desk-command"
-            value={command}
-            onChange={(e) => type(e.target.value)}
-            placeholder="W SOL · show BTC depth · simulate a breakout"
-          />
-          <button>Go ↵</button>
-        </form>
+          Search markets &amp; functions <kbd>⌘ / Ctrl K</kbd>
+        </button>
+        <dialog
+          ref={picker}
+          className="desk-picker"
+          aria-label="Market search"
+          onClose={() => {
+            type('');
+            say('');
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              run();
+            }}
+          >
+            <input
+              ref={field}
+              autoFocus
+              aria-label="Search markets and functions"
+              placeholder="Search SOL, BTC or a function…"
+              value={command}
+              onChange={(e) => type(e.target.value)}
+            />
+            <button type="button" onClick={() => picker.current?.close()}>
+              Esc
+            </button>
+          </form>
+          <div className="picker-results">
+            <h3>Markets</h3>
+            {matchingMarkets.slice(0, query ? 30 : 6).map((m) => (
+              <button key={m} onClick={() => open('MKT', m)}>
+                {m}
+                <small>Phoenix perp</small>
+              </button>
+            ))}
+            <h3>Functions</h3>
+            {actions.map((f) => (
+              <button key={f.code} onClick={() => open(f.code, f.market ?? actionMarket)}>
+                {f.title}
+                <small>
+                  {f.market ?? actionMarket} · {f.code}
+                </small>
+              </button>
+            ))}
+          </div>
+          {hint && <p role="status">{hint}</p>}
+        </dialog>
       </header>
-      <nav className="fn-strip" aria-label="Load function">
-        {functions.map((f) => (
-          <button key={f.code} onClick={() => open(f.code, f.market ?? market)}>
-            <b>{f.code}</b>
-            {f.title}
-            {f.market ? ' · ' + f.market.split('-')[0] : ''}
-          </button>
-        ))}
+      <nav className="fn-strip" aria-label="Market actions">
+        <button onClick={() => open('MKT', market)}>Market</button>
+        <button onClick={() => open('W', market)}>Test a strategy</button>
+        <button onClick={() => open('ARENA', market)}>Simulations</button>
+        {market === 'SOL-PERP' && (
+          <button onClick={() => open('TRACE', market)}>Inspect recorded decision</button>
+        )}
+        {market === 'BTC-PERP' && (
+          <button onClick={() => open('BOOK', market)}>Inspect recorded fills</button>
+        )}
       </nav>
       {hint && <p role="status">{hint}</p>}
-      <div className="terminal-windows">
-        {panes.map((p, i) => {
-          const t = p.tabs.find((t) => t.id === p.active)!;
-          return (
-            <section
-              key={i}
-              className={'term-pane ' + (focused === i ? 'focused' : '')}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                move(drag.current, i);
-              }}
-            >
-              <div className="term-tabs">
-                {p.tabs.map((t) => (
-                  <button
-                    key={t.id}
-                    draggable
-                    onDragStart={(e) => {
-                      drag.current = t.id;
-                      e.dataTransfer.setData('text/plain', t.id);
-                    }}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={(e) => {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      move(drag.current, i, t.id);
-                    }}
-                    aria-pressed={p.active === t.id}
-                    onClick={() => {
-                      setFocused(i);
-                      choose(t.market);
-                      setPanes(panes.map((p, j) => (j === i ? { ...p, active: t.id } : p)));
-                    }}
-                  >
-                    {t.code} {t.code !== 'ARENA' && t.market.split('-')[0]}
+      <div className="market-workstation">
+        <aside className="market-watch">
+          <h2>Market watch</h2>
+          {watchlist.map((m) => (
+            <button key={m} aria-pressed={m === market} onClick={() => open('MKT', m)}>
+              {m}
+            </button>
+          ))}
+        </aside>
+        <div className="terminal-windows">
+          {panes.map((p, i) => {
+            const t = p.tabs.find((t) => t.id === p.active)!;
+            return (
+              <section
+                key={i}
+                className={'term-pane ' + (focused === i ? 'focused' : '')}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  move(drag.current, i);
+                }}
+              >
+                <div className="term-tabs">
+                  {p.tabs.map((t) => (
+                    <button
+                      key={t.id}
+                      draggable
+                      onDragStart={(e) => {
+                        drag.current = t.id;
+                        e.dataTransfer.setData('text/plain', t.id);
+                      }}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        move(drag.current, i, t.id);
+                      }}
+                      aria-pressed={p.active === t.id}
+                      onClick={() => {
+                        setFocused(i);
+                        choose(t.market);
+                        setPanes(panes.map((p, j) => (j === i ? { ...p, active: t.id } : p)));
+                      }}
+                    >
+                      {t.code} {t.code !== 'ARENA' && t.market.split('-')[0]}
+                    </button>
+                  ))}
+                  <button aria-label="Close active tab" onClick={() => close(p.active)}>
+                    ×
                   </button>
-                ))}
-                <button aria-label="Close active tab" onClick={() => close(p.active)}>
-                  ×
-                </button>
-              </div>
-              <iframe
-                title={(functions.find((f) => f.code === t.code)?.title ?? 'Function') + ' pane ' + (i + 1)}
-                src={url(t)}
-                className="terminal-function"
-                key={t.id}
-              />
-            </section>
-          );
-        })}
+                </div>
+                <iframe
+                  title={(functions.find((f) => f.code === t.code)?.title ?? 'Function') + ' pane ' + (i + 1)}
+                  src={url(t)}
+                  className="terminal-function"
+                  key={t.id}
+                />
+              </section>
+            );
+          })}
+        </div>
       </div>
       {panes.length < 4 && (
         <button

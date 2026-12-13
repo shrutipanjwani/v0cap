@@ -43,7 +43,7 @@ function Outcome({ title, verdict, reason, challenger, onReview }: { title: stri
         <span id={`${variant}-state`} className="state" data-state={status}>{status === 'eligible' ? 'Eligible' : status === 'wait' ? 'Wait' : '-'}</span>
       </div>
       <p id={`${variant}-reason`}>{reason ?? 'Waiting for the observation.'}</p>
-      {status === 'eligible' && onReview && <button className="review-link" type="button" onClick={onReview}>Review order <span aria-hidden="true">↗</span></button>}
+      {status === 'eligible' && onReview && <button className="review-link" type="button" onClick={onReview}>Review order</button>}
     </article>
   );
 }
@@ -71,9 +71,9 @@ function Evidence({ comparison }: { comparison: Comparison | null }) {
       </dl>
       {observation && decision && (
         <div className="evidence-links">
-          <a href={`/api/observations/${encodeURIComponent(decision.evidenceId)}`} target="_blank" rel="noreferrer">Saved observation ↗</a>
-          <a href={observation.book.source} target="_blank" rel="noreferrer">Phoenix order book endpoint ↗</a>
-          <a href={observation.spot.source} target="_blank" rel="noreferrer">SOL/USDC pool ↗</a>
+          <a href={`/api/observations/${encodeURIComponent(decision.evidenceId)}`} target="_blank" rel="noreferrer">Saved observation</a>
+          <a href={observation.book.source} target="_blank" rel="noreferrer">Phoenix order book endpoint</a>
+          <a href={observation.spot.source} target="_blank" rel="noreferrer">SOL/USDC pool</a>
           <span>Evaluator {decision.evaluator}</span>
         </div>
       )}
@@ -100,8 +100,8 @@ function AgentPrompt() {
         <p>Run this check from an agent using public market data.</p>
       </div>
       <div className="agent-action">
-        <div className="agent-prompt"><code>{samplePrompt}</code><button type="button" onClick={copyPrompt}>Copy prompt <span aria-hidden="true">↗</span></button></div>
-        <div className="agent-links"><a href="/ai.txt" target="_blank" rel="noreferrer">Read the agent guide ↗</a><span role="status">{status}</span></div>
+        <div className="agent-prompt"><code>{samplePrompt}</code><button type="button" onClick={copyPrompt}>Copy prompt</button></div>
+        <div className="agent-links"><a href="/ai.txt" target="_blank" rel="noreferrer">Read the agent guide</a><span role="status">{status}</span></div>
       </div>
     </section>
   );
@@ -185,7 +185,7 @@ export default function Arena() {
       <header className="header" id="top">
         <div className="shell header-content">
           <a className="brand" href="#top">v0cap</a>
-          <nav aria-label="Workspace"><a className="nav-action" href="#strategy-arena">Open Strategy Lab <span aria-hidden="true">↗</span></a></nav>
+          <nav aria-label="Workspace"><a className="nav-action" href="#strategy-arena">Open Strategy Lab</a></nav>
         </div>
       </header>
       <main className="shell">
@@ -194,11 +194,11 @@ export default function Arena() {
             <h1 id="headline">From <span className="hero-version">v0</span> replay <em>to real capital.</em></h1>
             <p>Test a perp thesis on real Phoenix market data. Keep the last version, change one rule, and see what the revision actually did.</p>
             <div className="hero-actions">
-              <a className="hero-cta" href="#strategy-arena">Open Strategy Lab <span aria-hidden="true">↗</span></a>
+              <a className="hero-cta" href="#strategy-arena">Open Strategy Lab</a>
               <a className="hero-replay-link" href="#example-strategy-lab" onClick={() => {
                 const example = document.getElementById('example-strategy-lab');
                 if (example instanceof HTMLDetailsElement) example.open = true;
-              }}>Explore a recorded replay <span aria-hidden="true">↓</span></a>
+              }}>Explore a recorded replay</a>
             </div>
           </div>
         </section>
@@ -248,7 +248,7 @@ export default function Arena() {
                   onChange={value => setInputs(current => ({ ...current, [key]: value }))} />
               ))}
             </div>
-            <button id="compare" className="primary" disabled={!observation || busy}>Run comparison <span aria-hidden="true">↗</span></button>
+            <button id="compare" className="primary" disabled={!observation || busy}>Run comparison</button>
           </form>
           </div>
           </details>

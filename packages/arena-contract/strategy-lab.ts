@@ -53,7 +53,7 @@ export type LabReport = {
   series: { draft: LabDraft; cumulativeUsd: number[]; netPnlUsd: number | null; drawdownUsd: number | null; feesUsd: number; closed: number; flat: number }[];
 };
 
-export type ThesisVariant = { name: string; draft: LabDraft; hypothesis?: string };
+export type ThesisVariant = { agent?: import('./index.ts').AgentCredit; name: string; draft: LabDraft; hypothesis?: string };
 
 export type SkipSelection = { commitment: string; windowStartAt: number; variantRef: string; roundId?: string };
 

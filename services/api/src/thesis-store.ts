@@ -2,11 +2,11 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { ArenaMarket, DevnetReleaseTerms, FundedRound, PaperRunLedger, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import type { AgentCredit, ArenaMarket, DevnetReleaseTerms, FundedRound, PaperRunLedger, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import { matchesFundedRound } from './funded-round.ts';
 import { matchesPaperRun, matchesRunFunding } from './paper-run-ledger.ts';
 import type { DevnetWalletChallenge } from './devnet-wallet.ts';
-type Record = { walletOwner?: string; owner: string; agent?: { hash: string; expiresAt: number; selection?: { id: string; origin: string } }; thesis: Thesis; reviewedRoundId?: string;
+type Record = { connection?: AgentCredit; walletOwner?: string; owner: string; agent?: { paper?: boolean; hash: string; expiresAt: number; selection?: { id: string; origin: string } }; thesis: Thesis; reviewedRoundId?: string;
   devnetWallet?: string; walletChallenge?: DevnetWalletChallenge;
   devnetReleaseApproval?: { terms: DevnetReleaseTerms; approvedAt: number; signature: string } };
 const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
@@ -41,6 +41,7 @@ export function openTheses(directory: string) {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; ' +
     'CREATE TABLE IF NOT EXISTS theses (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL) STRICT;');
+  db.exec('CREATE TABLE IF NOT EXISTS pairings(id TEXT PRIMARY KEY,hash TEXT NOT NULL,name TEXT NOT NULL,host TEXT NOT NULL,expires INTEGER NOT NULL,thesis TEXT); CREATE TABLE IF NOT EXISTS trader_aliases(owner TEXT PRIMARY KEY,label TEXT NOT NULL UNIQUE)');
   const read = db.prepare('SELECT revision, payload FROM theses WHERE id = ?');
   const insert = db.prepare('INSERT INTO theses VALUES (?, 0, ?) ON CONFLICT(id) DO NOTHING');
   const write = db.prepare('UPDATE theses SET revision = revision + 1, payload = ? WHERE id = ? AND revision = ?');
@@ -238,8 +239,41 @@ export function openTheses(directory: string) {
       record.reviewedRoundId = roundId;
       save(record);
     },
+    requestAgent(name: string, host: string) {
+      const id=randomUUID(), token=credential(), expiresAt=Date.now()+600000;
+      db.prepare('DELETE FROM pairings WHERE expires<=?').run(Date.now());
+      if (Number(db.prepare('SELECT count(*) AS n FROM pairings WHERE thesis IS NULL').get()?.n) >= 2048) throw Object.assign(new Error('Too many pending connections.'), {statusCode:429});
+      db.prepare('INSERT INTO pairings VALUES(?,?,?,?,?,NULL)').run(id,digest(token),name,host,expiresAt);
+      return {id,token,expiresAt};
+    },
+    pairing(id:string) {
+      return db.prepare('SELECT name,host,expires,thesis FROM pairings WHERE id=? AND expires>?').get(id,Date.now());
+    },
+    connectionStatus(id:string, token:string) {
+      return db.prepare('SELECT thesis FROM pairings WHERE id=? AND hash=? AND expires>?').get(id,digest(token),Date.now());
+    },
+    approvePairing(id:string, account:{owner:string;keys:string[]}, market:ArenaMarket, size:number, visibility:'public'|'private') {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const row=db.prepare('SELECT * FROM pairings WHERE id=? AND expires>? AND thesis IS NULL').get(id,Date.now());
+        if (!row) throw new ThesisWriteConflict();
+        const owner = account.keys.find(key => db.prepare('SELECT 1 FROM trader_aliases WHERE owner=?').get(key)) ?? account.owner;
+        db.prepare('INSERT INTO trader_aliases VALUES(?,?) ON CONFLICT(owner) DO NOTHING').run(owner,'Trader '+randomBytes(5).toString('hex'));
+        const trader=String(db.prepare('SELECT label FROM trader_aliases WHERE owner=?').get(owner)!.label);
+        const credit={id,name:String(row.name),host:String(row.host),trader};
+        const {thesis}=this.create(credit.name+' · '+market,size,[],market,visibility,account.owner);
+        const record=get(thesis.id)!;
+        record.connection=credit;
+        record.agent={hash:String(row.hash),expiresAt:Date.now()+7*86400000,paper:true};
+        save(record);
+        db.prepare('UPDATE pairings SET thesis=?,expires=? WHERE id=?').run(thesis.id,record.agent.expiresAt,id);
+        db.exec('COMMIT');
+        return thesis.id;
+      } catch(error) { db.exec('ROLLBACK'); throw error; }
+    },
+    publicRevisions: () => db.prepare("SELECT id,revision FROM theses WHERE json_extract(payload,'$.thesis.visibility')='public' ORDER BY id").all(),
     publicIds: () => db.prepare("SELECT id FROM theses WHERE json_extract(payload,'$.thesis.visibility')='public'").all().map(row => String(row.id)),
-    walletTheses: (wallet: string) => db.prepare("SELECT id,json_extract(payload,'$.thesis.title') AS title,json_extract(payload,'$.thesis.market') AS market FROM theses WHERE json_extract(payload,'$.walletOwner')=? ORDER BY rowid DESC").all(wallet),
+    walletTheses: (wallet: string) => db.prepare("SELECT id,json_extract(payload,'$.connection.name') AS agentName,json_extract(payload,'$.connection.host') AS host,json_extract(payload,'$.agent.expiresAt') AS grantExpires,json_extract(payload,'$.thesis.title') AS title,json_extract(payload,'$.thesis.market') AS market FROM theses WHERE json_extract(payload,'$.walletOwner')=? ORDER BY rowid DESC").all(wallet),
     create(title: string, notionalUsd: number, variants: Thesis['variants'] = [], market: ArenaMarket = 'SOL-PERP', visibility: 'private' | 'public' = 'private', walletOwner?: string) {
       const id = randomUUID();
       const token = credential();

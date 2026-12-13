@@ -104,7 +104,7 @@ function ForwardResults({ report }: { report: PerpForwardSummary }) {
       <div className="strategy-sharing">
         <span>{phoenix.websocketBooks + phoenix.snapshotBooks} Phoenix books · {report.flow.successfulPolls} captured fill pages
           {report.flow.recoveredTriggers ? ` · ${report.flow.recoveredTriggers} ${report.flow.recoveredTriggers === 1 ? 'trigger' : 'triggers'} kept usable after a failed refresh` : ''}</span>
-        <a href="/api/perp-forward-example" target="_blank" rel="noreferrer">Public trial report ↗</a>
+        <a href="/api/perp-forward-example" target="_blank" rel="noreferrer">Public trial report</a>
       </div>
       <details className="evidence strategy-evidence">
         <summary>CoinGecko · Cross-venue perp context <span aria-hidden="true">+</span></summary>
@@ -166,7 +166,7 @@ function EarlierReplay() {
         </details>}
         <div className="strategy-sharing">
           <span>Public example · {report.bookCount} Phoenix books · {report.spotPollCount} CoinGecko polls</span>
-          <div><button type="button" className="review-link" onClick={() => void shareSummary(report)}>Copy summary</button><a href="/api/forward-example" target="_blank" rel="noreferrer">Spot forward results ↗</a></div>
+          <div><button type="button" className="review-link" onClick={() => void shareSummary(report)}>Copy summary</button><a href="/api/forward-example" target="_blank" rel="noreferrer">Spot forward results</a></div>
           {copy && <span role="status">{copy}</span>}
         </div>
       </>}

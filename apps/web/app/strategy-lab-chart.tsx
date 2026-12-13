@@ -64,7 +64,7 @@ export function ReplayCurve({ series, windows, visible, selected, index, onIndex
       const x = (point: number) => outlineLeft + point / Math.max(last, 1) * (right - outlineLeft);
       const y = (value: number) => top + (ceiling + pad - value) / range * (bottom - top);
       const theme = getComputedStyle(chart);
-      ctx.font = '10px ui-monospace, monospace';
+      ctx.font = `10px ${getComputedStyle(chart).fontFamily}`;
       ctx.strokeStyle = theme.getPropertyValue('--chart-grid').trim() || '#343833';
       ctx.fillStyle = theme.getPropertyValue('--chart-label').trim() || '#a9afa7';
       for (let level = 0; level <= 4; level++) {
@@ -113,7 +113,9 @@ export function ReplayCurve({ series, windows, visible, selected, index, onIndex
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(chart);
-    return () => observer.disconnect();
+    let mounted = true;
+    void document.fonts.ready.then(() => { if (mounted) draw(); });
+    return () => { mounted = false; observer.disconnect(); };
   }, [series, windows, visible, selected, index, endLabel]);
 
   return <canvas ref={ref} className="lab-curve" role="img" aria-label={label}

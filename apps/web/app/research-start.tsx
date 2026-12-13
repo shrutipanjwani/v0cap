@@ -78,7 +78,7 @@ export default function ResearchStart({ agentFirst, busy, start, market, instrum
           {instrument?.paperBlocker && instrument.sharedReplay && <p className="market-capability">{instrument.paperBlocker}</p>}
           <textarea id="research-question" ref={input} required maxLength={120} rows={2} disabled={!!busy} value={question}
             placeholder={`When does a ${marketBase(market)} selloff turn into a buy?`} onChange={event => setCustomQuestion(event.target.value)} />
-          {suggested&&!agentFirst&&<button type="button" className="agent-entry" onClick={()=>{setPresetId(suggested.id);setCustomQuestion(undefined);}}>Use the {suggested.label.toLowerCase()} starter ↗</button>}
+          {suggested&&!agentFirst&&<button type="button" className="agent-entry" onClick={()=>{setPresetId(suggested.id);setCustomQuestion(undefined);}}>Use the {suggested.label.toLowerCase()} starter</button>}
           <details className="research-options"><summary>Choose a starting question</summary><div className="research-presets" role="group" aria-label="Starting questions">
             {starters.map(option => <button type="button" key={option.id} disabled={!!busy}
               aria-pressed={starter?.id === option.id} onClick={() => { setPresetId(option.id); setCustomQuestion(undefined); }}>{option.label}</button>)}
@@ -94,7 +94,7 @@ export default function ResearchStart({ agentFirst, busy, start, market, instrum
               type="number" min="0.01" step="0.01" inputMode="decimal" value={size} disabled={!!busy} required onChange={event => setSize(event.target.value)} /></span>
           </label>
           <button type="submit" className="research-primary" disabled={!!busy || !question.trim() || !instrument || viewOnly}>
-            {busy || (viewOnly ? 'View only' : agentFirst || !starter ? 'Continue to agent' : instrument?.sharedReplay ? 'Run first replay' : 'Record first paper round')}<span aria-hidden="true">↗</span>
+            {busy || (viewOnly ? 'View only' : agentFirst || !starter ? 'Continue to agent' : instrument?.sharedReplay ? 'Run first replay' : 'Record first paper round')}
           </button>
         </div>
       </form>

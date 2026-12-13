@@ -1,6 +1,9 @@
 import type { NextConfig } from 'next';
 
 const apiOrigin = new URL(process.env.MARKET_REPS_API_URL || 'http://127.0.0.1:8080').origin;
+if (process.env.VERCEL === '1' && !apiOrigin.startsWith('https://')) {
+  throw new Error('Set MARKET_REPS_API_URL to the hosted HTTPS API origin before building the workspace on Vercel.');
+}
 
 const config: NextConfig = {
   devIndicators: false,

@@ -1,7 +1,8 @@
 import ProductNav from '../product-nav';
 import ArenaBoard from '../arena-board';
 import '../product.css';
-export default function ArenaPage() {
+export default async function ArenaPage({ searchParams }: { searchParams: Promise<{ simulation?: string }> }) {
+  const { simulation } = await searchParams;
   return (
     <div className="product">
       <ProductNav />
@@ -9,10 +10,10 @@ export default function ArenaPage() {
         <div className="arena-intro">
           <h1>Simulation Arena</h1>
           <a className="product-primary" href="/workspace?new=1">
-            Start a simulation ↗
+            Start a simulation
           </a>
         </div>
-        <ArenaBoard />
+        <ArenaBoard simulation={simulation} />
       </main>
     </div>
   );
