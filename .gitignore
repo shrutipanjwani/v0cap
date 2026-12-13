@@ -7,3 +7,14 @@ dist/
 *.tsbuildinfo
 /apps/web/next-env.d.ts
 .DS_Store
+/infra/
+terraform/
+.terraform/
+.terraform.lock.hcl
+*.tf
+*.tf.json
+*.tfvars
+*.tfvars.json
+*.tfplan
+*.tfstate
+*.tfstate.*
