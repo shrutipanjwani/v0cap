@@ -9,6 +9,8 @@
   "exports": {
     ".": "./index.ts",
     "./phoenix": "./phoenix/index.ts",
+    "./phoenix/sol-program": "./phoenix/sol-program.ts",
+    "./phoenix/paper-capture": "./phoenix/paper-capture.ts",
     "./phoenix/tape": "./phoenix/tape.ts",
     "./phoenix-skill": "./skills/phoenix-execution/SKILL.md"
   },

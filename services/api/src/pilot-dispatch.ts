@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Signature } from '@solana/kit';
 import { document } from '@market-reps/execution';
 
-type Kind = 'place' | 'cancel' | `close:${number}`;
+type Kind = 'place' | 'cancel' | `close:${number}` | `ioc:${string}`;
 export type PilotDispatchState = 'observed' | 'rpc-accepted' | 'awaiting-rpc' | 'approval-expired' | 'blockhash-expired' | 'risk-blocked';
 export class PilotCheckFailed extends Error {}
 export type PilotDispatch<T> = { signature: Signature; signed: string; lastValidBlockHeight: string; expiresAt: number; data: T };
@@ -27,6 +27,7 @@ export function openPilotDispatches(path: string) {
         throw new Error('A different reviewed transaction is already in the pilot outbox.');
       }
     },
+    count() { return Number(db.prepare('SELECT count(*) AS n FROM approved_dispatches').get()?.n); },
     close() { db.close(); },
   };
 }

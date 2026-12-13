@@ -3,6 +3,7 @@ import { createOrderedLoop } from '../event-loop.ts';
 import type { EventPacket } from '../event-loop.ts';
 import { sha256 } from '../order-evidence.ts';
 import type { QuoteLifecycleEvent } from '../order-evidence.ts';
+import type { MakerDecisionFn } from './maker-program.ts';
 import { makerPolicy } from './maker-policy.ts';
 import { createMakerShadow, parseMakerEvent } from './maker-runtime.ts';
 import type { MakerEvent } from './maker-runtime.ts';
@@ -24,12 +25,12 @@ export function lockPaperStream(rules: PhoenixReplayRules, lockedAt: number): Pa
   return { protocol: paperStreamProtocol, rules, lockedAt, policy: makerPolicy, budget };
 }
 
-export function startPaperStream(lock: PaperStreamLock) {
+export function startPaperStream(lock: PaperStreamLock, frozenDecision?: MakerDecisionFn) {
   validatePhoenixReplayRules(lock.rules);
   if (!Number.isSafeInteger(lock.lockedAt) || lock.lockedAt < lock.rules.capturedAt ||
       document(lockPaperStream(lock.rules, lock.lockedAt)) !== document(lock)) throw new Error('Invalid Phoenix paper stream lock.');
   const lockSha256 = sha256(document(lock));
-  const maker = createMakerShadow(lock.rules, lockSha256, lock.policy, { budget: lock.budget, gapsBeforeTimers: true });
+  const maker = createMakerShadow(lock.rules, lockSha256, lock.policy, { budget: lock.budget, gapsBeforeTimers: true, frozenDecision });
   const accounts: PaperPacket[] = [];
   const settlements = new Map<number, FundingEvent & { receivedAt: number }>();
   const orders = new Map<string, 'buy' | 'sell'>();

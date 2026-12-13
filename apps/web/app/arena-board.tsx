@@ -1,7 +1,6 @@
 'use client';
 import { useState } from 'react';
 import { usePublicSimulations } from './use-public-simulations';
-import { referenceSimulations } from './reference-simulations';
 
 const money = (v: number) =>
   v.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
@@ -10,7 +9,7 @@ export default function ArenaBoard({ simulation = '' }: { simulation?: string })
   const { published, status } = usePublicSimulations();
   const [selected, select] = useState(''),
     [highlight, focus] = useState(simulation);
-  const all = [...published, ...referenceSimulations],
+  const all = published,
     cohorts = [...new Set(all.map((row) => row.cohort))];
   const group = cohorts.includes(selected)
       ? selected
@@ -24,12 +23,14 @@ export default function ArenaBoard({ simulation = '' }: { simulation?: string })
   const x = (i: number, n: number) => 4 + (n > 1 ? i / (n - 1) : 0) * 592,
     y = (v: number) => 12 + ((hi - v) / (hi - lo || 1)) * 130;
   const active = rows.find((r) => r.id === highlight);
+  if (!rows.length) return <section className="sim-board board-empty"><h2>Public simulations</h2><p role="status">{status === 'loading'
+    ? 'Loading public simulations…' : status === 'unavailable' ? 'Public feed unavailable.' : 'No simulations have been published yet.'}</p></section>;
   return (
     <section className="sim-board" aria-label="Simulation Arena">
       <header>
         <div>
           <span className="board-kicker">SIMULATION ARENA</span>
-          <h2>{group === 'reference' ? 'Phoenix momentum study' : rows[0]?.market + ' simulations'}</h2>
+          <h2>{rows[0].market + ' simulations'}</h2>
         </div>
         {cohorts.length > 1 ? (
           <select
@@ -42,19 +43,17 @@ export default function ArenaBoard({ simulation = '' }: { simulation?: string })
           >
             {cohorts.map((g, i) => (
               <option key={g} value={g}>
-                {g === 'reference'
-                  ? 'Reference replay'
-                  : all.find((r) => r.cohort === g)?.market + ' · round ' + (i + 1)}
+                {all.find((r) => r.cohort === g)?.market + ' · round ' + (i + 1)}
               </option>
             ))}
           </select>
         ) : (
-          <span className="board-tag">Reference replay</span>
+          <span className="board-tag">Published run</span>
         )}
       </header>
       <div className="board-meta">
         {rows[0]?.market} <span>/</span>{' '}
-        {group === 'reference' ? '5 minutes · 9 windows' : rows[0]?.mode + ' round'} <span>/</span>{' '}
+        {rows[0].mode + ' round'} <span>/</span>{' '}
         {rows[0]?.funding ? 'Funding reconciled' : 'Before funding'}
       </div>
       <div className="board-plot">
@@ -138,8 +137,8 @@ export default function ArenaBoard({ simulation = '' }: { simulation?: string })
           : status === 'loading'
             ? 'Loading public rounds…'
             : published.length + ' published simulation' + (published.length === 1 ? '' : 's')}
-        <a href={group === 'reference' ? '/round' : '/workspace?new=1'}>
-          {group === 'reference' ? 'Inspect decisions' : 'Start a simulation'}
+        <a href="/workspace?new=1">
+          Start a simulation
         </a>
       </footer>
       {published.length > 0 && (
@@ -177,7 +176,7 @@ export default function ArenaBoard({ simulation = '' }: { simulation?: string })
       )}
       <p className="board-caption">
         Ranks compare scored variants within their round. Forward ranking requires reconciled funding and
-        closed exposure. Reference curves come from a recorded example.
+        closed exposure.
       </p>
     </section>
   );

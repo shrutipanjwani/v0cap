@@ -1,3 +1,4 @@
+import { privyAuth } from './privy-auth.ts';
 import { registerXLogin } from './x-login.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -20,6 +21,12 @@ export function workspaceIdentity(app: FastifyInstance, folder: string, store: R
     'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, wallet TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS challenges (id TEXT PRIMARY KEY, wallet TEXT NOT NULL, origin TEXT NOT NULL, message TEXT NOT NULL, expires INTEGER NOT NULL)',
   );
   app.addHook('onClose', async () => db.close());
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS privy_sessions(id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, profile TEXT NOT NULL) STRICT; PRAGMA foreign_keys=ON;',
+  );
+  const appId = process.env.PRIVY_APP_ID;
+  const verifyPrivy =
+    appId && process.env.PRIVY_APP_SECRET ? privyAuth(appId, process.env.PRIVY_APP_SECRET) : undefined;
   const audience = new URL(process.env.V0CAP_ARENA_ORIGIN || 'https://v0cap.trade').origin;
   function originOf(request: FastifyRequest) {
     const origin = request.headers.origin;
@@ -36,16 +43,35 @@ export function workspaceIdentity(app: FastifyInstance, folder: string, store: R
     return db.prepare('SELECT wallet FROM sessions WHERE id=? AND expires>?').get(hash(token), Date.now())?.wallet as
       string | undefined;
   }
-  function sessionCookie(owner: string, origin: string) {
+  function sessionCookie(
+    owner: string,
+    origin: string,
+    expires = Date.now() + 86400000,
+    profile?: { owner: string; wallet: string | null; handle: string | null; keys: string[] },
+  ) {
     const token = randomBytes(32).toString('base64url');
     db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
-    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(token), owner, Date.now() + 86400000);
-    return 'v0session=' + token + options(origin, 86400);
+    db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(token), owner, expires);
+    if (profile) db.prepare('INSERT INTO privy_sessions VALUES(?,?)').run(hash(token), JSON.stringify(profile));
+    return 'v0session=' + token + options(origin, Math.max(0, Math.floor((expires - Date.now()) / 1000)));
   }
   const xEnabled = registerXLogin(app, db, { origin: originOf, session, sessionCookie, cookie });
   function account(request: FastifyRequest) {
     const key = session(request);
     if (!key) return;
+    if (key.startsWith('did:privy:')) {
+      const stored = db
+        .prepare('SELECT profile FROM privy_sessions WHERE id=?')
+        .get(hash(cookie(request, 'v0session')));
+      return stored
+        ? (JSON.parse(String(stored.profile)) as {
+            owner: string;
+            wallet: string | null;
+            handle: string | null;
+            keys: string[];
+          })
+        : undefined;
+    }
     const row = key.startsWith('x:')
       ? db.prepare('SELECT * FROM x_accounts WHERE id=?').get(key.slice(2))
       : db.prepare('SELECT * FROM x_accounts WHERE wallet=?').get(key);
@@ -58,11 +84,70 @@ export function workspaceIdentity(app: FastifyInstance, folder: string, store: R
       keys: [...new Set(wallet ? [owner, wallet] : [owner])],
     };
   }
+  let config: { solana: boolean; twitter: boolean; checked: number } | undefined;
+  app.get('/api/identity/privy/config', async (_request, reply) => {
+    if (!appId || !verifyPrivy) return reply.code(503).send({ error: 'Privy is unavailable.' });
+    if (!config || Date.now() - config.checked > 60_000) {
+      try {
+        const response = await fetch('https://auth.privy.io/api/v1/apps/' + encodeURIComponent(appId), {
+          headers: { 'privy-app-id': appId },
+          redirect: 'error',
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) throw Error();
+        const settings = await response.json();
+        config = {
+          solana: settings.solana_wallet_auth === true,
+          twitter: settings.twitter_oauth === true,
+          checked: Date.now(),
+        };
+      } catch {
+        return reply.code(503).send({ error: 'Could not load Privy sign-in methods.' });
+      }
+    }
+    return { appId, solana: config.solana, twitter: config.twitter };
+  });
+  app.post('/api/identity/privy', async (request, reply) => {
+    const origin = originOf(request);
+    if (!origin) return reply.code(403).send({ error: 'Sign in from the workspace.' });
+    if (!verifyPrivy) return reply.code(503).send({ error: 'Privy is unavailable.' });
+    const token = /^Bearer ([A-Za-z0-9_.-]+)$/.exec(request.headers.authorization ?? '')?.[1];
+    if (!token) return reply.code(401).send({ error: 'A Privy access token is required.' });
+    let profile;
+    try {
+      profile = await verifyPrivy(token);
+    } catch {
+      return reply.code(401).send({ error: 'Privy could not verify this sign-in. Please try again.' });
+    }
+    const { expires, ...identity } = profile;
+    const knownX = new Set(identity.keys.filter((key) => key.startsWith('x:')));
+    for (const key of identity.keys) {
+      if (!isAddress(key)) continue;
+      const legacy = db.prepare('SELECT id,handle FROM x_accounts WHERE wallet=?').get(key);
+      if (legacy) {
+        knownX.add('x:' + legacy.id);
+        identity.handle ??= String(legacy.handle);
+      }
+    }
+    if (knownX.size > 1)
+      return reply.code(409).send({ error: 'These sign-in methods belong to different linked accounts.' });
+    const [x] = knownX;
+    if (x) {
+      const legacy = db.prepare('SELECT wallet FROM x_accounts WHERE id=?').get(x.slice(2));
+      identity.keys = [...new Set([...identity.keys, x, ...(legacy?.wallet ? [String(legacy.wallet)] : [])])];
+      if (typeof legacy?.wallet === 'string' && isAddress(legacy.wallet)) identity.wallet ??= legacy.wallet;
+    }
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Set-Cookie', sessionCookie(identity.owner, origin, expires, identity))
+      .send({ signedIn: true });
+  });
   app.get('/api/identity', async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store');
     const user = account(request);
     return {
       signedIn: !!user,
+      privyAppId: verifyPrivy ? appId : null,
       xEnabled,
       wallet: user?.wallet ?? null,
       handle: user?.handle ?? null,

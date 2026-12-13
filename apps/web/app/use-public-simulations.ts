@@ -14,7 +14,7 @@ export function usePublicSimulations() {
         setStatus('ready');
       } catch { setStatus('unavailable'); }
     };
-    stream.onerror = () => setStatus('unavailable');
+    stream.onerror = () => { setPublished([]); setStatus('unavailable'); };
     return () => stream.close();
   }, []);
   return { published, status };

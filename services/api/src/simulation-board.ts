@@ -5,11 +5,11 @@ import type { openTheses } from './thesis-store.ts';
 
 const digest = (...fields: unknown[]) => createHash('sha256').update(JSON.stringify(fields)).digest('hex').slice(0, 24);
 
-export function listArenaSimulations(store: ReturnType<typeof openTheses>, continuous?: (id:string)=>ArenaSimulation[], ids = store.publicIds()): ArenaSimulation[] {
+export function listArenaSimulations(store: ReturnType<typeof openTheses>, ids: string[], continuous?: (id:string)=>ArenaSimulation[]): ArenaSimulation[] {
   const rows: ArenaSimulation[] = [];
   for (const id of ids) {
     const thesis = store.get(id)?.thesis;
-    if (thesis?.visibility !== 'public') continue;
+    if (!thesis) continue;
     if (continuous) rows.push(...continuous(id));
     const market = thesis.market ?? 'SOL-PERP';
     for (const replay of store.completedReplays(thesis)) {
@@ -87,12 +87,20 @@ export function publicSimulationSnapshot(
   let refreshAt = 0;
   let history: ArenaSimulation[] = [];
   return () => {
-    const revisions = store.publicRevisions();
-    const ids = revisions.map(row => String(row.id));
-    const active = ids.flatMap(id => continuous(id, 'active'));
-    const nextKey = JSON.stringify([revisions, active.map(row => row.id)]);
+    const publications = store.publications();
+    const allowed = new Map<string, Set<string>>();
+    for (const {thesis, run} of publications) {
+      if (!allowed.has(thesis)) allowed.set(thesis, new Set());
+      allowed.get(thesis)!.add(run);
+    }
+    const active: ArenaSimulation[] = [];
+    for (const [thesis, ids] of allowed)
+      active.push(...continuous(thesis, 'active').filter(row => ids.has(row.id)));
+    const nextKey = JSON.stringify([publications, active.map(row => row.id)]);
     if (nextKey !== key || Date.now() >= refreshAt) {
-      history = listArenaSimulations(store, id => continuous(id, 'finished'), ids);
+      history = [];
+      for (const [thesis, ids] of allowed)
+        history.push(...listArenaSimulations(store, [thesis], id => continuous(id, 'finished')).filter(row => ids.has(row.id)));
       key = nextKey;
       refreshAt = Date.now() + 15000;
     }

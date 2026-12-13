@@ -42,6 +42,7 @@ export function openTheses(directory: string) {
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; ' +
     'CREATE TABLE IF NOT EXISTS theses (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL) STRICT;');
   db.exec('CREATE TABLE IF NOT EXISTS pairings(id TEXT PRIMARY KEY,hash TEXT NOT NULL,name TEXT NOT NULL,host TEXT NOT NULL,expires INTEGER NOT NULL,thesis TEXT); CREATE TABLE IF NOT EXISTS trader_aliases(owner TEXT PRIMARY KEY,label TEXT NOT NULL UNIQUE)');
+  db.exec('CREATE TABLE IF NOT EXISTS published_runs(thesis TEXT NOT NULL, run TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY(thesis,run)) STRICT');
   const read = db.prepare('SELECT revision, payload FROM theses WHERE id = ?');
   const insert = db.prepare('INSERT INTO theses VALUES (?, 0, ?) ON CONFLICT(id) DO NOTHING');
   const write = db.prepare('UPDATE theses SET revision = revision + 1, payload = ? WHERE id = ? AND revision = ?');
@@ -271,8 +272,12 @@ export function openTheses(directory: string) {
         return thesis.id;
       } catch(error) { db.exec('ROLLBACK'); throw error; }
     },
-    publicRevisions: () => db.prepare("SELECT id,revision FROM theses WHERE json_extract(payload,'$.thesis.visibility')='public' ORDER BY id").all(),
-    publicIds: () => db.prepare("SELECT id FROM theses WHERE json_extract(payload,'$.thesis.visibility')='public'").all().map(row => String(row.id)),
+    publications: () => db.prepare(`SELECT p.thesis,p.run,t.revision FROM published_runs p JOIN theses t ON t.id=p.thesis
+      WHERE p.owner=json_extract(t.payload,'$.walletOwner') ORDER BY p.thesis,p.run`).all() as {thesis:string;run:string;revision:number}[],
+    setPublication(thesis:string, run:string, owner:string, published:boolean) {
+      if (published) db.prepare('INSERT INTO published_runs VALUES(?,?,?) ON CONFLICT(thesis,run) DO UPDATE SET owner=excluded.owner').run(thesis,run,owner);
+      else db.prepare('DELETE FROM published_runs WHERE thesis=? AND run=? AND owner=?').run(thesis,run,owner);
+    },
     walletTheses: (wallet: string) => db.prepare("SELECT id,json_extract(payload,'$.connection.name') AS agentName,json_extract(payload,'$.connection.host') AS host,json_extract(payload,'$.agent.expiresAt') AS grantExpires,json_extract(payload,'$.thesis.title') AS title,json_extract(payload,'$.thesis.market') AS market FROM theses WHERE json_extract(payload,'$.walletOwner')=? ORDER BY rowid DESC").all(wallet),
     create(title: string, notionalUsd: number, variants: Thesis['variants'] = [], market: ArenaMarket = 'SOL-PERP', visibility: 'private' | 'public' = 'private', walletOwner?: string) {
       const id = randomUUID();

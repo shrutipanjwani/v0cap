@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { readPhoenixPublic } from './public-read.ts';
 import { isPhoenixSymbol } from './market.ts';
 import type { PhoenixMakerRules } from './market.ts';
 
@@ -33,7 +34,7 @@ export function crossVenueCoin(config: Pick<PhoenixInstrumentConfig, 'metadata'>
 export async function fetchPhoenixMarketRules(symbol: string, mode: 'maker' | 'directional' = 'directional'): Promise<PhoenixReplayRules> {
   if (!isPhoenixSymbol(symbol)) throw new Error('Choose a Phoenix market symbol.');
   const source = 'https://perp-api.phoenix.trade/v1/view/exchange/market/' + encodeURIComponent(symbol);
-  const response = await fetch(source, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
+  const { response } = await readPhoenixPublic(source, 10_000, 30_000);
   if (!response.ok) throw new Error('Phoenix market rules returned HTTP ' + response.status + '.');
   const rules = { ...await response.json(), source, capturedAt: Date.now() };
   if (rules.symbol !== symbol) {

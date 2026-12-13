@@ -36,7 +36,7 @@ export function MarketPicker({ market, instruments, changeMarket, disabled }: Ma
 export default function ResearchStart({ agentFirst, busy, start, market, instruments, changeMarket }: MarketSelection & {
   agentFirst: boolean;
   busy: string;
-  start: (title: string, notionalUsd: number, starterId?: string, visibility?: 'public'|'private') => void;
+  start: (title: string, notionalUsd: number, starterId?: string) => void;
 }) {
   const instrument = instruments.find(item => item.market === market);
   const starters = marketResearchStarters(market).filter(item => item.id !== 'cross-venue-basis' || instrument?.coinGeckoId);
@@ -47,7 +47,6 @@ export default function ResearchStart({ agentFirst, busy, start, market, instrum
   const defaultId = market === 'SOL-PERP' && instrument?.coinGeckoId ? 'cross-venue-basis' : 'book-depth';
   const preset = starters.find(option => option.id === presetId) ?? starters.find(option => option.id === defaultId) ?? starters[0];
   const question = customQuestion ?? preset.question;
-  const [visibility,setVisibility]=useState<'private'|'public'>('private');
   const [size, setSize] = useState('25000');
   const input = useRef<HTMLTextAreaElement>(null);
   const starter = starters.find(candidate => candidate.question === question.trim());
@@ -67,7 +66,7 @@ export default function ResearchStart({ agentFirst, busy, start, market, instrum
     <div className="research-entry">
       <form className="research-form" onSubmit={event => {
         event.preventDefault();
-        if (instrument && !viewOnly && question.trim() && Number(size) > 0) start(question.trim(), Number(size), agentFirst ? undefined : starter?.id, visibility);
+        if (instrument && !viewOnly && question.trim() && Number(size) > 0) start(question.trim(), Number(size), agentFirst ? undefined : starter?.id);
       }}>
         <div className="research-composer">
           <div className="research-field-title">
@@ -85,9 +84,6 @@ export default function ResearchStart({ agentFirst, busy, start, market, instrum
             <button type="button" disabled={!!busy} onClick={() => { setCustomQuestion(''); input.current?.focus(); }}>Write my own</button>
           </div></details>
         </div>
-        <label id="visibility-choice" className="visibility-choice">Simulation visibility <select value={visibility} disabled={!!busy} onChange={e=>setVisibility(e.target.value==='public'?'public':'private')}>
-          <option value="private">Private workspace</option><option value="public">Public Arena results</option></select></label>
-        {visibility==='public'&&<p className="market-capability">Publishes variant names, market, P&amp;L and trade counts from this workspace. Rules stay owner-scoped.</p>}
         <div className="research-submit">
           <label htmlFor="research-size">Paper order size
             <span className="research-size"><span aria-hidden="true">$</span><input id="research-size" aria-label="Paper order size in USD"

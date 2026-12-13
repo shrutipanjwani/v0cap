@@ -27,10 +27,14 @@ import { checkPhoenixDevnet } from './phoenix-devnet.ts';
 import { compareSolExecution } from './sol-execution-study.ts';
 import { loadStrategyLab, parsePerpStrategySpec } from './strategy-evaluation.ts';
 import { workspaceIdentity } from './workspace-identity.ts';
+import { document as promotionMessage } from '@market-reps/execution';
+import { openSolArena } from './sol-arena.ts';
+import type { PromotionTerms } from './sol-arena.ts';
+import { captureSolSession } from './sol-paper.ts';
 import { openContinuousPaper } from './continuous-paper.ts';
 import { phoenixContinuousFeed } from './continuous-feed.ts';
 import { registerPublicSimulationFeed } from './public-simulation-feed.ts';
-import { publicSimulationSnapshot } from './simulation-board.ts';
+import { listArenaSimulations, publicSimulationSnapshot } from './simulation-board.ts';
 import { openTheses } from './thesis-store.ts';
 import { marketQuotePreview } from './market-quote-preview.ts';
 import { handleThesisMcp, thesisMcpProtocols } from './thesis-mcp-protocol.ts';
@@ -66,7 +70,7 @@ const usesCoinGecko = (variants: Thesis['variants']) => variants.some(variant =>
   variant.draft.conditions?.some(rule => rule.metric === crossVenueBasisMetric));
 
 export async function registerTheses(app: FastifyInstance, evidence: ReturnType<typeof openEvidenceStore>,
-  readWalletSettlement = verifiedDevnetSettlement) {
+  readWalletSettlement = verifiedDevnetSettlement, captureFrozen = captureSolSession) {
   const directory = process.env.V0CAP_THESIS_DIR || fileURLToPath(new URL('../../../.market-reps/theses', import.meta.url));
   const recorded = process.env.MARKET_REPS_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/sol-perp-live-01', import.meta.url));
   const recordedBtc = process.env.MARKET_REPS_BTC_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/btc-perp-live-01', import.meta.url));
@@ -117,7 +121,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       (visibility!=='public' && visibility!=='private')) return reply.code(400).send({error:'Choose a market, visibility and valid paper size.'});
     const listing=await catalog().catch(()=>undefined);
     if (!listing?.markets.some(m=>m.market===market && !m.paperBlocker)) return reply.code(409).send({error:'Market unavailable for paper simulation.'});
-    return {thesisId:store.approvePairing(request.params.id,user,market,size,visibility)};
+    return {thesisId:store.approvePairing(request.params.id,user,market,size,'private')};
   });
   app.get<{Params:Params}>('/api/agent-connections/:id/status',async(request,reply)=>{
     const token=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization ?? '')?.[1];
@@ -205,7 +209,87 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     return Number.isSafeInteger(limit) && limit > 0 && !evidence.reserveLiveCapture(Date.now(),15_000,limit);
   }), message => app.log.warn(message));
 
-  const snapshot = publicSimulationSnapshot(store, continuous.publicResults);
+  const solArena = openSolArena(directory);
+  solArena.interrupt();
+  const solJobs = new Set<Promise<void>>();
+  const solStop = new AbortController();
+  app.addHook('preClose', async () => {
+    solStop.abort();
+    await Promise.allSettled(solJobs);
+    solArena.close();
+  });
+  const solRoot = root + '/:id/sol-runs';
+  app.get<{Params: Params}>(solRoot, async (request, reply) => {
+    if (authorize(request, reply)) return reply.header('Cache-Control','no-store').send(solArena.list(request.params.id));
+  });
+  app.post<{Params: Params; Body: {reviewedVersion: number; reference: string; seconds?: number}}>(solRoot, async (request, reply) => {
+    const access = authorize(request, reply);
+    if (!access) return;
+    const { thesis } = access.record;
+    if (access.role === 'agent' && !access.record.agent?.paper) return reply.code(403).send({error: 'Paper permission required.'});
+    const { reviewedVersion, reference, seconds = 120 } = request.body ?? {};
+    const variant = thesis.variants.find(v => labVariantRef(v.draft) === reference);
+    if (reviewedVersion !== thesis.version || !variant || (thesis.market ?? 'SOL-PERP') !== 'SOL-PERP' ||
+        !Number.isSafeInteger(seconds) || seconds < 20 || seconds > 900) return reply.code(409).send({error: 'Review a SOL variant and a 20 to 900 second paper window.'});
+    try {
+      const { id, artifact } = await solArena.start(thesis.id, variant, () => {
+        const current = authorize(request, reply);
+        return current?.record.thesis.version === reviewedVersion && (current.role === 'owner' || current.record.agent?.paper === true);
+      });
+      const job = captureFrozen(artifact, solArena.folder(id), seconds, id, undefined, solStop.signal)
+        .then(() => solArena.finish(thesis.id, id)).catch(error => { solArena.stop(id); request.log.info(String(error)); });
+      solJobs.add(job);
+      void job.finally(() => solJobs.delete(job));
+      return reply.code(202).send({id, digest: artifact.digest});
+    } catch (err) {
+      if (!reply.sent) return reply.code(409).send({error: err instanceof Error ? err.message : 'Freeze failed.'});
+    }
+  });
+  app.post<{Params: Params & {run: string}; Body: {digest: string; wallet: string; cluster: PromotionTerms['cluster']}}>(
+    solRoot + '/:run/promotions', async (request, reply) => {
+      if (!authorize(request, reply, true)) return;
+      try {
+        const {digest, wallet, cluster} = request.body;
+        const terms = await solArena.select(request.params.id, request.params.run, digest, wallet, cluster);
+        return { terms, message: promotionMessage(terms) };
+      } catch (error) { return reply.code(409).send({error: String(error)}); }
+    });
+  app.post<{Params: Params & {promotion: string}; Body: {signature: string}}>(
+    root + '/:id/sol-promotions/:promotion/approval', async (request, reply) => {
+      if (!authorize(request, reply, true)) return;
+      try {
+        await solArena.approve(request.params.id, request.params.promotion, request.body.signature);
+        return {approved: true};
+      } catch (error) { return reply.code(409).send({error: String(error)}); }
+    });
+  const runResults = (id:string, phase:'active'|'finished') => [...continuous.publicResults(id,phase), ...solArena.results(id,phase)];
+  const ownerRuns = (id:string) => listArenaSimulations(store,[id],() => [...runResults(id,'active'), ...runResults(id,'finished')]);
+  const publicationPath = root + '/:id/publications';
+  app.get<{Params:Params}>(publicationPath,async(request,reply) => {
+    const access = authorize(request,reply,true);
+    if (!access) return;
+    const published = new Set(store.publications().filter(row => row.thesis === request.params.id).map(row => row.run));
+    return reply.header('Cache-Control','private, no-store').send(ownerRuns(request.params.id).map(({id,label,market,status,mode}) =>
+      ({id,label,market,status,mode,published:published.has(id)})));
+  });
+  app.put<{Params:Params & {run:string};Body:{published:boolean}}>(publicationPath+'/:run',async(request,reply) => {
+    if (!identity.originOf(request)) return reply.code(403).send({error:'Use the workspace to publish.'});
+    const access = authorize(request,reply,true);
+    if (!access) return;
+    const user = identity.account(request);
+    if (!user || (access.record.walletOwner && !user.keys.includes(access.record.walletOwner)))
+      return reply.code(403).send({error:'Sign in with the owning account to publish a run.'});
+    const {id, run} = request.params;
+    if (typeof request.body?.published !== 'boolean') return reply.code(400).send({error:'Choose the publication state.'});
+    if (!ownerRuns(id).some(row => row.id === run)) return reply.code(404).send({error:'Unknown run in this workspace.'});
+    if (!access.record.walletOwner) {
+      access.record.walletOwner=user.owner;
+      store.update(access.record,'Linked this workspace to its signed-in owner.');
+    }
+    store.setPublication(id,run,access.record.walletOwner,request.body.published);
+    return {id:run,published:request.body.published};
+  });
+  const snapshot = publicSimulationSnapshot(store,runResults);
   registerPublicSimulationFeed(app, snapshot);
   app.get('/api/arena/simulations', async (_request,reply) => reply.header('Cache-Control','no-store').send(snapshot()));
 
@@ -281,24 +365,28 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if(visibility!=='private' && visibility!=='public') return reply.code(400).send({error:'Choose public or private.'});
     const wallet=identity.account(request)?.owner;
     if (visibility==='public' && !wallet) return reply.code(401).send({error:'Sign in to publish a simulation.'});
-    const created=store.create(title,size,selected?.variants,market,visibility,wallet);
+    const created=store.create(title,size,selected?.variants,market,'private',wallet);
     return reply.code(201).send(wallet?{thesis:created.thesis,token:'wallet-session'}:created);
   });
 
-  app.post<{Params:Params; Body:{visibility?:unknown}}>(root+'/:id/visibility',async(request,reply)=>{
-    const access=authorize(request,reply,true);
-    if(!access) return;
-    const visibility=request.body?.visibility;
-    if(visibility!=='private' && visibility!=='public') return reply.code(400).send({error:'Choose public or private.'});
-    if (visibility==='public') {
-      const user=identity.account(request);
-      if (!user || (access.record.walletOwner && !user.keys.includes(access.record.walletOwner))) return reply.code(403).send({error:'Sign in with the owning account to publish.'});
-      access.record.walletOwner ??= user.owner;
-    }
-    access.record.thesis.visibility=visibility;
-    return store.update(access.record,'Simulation results are '+visibility+'.');
-  });
+  app.post(root+'/:id/visibility',async(_request,reply) =>
+    reply.code(410).send({error:'Choose an individual simulation in the workspace to publish or unpublish.'}));
   app.get<{ Params: Params }>(root + '/:id', async (request, reply) => authorize(request, reply)?.record.thesis);
+
+  app.get<{ Params: Params & { reference: string }; Querystring: { version?: string } }>(
+    root + '/:id/variants/:reference/sol-submission', async (request, reply) => {
+      const access = authorize(request, reply, true);
+      if (!access) return;
+      const { thesis } = access.record;
+      if ((thesis.market ?? 'SOL-PERP') !== 'SOL-PERP' || request.query.version !== String(thesis.version))
+        return reply.code(409).send({ error: 'Review the current SOL-PERP thesis version before exporting.' });
+      const variant = thesis.variants.find(row => labVariantRef(row.draft) === request.params.reference);
+      if (!variant) return reply.code(404).send({ error: 'Strategy variant not found.' });
+      if (variant.draft.kind !== 'momentum' || variant.draft.conditions?.length)
+        return reply.code(422).send({ error: 'The frozen SOL pilot supports a single momentum rule.' });
+      return reply.header('Cache-Control', 'no-store').header('Content-Disposition', 'attachment; filename="sol-strategy.json"')
+        .send({ name: variant.name, rules_json: variant.draft });
+    });
 
   app.get<{ Params: Params; Querystring: { commitment?: string; windowStartAt?: string; baseline?: string; challenger?: string; roundId?: string } }>(
     root + '/:id/paired-decision', async (request, reply) => {

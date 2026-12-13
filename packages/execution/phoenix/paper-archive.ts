@@ -15,11 +15,13 @@ export function paperArtifacts(run: ReturnType<ReturnType<typeof startPaperStrea
   ] as const;
 }
 
-export async function readVerifiedPaperRound(source: string) {
+export type OpenPaperStream = (lock: PaperStreamLock) => ReturnType<typeof startPaperStream> | Promise<ReturnType<typeof startPaperStream>>;
+
+export async function readVerifiedPaperRound(source: string, start: OpenPaperStream = startPaperStream) {
   const [raw, input] = await Promise.all([readFile(join(source, lockFile), 'utf8'), readFile(join(source, tapeFile), 'utf8')]);
   const lock = JSON.parse(raw) as PaperStreamLock;
   if (raw !== document(lock)) throw new Error('The paper stream lock is not canonical.');
-  const run = startPaperStream(lock);
+  const run = await start(lock);
   for (const line of input.trimEnd().split('\n')) run.ingest(JSON.parse(line));
   const result = run.finish(sha256(input));
   for (const [file, contents] of paperArtifacts(result)) {

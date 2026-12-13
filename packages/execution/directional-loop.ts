@@ -14,7 +14,7 @@ type Transition = { kind: 'intent' | 'arrival'; intent: DirectionalIntent } | { 
   { kind: 'account'; intent: DirectionalIntent; before: bigint; after: bigint } |
   { kind: 'funding'; position: bigint; payment: bigint };
 
-export function startDirectionalLoop(startedAt: number, policy: { holdMs: number; latencyMs: number; entryCutoffAt?: number },
+export function startDirectionalLoop(startedAt: number, policy: { holdMs: number; latencyMs: number; entryCutoffAt?: number; deferredSettlement?: boolean },
   price: (proposal: DirectionalProposal) => DirectionalTerms | undefined, journal: OrderJournal = createOrderJournal()) {
   let lastEntryWindow: number | undefined;
   let pending: DirectionalIntent | undefined;
@@ -24,7 +24,7 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
   const inventory: { at: number; position: bigint }[] = [];
 
   const loop = createOrderedLoop<DirectionalEvent, Transition>(startedAt, ({ event, sequence, receivedAt: at }) => {
-    if (awaitingAccount && event.kind !== 'account') throw new Error('A directional arrival is missing its paper account event.');
+    if (awaitingAccount && !policy.deferredSettlement && event.kind !== 'account') throw new Error('A directional arrival is missing its paper account event.');
     const position = journal.position;
     function submit(leg: DirectionalLeg): Transition {
       const proposal: DirectionalProposal = { leg, decisionAt: at, arrivalAt: at + policy.latencyMs,
@@ -47,15 +47,15 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
         return submit('entry');
       case 'timer':
         if (event.action === 'exit') {
-          if (!position || pending || at !== exitDueAt) throw new Error('Unexpected directional exit timer.');
+          if (!position || pending || (policy.deferredSettlement ? at < exitDueAt : at !== exitDueAt)) throw new Error('Unexpected directional exit timer.');
           exitDueAt = Infinity;
           return submit('exit');
         }
-        if (!pending || at !== pending.arrivalAt) throw new Error('Unexpected directional order arrival.');
+        if (!pending || awaitingAccount || at !== pending.arrivalAt) throw new Error('Unexpected directional order arrival.');
         awaitingAccount = true;
         return { kind: 'arrival', intent: pending };
       case 'account': {
-        if (!awaitingAccount || !pending || pending.orderId !== event.orderId || at !== pending.arrivalAt ||
+        if (!awaitingAccount || !pending || pending.orderId !== event.orderId || (policy.deferredSettlement ? at < pending.arrivalAt : at !== pending.arrivalAt) ||
             !/^\d{1,25}$/.test(event.filledBaseLots)) throw new Error('Paper account event does not match the directional order.');
         const filled = BigInt(event.filledBaseLots);
         if (filled > BigInt(pending.terms?.requestedBaseLots ?? '0') || (pending.leg === 'exit' && filled > position)) {
@@ -77,6 +77,7 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
           if (intent.leg === 'entry') exitDueAt = at + policy.holdMs;
           inventory.push({ at, position: after });
         }
+        if (policy.deferredSettlement && intent.leg === 'exit' && after > 0n) exitDueAt = at + policy.holdMs;
         pending = undefined;
         awaitingAccount = false;
         return { kind: 'account', intent, before: position, after };
@@ -95,6 +96,6 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
     }
   });
 
-  return { ...loop, get position() { return journal.position; }, get nextArrivalAt() { return pending?.arrivalAt ?? Infinity; },
+  return { ...loop, get position() { return journal.position; }, get nextArrivalAt() { return awaitingAccount ? Infinity : pending?.arrivalAt ?? Infinity; },
     get exitDueAt() { return exitDueAt; }, get pendingIntent() { return pending && { ...pending, terms: pending.terms && { ...pending.terms } }; } };
 }

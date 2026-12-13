@@ -169,6 +169,8 @@
   color: #e3ece4;
   overflow: hidden;
 }
+.sim-board.board-empty { padding: clamp(20px, 4vw, 44px); }
+.sim-board.board-empty p { margin: 10px 0 0; }
 .sim-board > header,
 .sim-board footer,
 .board-plot > div:first-child,

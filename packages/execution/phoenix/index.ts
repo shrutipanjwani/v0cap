@@ -22,6 +22,7 @@ export type { PaperEvent, PaperPacket, PaperStreamLock } from './paper-loop.ts';
 export * from './quoter.ts';
 export { replayCappedSlices } from './sliced-order.ts';
 export { measurePerpFlow, normalizePhoenixFill } from './trades.ts';
-export { decideMakerOrders, recordMakerIntents } from './maker-orders.ts';
+export { decideMakerOrders, recordMakerIntents, recordPaperOrderEvent } from './maker-orders.ts';
 export type { MakerOrderIntent } from './maker-orders.ts';
 export { bookEvent, fillsEvent } from './maker-input.ts';
+export type { MakerTerms, MakerDecision, MakerDecisionFn } from './maker-program.ts';

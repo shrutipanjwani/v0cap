@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { isArenaMarket, marketBase, decisionsDiverge, describeLabRule, labMetrics, labRulePayload, labSignals, labVariantRef, remainingLabExposure, starterLabKinds, summarizeLabExecution } from '@market-reps/arena-contract';
 import type { ArenaInstrument, ArenaMarket, LabReport, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import RunPublications from './run-publications';
 import CapitalReadinessPanel from './capital-readiness';
 import ExecutionComparison from './execution-comparison';
 import ForwardRoundSummary from './forward-round-summary';
@@ -417,10 +418,10 @@ export default function ThesisPanel() {
     }
   }
 
-  function startResearch(title: string, notionalUsd: number, starterId?: string, visibility: 'private'|'public' = 'private') {
+  function startResearch(title: string, notionalUsd: number, starterId?: string) {
     void act(!starterId ? 'Opening workspace…' : instrument?.sharedReplay ? 'Running replay…' : 'Locking paper round…', async () => {
       const { thesis: created, token } = await request<{ thesis: Thesis; token: string }>('/api/theses', undefined,
-        { title, notionalUsd, starterId, market, visibility });
+        { title, notionalUsd, starterId, market });
       const owner = { id: created.id, token, seen: created.version };
       setConnection(owner);
       setThesis(created);
@@ -516,10 +517,7 @@ export default function ThesisPanel() {
         <div className="thesis-market-switch"><MarketPicker instruments={instruments} market={market} changeMarket={changeMarket} disabled={!!busy} />
           <span role="status">{campaignActive ? 'Campaign active' : live ? 'Paper workspace' : 'Connecting…'}</span></div>
       </header>
-      <details className="research-options"><summary>Visibility · {thesis.visibility??'private'}</summary>
-        <p>Public Arena shows the market, variant names, P&amp;L and trades for this workspace. Rules and wallet details stay private.</p>
-        <button type="button" disabled={!!busy} onClick={()=>void act('Saving visibility…',async()=>setThesis(await request<Thesis>(thesisEndpoint+'/visibility',connection.token,
-          {visibility:thesis.visibility==='public'?'private':'public'})))}>{thesis.visibility==='public'?'Remove from public Arena':'Publish results to Arena'}</button></details>
+      <RunPublications key={connection.id} endpoint={thesisEndpoint} token={connection.token} />
       {hasResults && <nav className="workspace-views" aria-label="Thesis views">
         <button type="button" aria-pressed={activeView === 'results'} onClick={() => setView('results')}>Results</button>
         <button type="button" aria-pressed={activeView === 'rules'} onClick={() => setView('rules')}>Strategy rules</button>

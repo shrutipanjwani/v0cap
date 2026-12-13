@@ -11,7 +11,7 @@ const metricProperties = {
 };
 const roundId = { type: 'string', description: 'Use this thesis’s completed forward tape for research. Omit to use the shared recording.' };
 const tools = [
-  { name:'start_paper_simulation', description:'Start the current frozen variants on live Phoenix data with the paper size and visibility already approved by the owner. Requires a paper connection.',inputSchema:{type:'object',properties:{reviewedVersion:{type:'integer'}},required:['reviewedVersion'],additionalProperties:false} },
+  { name:'start_paper_simulation', description:'Start the current frozen variants on live Phoenix data at the paper size approved by the owner; each run starts private. Requires a paper connection.',inputSchema:{type:'object',properties:{reviewedVersion:{type:'integer'}},required:['reviewedVersion'],additionalProperties:false} },
   { name: 'get_continuous_paper', description: 'Read the locked continuous paper account, last book, fees, funding and per-strategy results for this workspace.',
     inputSchema: {type:'object',properties:{},additionalProperties:false}, annotations:{readOnlyHint:true} },
   { name: 'get_phoenix_execution_skill', description: 'Read the v0cap Phoenix execution guide before proposing or reviewing Phoenix perp strategies, paper fills, and funding evidence.',
@@ -36,6 +36,11 @@ const tools = [
           required: ['metric', 'operator', 'threshold'], additionalProperties: false } },
       },
         required: ['kind', 'threshold'], additionalProperties: false } }, required: ['name', 'rules_json'], additionalProperties: false } },
+  { name: 'start_frozen_sol_paper', description: 'Freeze a reviewed SOL momentum variant and run its one-lot forward paper pilot in Arena.',
+    inputSchema: { type: 'object', properties: { reviewedVersion: {type:'integer'}, reference:{type:'string'}, seconds:{type:'integer',minimum:20,maximum:900} },
+      required: ['reviewedVersion','reference'], additionalProperties:false } },
+  { name: 'get_frozen_sol_runs', description: 'List frozen SOL paper runs for this thesis and their artifact digests.',
+    inputSchema: { type: 'object', properties:{}, additionalProperties:false } },
   { name: 'run_paired_replay', description: 'Run two to five current drafts on a single recorded Phoenix tape at the saved order size.',
     inputSchema: { type: 'object', properties: { roundId }, additionalProperties: false } },
   { name: 'get_thesis', description: 'Read the current proposals and paper trial status for the connected thesis.',
@@ -74,6 +79,8 @@ async function call(api: ThesisApi, name: unknown, args: Record<string, unknown>
       const { variants, report } = await api<NonNullable<Thesis['replay']>>('/replay', { roundId: args.roundId });
       return { variants, ...summarize(report) };
     }
+    case 'start_frozen_sol_paper': return api('/sol-runs',args);
+    case 'get_frozen_sol_runs': return api('/sol-runs');
     case 'start_paper_simulation': return api('/continuous', {reviewedVersion:args.reviewedVersion});
     case 'get_continuous_paper': return api('/continuous');
     case 'get_capital_readiness': return api('/readiness');

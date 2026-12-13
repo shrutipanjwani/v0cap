@@ -36,6 +36,11 @@ type ApprovedCancellation = Cancellation & { approval: Approval };
 type Report = ReturnType<typeof reconcileMakerOrders>;
 type TraderFrame = Venue['traderEvents'] extends (signal: AbortSignal) => AsyncIterable<infer Frame> ? Frame : never;
 
+if (process.argv[2] === 'promote') {
+  const {runSelectedPilot} = await import('./sol-worker.ts');
+  console.log(JSON.stringify(await runSelectedPilot(process.argv.slice(3)), null, 2));
+  process.exit(0);
+}
 const [wallet, mode] = process.argv.slice(2);
 if (!wallet || !isAddress(wallet) || (mode !== undefined && mode !== '--check' && mode !== '--next-round') || process.argv.length > 4) {
   throw new Error('Usage: npm run maker:pilot -- <dedicated-wallet-public-key> [--check | --next-round]');

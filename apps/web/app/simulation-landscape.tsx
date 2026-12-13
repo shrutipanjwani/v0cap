@@ -3,17 +3,15 @@ import { useEffect, useMemo, useState, type PointerEvent } from 'react';
 import { width, height, project, useRidgeMotion, type Inspection } from './ridge-motion';
 import type { ArenaSimulation } from '@market-reps/arena-contract';
 
-export const activeRun = (r: ArenaSimulation) => ['Running', 'Recording', 'Awaiting book'].includes(r.status);
+export const activeRun = (r: ArenaSimulation) => ['Running', 'running', 'Recording', 'Awaiting book'].includes(r.status);
 export const paperUsd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const amount = (value: number | null) => (value === null ? 'Awaiting score' : paperUsd.format(value));
 
 export default function SimulationLandscape({
   rows,
-  reference,
   feedStatus,
 }: {
   rows: ArenaSimulation[];
-  reference: boolean;
   feedStatus: 'loading' | 'ready' | 'unavailable';
 }) {
   const connected = feedStatus === 'ready';
@@ -31,7 +29,9 @@ export default function SimulationLandscape({
     layers.find((item) => item.run.id === selected) ??
     layers[featured % layers.length];
   const motion = useRidgeMotion(layers, layer?.run.id, inspection);
-  if (!layer) return null;
+  if (!layer) return <section className="landscape"><header><h2>Live strategy arena</h2></header>
+    <p className="run-plot-empty" role="status">{feedStatus === 'loading' ? 'Connecting to the Arena…' : feedStatus === 'unavailable'
+      ? 'Public feed unavailable.' : 'No public runs yet. Published strategies will appear here.'}</p></section>;
   const active = layer.run;
   const showDetail = active.id === inspection?.id;
   const index =
@@ -46,7 +46,7 @@ export default function SimulationLandscape({
     select(id);
     inspect({ id, sample: null });
   }
-  const live = !reference && rows.some(activeRun);
+  const live = rows.some(activeRun);
   return (
     <section
       className="landscape"
@@ -62,9 +62,7 @@ export default function SimulationLandscape({
             ? 'Feed disconnected'
             : !connected
               ? 'Connecting to feed'
-              : reference
-                ? 'Reference replay'
-                : live
+              : live
                   ? 'Live'
                   : 'Public archive'}
         </span>

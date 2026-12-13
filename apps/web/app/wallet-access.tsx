@@ -8,6 +8,7 @@ import { requestArena } from './arena-api';
 type Wallet = ReturnType<ReturnType<typeof getWallets>['get']>[number];
 export type Identity = {
   signedIn: boolean;
+  privyAppId?: string | null;
   handle: string | null;
   xEnabled: boolean;
   wallet: string | null;
@@ -19,7 +20,7 @@ const post = <T,>(path: string, body: unknown) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-export default function WalletAccess() {
+export default function WalletAccess({nativeFallback = false}:{nativeFallback?:boolean} = {}) {
   const [local, setLocal] = useState<Identity['workspaces']>([]);
   const dialog = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState<Identity>(),
@@ -100,6 +101,7 @@ export default function WalletAccess() {
         type="button"
         onClick={() => {
           setError('');
+          if (!nativeFallback && state?.privyAppId && !state.signedIn) { location.assign('/signin?back='+encodeURIComponent(location.pathname+location.search)); return; }
           try {
             setLocal(deviceWorkspaces().map(({ id, title, market }) => ({ id, title, market })));
           } catch {}
@@ -107,7 +109,7 @@ export default function WalletAccess() {
           dialog.current?.showModal();
         }}
       >
-        {state?.signedIn ? 'Account' : 'Sign in'}
+        {state?.signedIn ? 'Account' : nativeFallback ? 'Sign in with a connected wallet' : 'Sign in'}
       </button>
       <dialog ref={dialog} className="product-dialog">
         <button className="dialog-close" onClick={() => dialog.current?.close()} aria-label="Close">
@@ -120,12 +122,13 @@ export default function WalletAccess() {
               {state.handle && '@' + state.handle + ' '}{' '}
               {state.wallet && state.wallet.slice(0, 5) + '…' + state.wallet.slice(-5)}
             </p>
-            {!state.handle && state.xEnabled && (
+            {state.privyAppId && <a href={'/signin?back='+encodeURIComponent(location.pathname+location.search)}>Manage sign-in methods</a>}
+            {!state.privyAppId && !state.handle && state.xEnabled && (
               <button disabled={busy} onClick={() => void xLogin()}>
                 Link X account
               </button>
             )}
-            {!state.wallet &&
+            {!state.privyAppId && !state.wallet &&
               wallets.map((w) => (
                 <button key={w.name} disabled={busy} onClick={() => void sign(w)}>
                   Link {w.name}
@@ -157,13 +160,15 @@ export default function WalletAccess() {
             <button
               onClick={() =>
                 void post('logout', {})
-                  .then(() => window.location.reload())
+                  .then(() => state.privyAppId ? location.assign('/signin?logout=1') : window.location.reload())
                   .catch(() => setError('Unable to sign out.'))
               }
             >
               Sign out
             </button>
           </>
+        ) : state?.privyAppId && !nativeFallback ? (
+          <a href={'/signin?back='+encodeURIComponent(location.pathname+location.search)}>Continue with wallet or X</a>
         ) : (
           <>
             <p>Sign in with X or verify your Solana wallet to approve a paper agent.</p>

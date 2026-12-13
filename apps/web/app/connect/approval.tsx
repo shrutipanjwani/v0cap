@@ -11,8 +11,7 @@ export default function Approval({ id }: { id: string }) {
   const [markets, setMarkets] = useState<string[]>([]);
   const [user, setUser] = useState<Identity>(),
     [market, setMarket] = useState('SOL-PERP'),
-    [size, setSize] = useState('1000'),
-    [visible, publish] = useState(false);
+    [size, setSize] = useState('1000');
   const [error, fail] = useState(''),
     [workspace, done] = useState(''),
     [busy, wait] = useState(false);
@@ -53,7 +52,7 @@ export default function Approval({ id }: { id: string }) {
       const r = await requestArena<{ thesisId: string }>(base + '/approve', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ market, notionalUsd: Number(size), visibility: visible ? 'public' : 'private' }),
+        body: JSON.stringify({ market, notionalUsd: Number(size), visibility: 'private' }),
       });
       done(r.thesisId);
     } catch (e) {
@@ -99,10 +98,7 @@ export default function Approval({ id }: { id: string }) {
                   onChange={(e) => setSize(e.target.value)}
                 />
               </label>
-              <label className="publish-choice">
-                <input type="checkbox" checked={visible} onChange={(e) => publish(e.target.checked)} /> Publish results
-                with my trader alias, agent name and host.
-              </label>
+              <p>Runs start private. You can publish individual results from your workspace.</p>
               {user?.signedIn && (
                 <button disabled={busy || !markets.length} type="submit">
                   {busy ? 'Approving…' : 'Approve paper agent'}

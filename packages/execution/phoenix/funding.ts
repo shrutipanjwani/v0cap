@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { FundingOverviewSeriesSchema, FundingRateHistoryResponseSchema, QUOTE_LOTS_PER_USD } from '@ellipsis-labs/rise';
 import type { PhoenixMakerRules } from './market.ts';
 
@@ -32,7 +33,14 @@ export async function readPublishedFunding(rules: PhoenixMakerRules, from: numbe
   const base = 'https://perp-api.phoenix.trade/v1/funding';
   const query = new URLSearchParams({ startTime: String(from), endTime: String(through) }).toString();
   async function read(path: string): Promise<unknown> {
-    const response = await fetch(base + path, { signal: AbortSignal.any([stop, AbortSignal.timeout(5_000)]), redirect: 'error' });
+    const request = () => fetch(base + path, { signal: AbortSignal.any([stop, AbortSignal.timeout(5_000)]), redirect: 'error' });
+    let response = await request();
+    const retrySeconds = Number(response.headers.get('retry-after'));
+    if (response.status === 429 && retrySeconds > 0 && retrySeconds <= 10) {
+      await response.body?.cancel();
+      await delay(Math.ceil(retrySeconds * 1000), undefined, { signal: stop });
+      response = await request();
+    }
     if (!response.ok) throw new Error('Phoenix funding returned HTTP ' + response.status + '.');
     return response.json();
   }

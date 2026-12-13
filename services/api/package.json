@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --experimental-strip-types --watch --env-file-if-exists=../../.env src/server.ts",
-    "build": "tsc",
+    "build": "tsc && cd ../.. && node_modules/.bin/bun build packages/execution/phoenix/sol-program.ts --target=node --format=esm --outfile=services/api/dist/sol-program.mjs && node_modules/.bin/bun build packages/execution/phoenix/maker-program.ts --target=node --format=esm --outfile=services/api/dist/maker-program.mjs",
     "start": "node --env-file-if-exists=../../.env dist/server.js",
     "typecheck": "tsc --noEmit",
     "capture": "node --experimental-strip-types --env-file-if-exists=../../.env src/capture.ts",
@@ -21,13 +21,15 @@
     "@ellipsis-labs/rise": "0.14.1",
     "@market-reps/arena-contract": "*",
     "@market-reps/execution": "*",
+    "@solana-program/system": "0.14.1",
     "@solana/kit": "8.6.0",
-    "fastify": "^5.0.0"
+    "fastify": "^5.0.0",
+    "jose": "^6.3.1",
+    "litesvm": "1.6.3"
   },
   "devDependencies": {
     "@heliuslabs/spr": "0.9.0-alpha",
     "@types/node": "^22.0.0",
-    "litesvm": "1.6.3",
     "typescript": "^5.9.3"
   }
 }

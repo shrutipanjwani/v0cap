@@ -1,0 +1,4 @@
+{
+  "name": "SOL four-second momentum",
+  "rules_json": { "kind": "momentum", "threshold": 2, "variantId": "sol-four-second-momentum" }
+}

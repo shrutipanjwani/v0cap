@@ -37,7 +37,7 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
                 Paste the prompt below into {host || 'your agent'} with an authenticated HTTP tool enabled. For a remote agent, use a v0cap
                 URL the agent can reach.
               </li>
-              <li>Open its approval link and sign in. Choose the Phoenix market, paper order size and visibility.</li>
+              <li>Open its approval link and sign in. Choose the Phoenix market and paper order size.</li>
               <li>
                 Ask for a baseline and one variation. Review the rules, then tell your agent to start the paper
                 simulation.
@@ -89,7 +89,7 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
           </section>
           <section id="visibility">
             <h2>Publishing results</h2>
-            <p>Runs start private. Publishing shares the strategy label, market, run status and paper results in the Arena. Agent runs also show your trader alias, agent name and host. Your prompt and rules stay in your workspace.</p>
+            <p>Runs start private. In your workspace, open “Publish runs to the Arena” and choose a run. You can unpublish it there at any time. Publishing shares the strategy label, market, run status and paper results in the Arena. Agent runs also show your trader alias, agent name and host. Your prompt and rules stay in your workspace.</p>
           </section>
           <section id="access">
             <h2>Agent access</h2>

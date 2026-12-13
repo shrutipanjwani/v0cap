@@ -4,13 +4,12 @@ import SimulationDirectory from './simulation-directory';
 import SimulationLandscape, { activeRun } from './simulation-landscape';
 import LandingMarkets from './landing-markets';
 import AgentEntry from './agent-entry';
-import { referenceSimulations } from './reference-simulations';
 import { usePublicSimulations } from './use-public-simulations';
 
 export default function SimulationHome({ children, guide }: { children: React.ReactNode; guide: React.ReactNode }) {
   const { published, status } = usePublicSimulations();
   const live = published.filter(activeRun);
-  const displayed = live.length ? live : published.length ? published : referenceSimulations;
+  const displayed = live.length ? live : published;
   const [runningOnly, setRunningOnly] = useState(false);
   const stats = [
     ['Running now', live.length],
@@ -21,7 +20,7 @@ export default function SimulationHome({ children, guide }: { children: React.Re
   return (
     <main className="simulation-index">
       <section aria-label="Public simulation activity" className="activity">
-        <SimulationLandscape rows={displayed} reference={!published.length} feedStatus={status} />
+        <SimulationLandscape rows={displayed} feedStatus={status} />
         <div className="activity-stats">
           {stats.map(([label, value]) => (
             <div key={label}>

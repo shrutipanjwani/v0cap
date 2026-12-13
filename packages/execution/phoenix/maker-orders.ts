@@ -6,7 +6,7 @@ import type { BookSnapshot } from './market.ts';
 
 export type MakerOrderIntent = Extract<QuoteLifecycleEvent, { kind: 'intent' }>;
 
-export function decideMakerOrders(strategy: MarketStrategy<BookSnapshot, bigint, OrderIntent[]>, journal: OrderJournal,
+export function decideMakerOrders(strategy: MarketStrategy<BookSnapshot, bigint, OrderIntent[]>, journal: Pick<OrderJournal, 'position'>,
   book: BookSnapshot, namespace: string, at: number): MakerOrderIntent[] {
   return strategy.decide(book, journal.position).map(order => {
     if (order.policy !== 'post-only') throw new Error('Phoenix maker orders must be post-only.');

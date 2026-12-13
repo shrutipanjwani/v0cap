@@ -9,6 +9,7 @@ import { makerPublicPrint, makerQueueFill } from './maker-matching.ts';
 import { legacyPaperPilotPolicy, makerPolicy, marketPaperPilotPolicy, paperPilotPolicy } from './maker-policy.ts';
 import { isPhoenixSymbol, parseBookSnapshot } from './market.ts';
 import type { BookSnapshot, PhoenixMakerRules, PhoenixPrint } from './market.ts';
+import type { MakerDecisionFn } from './maker-program.ts';
 import { makerQuoter } from './quoter.ts';
 
 export type MakerEvent =
@@ -43,8 +44,8 @@ const summarizeOrder = ({ side, policy, baseLots, limitPriceQuoteLotsPerSol }: O
 
 export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PERP',
   policy: typeof makerPolicy | typeof legacyPaperPilotPolicy | typeof paperPilotPolicy | typeof marketPaperPilotPolicy = makerPolicy,
-  { queueModel = 'displayed-depth', quoteNotBefore = 0, budget, gapsBeforeTimers = false }: {
-    queueModel?: MakerQueueModel; quoteNotBefore?: number; budget?: { quoteUsd: number; inventoryUsd: number }; gapsBeforeTimers?: boolean;
+  { queueModel = 'displayed-depth', quoteNotBefore = 0, budget, gapsBeforeTimers = false, frozenDecision }: {
+    frozenDecision?: MakerDecisionFn; queueModel?: MakerQueueModel; quoteNotBefore?: number; budget?: { quoteUsd: number; inventoryUsd: number }; gapsBeforeTimers?: boolean;
   } = {}) {
   const scale = 10n ** BigInt(rules.baseLotsDecimals);
   const tick = BigInt(rules.tickSize) * scale;
@@ -201,6 +202,8 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
     const { at } = event;
     if (ended || !Number.isSafeInteger(at) || at <= 0 || at < lastAt) throw new Error('Invalid event order in Phoenix maker shadow.');
     lastAt = at;
+    const decision = frozenDecision?.(event, journal.position);
+    if (decision?.withdraw && decision.withdraw !== 'replace') withdraw(at, decision.withdraw);
     if (gapsBeforeTimers && (event.kind === 'book-gap' || event.kind === 'fill-gap' || event.kind === 'end')) {
       if (event.kind === 'fill-gap') feedAt = undefined;
       if (event.kind === 'book-gap') latestBook = undefined;
@@ -233,8 +236,8 @@ export function createMakerShadow(rules: PhoenixMakerRules, namespace = 'SOL-PER
       if (!midpoint(event.book) || event.book.bids[0][0] >= event.book.asks[0][0]) {
         latestBook = undefined;
         withdraw(at, 'one-sided-or-locked-book');
-      } else if (at >= quoteNotBefore && fresh(at) && !pending && at - lastDecisionAt >= policy.refreshMs && (!paperPilot || lastDecisionAt === -Infinity)) {
-        const intents = decideMakerOrders(strategy, journal, event.book, namespace, at);
+      } else if (decision ? decision.intents.length > 0 : at >= quoteNotBefore && fresh(at) && !pending && at - lastDecisionAt >= policy.refreshMs && (!paperPilot || lastDecisionAt === -Infinity)) {
+        const intents = decision?.intents ?? decideMakerOrders(strategy, journal, event.book, namespace, at);
         const orders: IdentifiedIntent[] = intents.map(intent => ({ side: intent.side, policy: 'post-only',
           limitPriceQuoteLotsPerSol: BigInt(intent.limitPriceQuoteLotsPerSol), baseLots: BigInt(intent.requestedBaseLots),
           clientOrderId: intent.clientOrderId, ...(paperPilot && { lastValidSlot: event.book.slot + policy.orderLifetimeSlots }) }));
