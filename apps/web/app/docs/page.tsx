@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { agentHosts, labMetrics } from '@market-reps/arena-contract';
+import type { RecordedRound } from '@market-reps/arena-contract';
+import recordedRound from '../recorded-round.json';
 import { topicGroups } from './topics';
 import ProductNav from '../product-nav';
 import PromptCopy from '../prompt-copy';
@@ -11,6 +13,21 @@ export const metadata: Metadata = {
   title: 'Documentation | v0cap',
   description: 'Connect a paper agent, inspect Phoenix market signals and understand v0cap simulation results.',
 };
+
+function RecordedEntry() {
+  const round = recordedRound as RecordedRound;
+  for (const { book, sides: [baseline, gated] } of round.comparisons) {
+    const entry = baseline.decision.entry;
+    const gate = gated.decision.conditionEvidence?.conditions.find(rule => rule.metric === 'cross_venue_basis_range_bps');
+    if (!book || !entry || entry.filledSol <= 0 || gated.decision.result !== 'flat' || gate?.passed !== false || gate.observed == null) continue;
+    return <p>
+      At Phoenix slot {book.slot.toLocaleString('en-US')}, the momentum strategy filled {entry.filledSol.toLocaleString('en-US')} of{' '}
+      {entry.requestedSol.toLocaleString('en-US')} {round.instrument.base} on paper. The gated variation skipped that entry.
+      The CoinGecko cross-venue basis range was {gate.observed.toFixed(2)} bps against a {gate.threshold} bps maximum.
+    </p>;
+  }
+  return null;
+}
 
 export default async function Docs({ searchParams }: { searchParams: Promise<{ agent?: string | string[] }> }) {
   const { agent } = await searchParams;
@@ -52,7 +69,8 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
           </section>
           <section id="terminal">
             <h2>Market terminal</h2>
-            <p>Inspect bids and asks on Phoenix. The spread measures the gap between the best prices. The size at each level tells you how much liquidity is visible at that price.</p>
+            <p>Compare your order size with the liquidity shown on Phoenix. Visible asks sum price × size across the displayed sell levels. Visible bids do the same for buys. The spread in basis points measures the gap between the best bid and ask relative to the midpoint.</p>
+            <p>Scrub the recorded tape to see how those amounts changed from quote to quote. A paper fill also depends on your price cap and the book available when the order arrives.</p>
             <Link href="/terminal?market=SOL-PERP">Open the SOL-PERP terminal</Link>
           </section>
           <section id="market-data">
@@ -76,7 +94,8 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
           <section id="replay">
             <h2>Tick replay</h2>
             <p>Run two rule sets over the same recorded Phoenix observations. Inspect the book at a decision and compare the entries, skipped orders and simulated fills.</p>
-            <Link href="/round">Inspect the recorded SOL round</Link>
+            <RecordedEntry />
+            <Link href="/round#decision-inspector">Inspect the recorded SOL decision</Link>
           </section>
           <section id="results">
             <h2>Arena rankings</h2>

@@ -3,6 +3,8 @@ import type { BookLevel, TerminalQuote } from '@market-reps/arena-contract';
 import './market-panel.css';
 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 });
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
+const notional = (levels: BookLevel[]) => levels.reduce((usd, [price, size]) => usd + price * size, 0);
 const clock = (at: number) => new Date(at).toISOString().slice(11, 23);
 const mid = (q: TerminalQuote) => (q.bid + q.ask) / 2;
 
@@ -128,9 +130,13 @@ export default function MarketPanel({
               {levels('ask', [...q.asks].reverse())}
               <div className="depth-spread">
                 <span>Spread</span>
-                <strong>{number.format(q.ask - q.bid)} USD</strong>
+                <strong>{number.format(q.ask - q.bid)} USD · {((q.ask - q.bid) / mid(q) * 10_000).toFixed(2)} bps</strong>
               </div>
               {levels('bid', q.bids)}
+              <dl className="book-notional">
+                <div><dt>Visible asks · {q.asks.length} levels</dt><dd>{dollars.format(notional(q.asks))}</dd></div>
+                <div><dt>Visible bids · {q.bids.length} levels</dt><dd>{dollars.format(notional(q.bids))}</dd></div>
+              </dl>
             </>
           ) : (
             <p>Awaiting depth</p>

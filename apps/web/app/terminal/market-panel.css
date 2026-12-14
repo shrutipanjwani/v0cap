@@ -130,6 +130,20 @@
 .depth-level span:last-child {
   color: #c6cdd3;
 }
+.book-notional {
+  margin: 12px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid #32383d;
+}
+.book-notional div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  padding: 2px 0;
+}
+.book-notional dt { color: #a5b0ba; }
+.book-notional dd { margin: 0; }
 .market-panel footer {
   border-top: 1px solid #34393e;
   justify-content: flex-start;
