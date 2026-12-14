@@ -1,8 +1,10 @@
 export type EventPacket<Event> = { sequence: number; receivedAt: number; event: Event };
 
-export function createOrderedLoop<Event, Output>(startedAt: number, apply: (packet: EventPacket<Event>) => Output) {
-  let cursor = 0;
-  let receivedThrough = startedAt;
+export type OrderedCursor = { sequence: number; receivedThrough: number };
+
+export function createOrderedLoop<Event, Output>(startedAt: number, apply: (packet: EventPacket<Event>) => Output, saved?: OrderedCursor) {
+  let cursor = saved?.sequence ?? 0;
+  let receivedThrough = saved?.receivedThrough ?? startedAt;
   let failed = false;
 
   function ingest(packet: EventPacket<Event>) {
@@ -25,5 +27,5 @@ export function createOrderedLoop<Event, Output>(startedAt: number, apply: (pack
     return { sequence: cursor + 1, receivedAt: Math.max(receivedThrough, receivedAt), event };
   }
 
-  return { ingest, next };
+  return { ingest, next, cursor: (): OrderedCursor => ({ sequence: cursor, receivedThrough }) };
 }

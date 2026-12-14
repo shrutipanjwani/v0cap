@@ -6,7 +6,9 @@ import LandingMarkets from './landing-markets';
 import AgentEntry from './agent-entry';
 import { usePublicSimulations } from './use-public-simulations';
 
-export default function SimulationHome({ children, guide }: { children: React.ReactNode; guide: React.ReactNode }) {
+export default function SimulationHome({ children, guide, recorded, recordedMarket }: {
+  children: React.ReactNode; guide: React.ReactNode; recorded: React.ReactNode; recordedMarket: string;
+}) {
   const { published, status } = usePublicSimulations();
   const live = published.filter(activeRun);
   const displayed = live.length ? live : published;
@@ -19,17 +21,19 @@ export default function SimulationHome({ children, guide }: { children: React.Re
   ] as const;
   return (
     <main className="simulation-index">
-      <section aria-label="Public simulation activity" className="activity">
+      <section aria-label="Strategy arena" className="activity">
+        {displayed.length ? <>
         <SimulationLandscape rows={displayed} feedStatus={status} />
         <div className="activity-stats">
           {stats.map(([label, value]) => (
             <div key={label}>
-              <strong>{status === 'ready' ? value.toLocaleString() : '…'}</strong>
+              <strong>{value.toLocaleString('en-US')}</strong>
               <span>{label}</span>
             </div>
           ))}
           <a className="runs-jump" href="#public-runs" onClick={() => setRunningOnly(false)}>All simulations</a>
         </div>
+        </> : recorded}
       </section>
       <section className="agent-invitation">
         <h1>
@@ -42,7 +46,7 @@ export default function SimulationHome({ children, guide }: { children: React.Re
         </p>
       </section>
       <div className="landing-research">
-        <LandingMarkets />
+        <LandingMarkets recordedMarket={recordedMarket} />
         <SimulationDirectory published={published} status={status} runningOnly={runningOnly} setRunningOnly={setRunningOnly} />
         <section className="runner-options" id="your-agent" aria-labelledby="your-agent-heading">
           <header>

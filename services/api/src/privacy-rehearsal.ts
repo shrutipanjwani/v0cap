@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout } from 'node:timers/promises';
-import { createSprClient, initializePoseidon, ShieldedKeypair, SigningKey, SOL_MINT } from '@heliuslabs/spr';
+import { buildWithdrawalTransaction, createSprClient, initializePoseidon, ShieldedKeypair, SigningKey, SOL_MINT, syncWallet, Wallet } from '@heliuslabs/spr';
 import type { Bytes32 } from '@heliuslabs/spr';
 import { LocalKeys, SignedTeePolicy, atSlot } from '@heliuslabs/spr/client';
 import { depositInstruction, DepositAsset, transactInstruction, TransactWithdrawal } from '@heliuslabs/spr/interface';
@@ -16,6 +16,7 @@ import {
 import type { Base64EncodedWireTransaction, Instruction, TransactionSigner } from '@solana/kit';
 import type { DevnetSettlementReceipt } from '@market-reps/arena-contract';
 import { createPrivacyRingsProbe, devnetGenesis, privacyProgram, stateTree } from './privacy-rings.ts';
+import { collateralVault } from './collateral-vault.ts';
 import { depositLamports, inspectDevnetLeg, loadRehearsalFile, readSettlementReceipt, rehearsalDirectory, saveRehearsalFile, withdrawalLamports } from './privacy-rehearsal-state.ts';
 
 type PendingTransaction = { signature: string; wire: Base64EncodedWireTransaction; lastValidBlockHeight: string };
@@ -86,11 +87,42 @@ async function finalize(rpc: Rpc, tx: PendingTransaction) {
 }
 
 let stage = 'checking configuration';
+async function simulateWithdrawal(client: Awaited<ReturnType<typeof createSprClient>>, owner: ShieldedKeypair, recipient: ReturnType<typeof address>) {
+  const wallet = new Wallet({ identity: owner.shieldedAddress() });
+  const keys = LocalKeys.fromKeypair(owner, client.proofService);
+  const rpc = client.solanaRpc;
+  try {
+    await syncWallet({ client, wallet, keys });
+    const shielded = wallet.balance(SOL_MINT).amount;
+    if (shielded < withdrawalLamports) throw new RehearsalError('The devnet wallet has insufficient shielded SOL.');
+    const before = await rpc.getBalance(recipient, { commitment: 'finalized' }).send(requestContext());
+    const transaction = await buildWithdrawalTransaction({
+      client, wallet, keys, feePayer: owner.toSolanaSigner().address, recipient, amount: withdrawalLamports,
+    }, sdkContext(120_000));
+    if (Object.values(transaction.signatures).some(value => value !== null)) throw new RehearsalError('Expected an unsigned simulation.');
+    const simulated = await rpc.simulateTransaction(getBase64EncodedWireTransaction(transaction), {
+      encoding: 'base64', commitment: 'finalized', minContextSlot: before.context.slot, replaceRecentBlockhash: true,
+      sigVerify: false, accounts: { encoding: 'base64', addresses: [recipient] },
+    }).send(requestContext(30_000));
+    const credit = simulated.value.accounts?.[0]?.lamports;
+    if (simulated.value.err || credit === undefined || credit - before.value !== withdrawalLamports) {
+      throw new RehearsalError('The simulated Privacy Rings withdrawal failed to credit the expected vault amount.');
+    }
+    const after = await rpc.getBalance(recipient, { commitment: 'finalized', minContextSlot: simulated.context.slot }).send(requestContext());
+    if (after.value !== before.value) throw new RehearsalError('The finalized vault balance changed during the simulation.');
+    return { cluster:'devnet', status:'simulated', slot:String(simulated.context.slot), recipient,
+      simulatedCreditLamports:String(withdrawalLamports), shieldedBeforeLamports:String(shielded), finalizedVaultDeltaLamports:'0' };
+  } finally { keys.destroy(); }
+}
+
 async function run() {
-  if (args.length !== 1 || !['--preview', '--send-devnet'].includes(args[0])) throw new RehearsalError('Choose --preview or --send-devnet.');
-  const submit = args[0] === '--send-devnet';
+  const reshield = args.length === 1 && args[0] === '--verify-return-devnet';
+  const simulate = args[0] === '--simulate-withdrawal' && args.length === 3;
+  if (!reshield && !simulate && (args.length !== 1 || !['--preview', '--send-devnet'].includes(args[0]))) {
+    throw new RehearsalError('Choose --preview, --send-devnet, --verify-return-devnet, or --simulate-withdrawal <guard program> <grant account>.');
+  }
   const key = process.env.V0CAP_HELIUS_DEVNET_API_KEY?.trim() || process.env.HELIUS_DEVNET_API_KEY?.trim();
-  if (submit && !key) throw new RehearsalError('Set HELIUS_DEVNET_API_KEY in the local .env to enable devnet settlement.');
+  if (args[0] !== '--preview' && !key) throw new RehearsalError('Set HELIUS_DEVNET_API_KEY in the local .env to use the devnet indexer.');
   const deployment = await createPrivacyRingsProbe()();
   if (deployment.status !== 'verified') throw new RehearsalError('Solana devnet and the Privacy Rings deployment could not be pinned.');
   await initializePoseidon();
@@ -101,7 +133,7 @@ async function run() {
   const deposit = await depositInstruction({ tree: address(stateTree), depositor: signer, deposits: [{
     asset: DepositAsset.sol(), viewTag: shielded.confidentialViewTag(), recipientOwnerHash: shielded.ownerHash(), amount: depositLamports,
   }] });
-  if (!submit) {
+  if (args[0] === '--preview') {
     stage = 'signing the devnet deposit preview';
     const tx = await signLeg(publicRpc, signer, deposit);
     const balance = await publicRpc.getBalance(signer.address, { commitment: 'finalized' }).send(requestContext());
@@ -115,7 +147,7 @@ async function run() {
     try { lock.exec('BEGIN IMMEDIATE'); }
     catch { throw new RehearsalError('The devnet rehearsal already has an active lock.'); }
     const completed = readSettlementReceipt();
-    if (completed) { console.log(JSON.stringify(completed)); return; }
+    if (completed && !simulate && !reshield) { console.log(JSON.stringify(completed)); return; }
     const journal: Journal = loadRehearsalFile('journal.json') ?? { wallet: signer.address };
     if (journal.wallet !== signer.address) throw new RehearsalError('The rehearsal journal belongs to a different disposable wallet.');
     const helius = new URL('https://devnet.helius-rpc.com');
@@ -129,6 +161,56 @@ async function run() {
     await client.attestProver(sdkContext(45_000));
     await client.checkProverProvingKeys(sdkContext(45_000));
     console.log('Devnet indexer and signed prover policy verified.');
+
+    if (simulate) {
+      stage = 'simulating a devnet vault withdrawal';
+      console.log(JSON.stringify(await simulateWithdrawal(client, owner, await collateralVault(address(args[1]), address(args[2])))));
+      return;
+    }
+
+    if (reshield) {
+      stage = 'verifying the prior devnet withdrawal';
+      if (!completed || completed.wallet !== signer.address) throw new RehearsalError('A completed withdrawal for this devnet rehearsal wallet is required.');
+      const source = await inspectDevnetLeg(rpc, signer.address, completed.withdrawal.signature, -withdrawalLamports);
+      const path = 'reshield-journal.json';
+      type ReturnJournal = { source: string; before: string; tx: PendingTransaction };
+      let pending = loadRehearsalFile<ReturnJournal>(path);
+      const keys = LocalKeys.fromKeypair(owner, client.proofService);
+      const balance = async () => {
+        const view = new Wallet({ identity: shielded });
+        await syncWallet({ client, wallet: view, keys });
+        return view.balance(SOL_MINT).amount;
+      };
+      try {
+        if (!pending) {
+          stage = 'syncing the shielded opening balance';
+          const before = await balance();
+          if (before !== BigInt(completed.shieldedAfterWithdrawLamports)) throw new RehearsalError('Opening shielded balance differs from the withdrawal receipt.');
+          const ix = await depositInstruction({ tree: address(stateTree), depositor: signer, deposits: [{
+            asset: DepositAsset.sol(), viewTag: shielded.confidentialViewTag(), recipientOwnerHash: shielded.ownerHash(), amount: withdrawalLamports,
+          }] });
+          pending = { source: source.signature, before: String(before), tx: await signLeg(rpc, signer, ix) };
+          saveRehearsalFile(path, pending);
+        }
+        if (pending.source !== source.signature || pending.before !== String(completed.shieldedAfterWithdrawLamports)) throw new RehearsalError('Return journal differs from the source withdrawal.');
+        stage = 'finalizing the devnet return deposit';
+        await finalize(rpc, pending.tx);
+        const leg = await inspectDevnetLeg(rpc, signer.address, pending.tx.signature, withdrawalLamports);
+        if (leg.slot <= source.slot || leg.publicDeltaLamports !== -Number(withdrawalLamports) - leg.feeLamports) throw new RehearsalError('Return transaction did not reconcile.');
+        stage = 'decrypting the return note';
+        const indexed = await client.getShieldedTransactionsBySignature(signature(leg.signature), atSlot(BigInt(leg.slot)), sdkContext(60_000));
+        const note = (await decryptToBalances({ keypair: owner, registry: new AssetRegistry(),
+          transactions: indexed.transactions.map(row => row.transaction) })).balance(SOL_MINT);
+        if (note.amount !== withdrawalLamports || note.utxos.length !== 1) throw new RehearsalError('Return note does not match the finalized deposit.');
+        const after = await balance();
+        if (after !== BigInt(pending.before) + withdrawalLamports) throw new RehearsalError('The synced shielded balance does not yet reconcile. Rerun to verify the same deposit.');
+        const result = { cluster: 'devnet', source: 'privacy-rings-rehearsal-withdrawal', wallet: signer.address, withdrawal: source.signature,
+          deposit: leg, shieldedBeforeLamports: pending.before, shieldedAfterLamports: String(after), decryptedReturnLamports: String(note.amount) };
+        saveRehearsalFile('reshield-receipt.json', result);
+        console.log(JSON.stringify(result));
+      } finally { keys.destroy(); }
+      return;
+    }
 
     if (!journal.deposit) {
       stage = 'checking disposable wallet funds';

@@ -167,7 +167,7 @@ export default function SimulationDirectory({ published, status, runningOnly, se
             </div>
           </>
         ) : (
-          <p className="run-plot-empty">{status === 'loading' ? 'Fetching public simulations…' : status === 'unavailable' && !published.length ? 'Public results are unavailable.' : search ? 'No simulations match your search.' : runningOnly ? 'No running strategies in these results.' : 'No public simulations have been published yet.'} {!search && <a href="/round">Explore the recorded round</a>}</p>
+          <p className="run-plot-empty">{status === 'loading' ? 'Published strategies appear here as their owners share them.' : status === 'unavailable' && !published.length ? 'Public results are unavailable.' : search ? 'No simulations match your search.' : runningOnly ? 'No running strategies in these results.' : 'No public simulations have been published yet.'} {!search && <a href="/round">Explore the recorded round</a>}</p>
         )}
         {!discover && <div className="runs-discover"><Link href="/discover">View all simulations</Link></div>}
       </div>

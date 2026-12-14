@@ -15,7 +15,7 @@ const logos = [
 export default function AgentEntry({ label }: { label: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const promptText = useRef<HTMLParagraphElement>(null);
-  const [origin, setOrigin] = useState('https://v0cap.trade');
+  const [origin, setOrigin] = useState('');
   const [host, setHost] = useState('');
   const [idea, setIdea] = useState('');
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');

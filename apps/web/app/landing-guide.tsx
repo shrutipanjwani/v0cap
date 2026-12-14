@@ -112,7 +112,6 @@ export function LandingFooter() {
             <Link href="/docs#access">HTTP &amp; MCP</Link>
           </nav>
           <div>
-            <h2>Market data</h2>
             <p>
               <a className="footer-source" href="https://www.phoenix.trade/learn/trade-perps-with-api">
                 <img src="/phoenix-mark.svg" alt="" width="16" height="16" />Phoenix
@@ -126,10 +125,10 @@ export function LandingFooter() {
               <span>price and cross-venue derivatives data</span>
             </p>
             <p>
-              <a className="footer-source" href="https://solana.com/">
+              <a className="footer-source" href="https://www.helius.dev/privacy">
                 <img src="/solana-mark.svg" alt="" width="16" height="16" />Solana
               </a>{' '}
-              <span>onchain slots for Phoenix perp order book updates</span>
+              <span>Your rules stay private when you publish. Privacy Rings keep shielded collateral <strong>confidential</strong> on devnet.</span>
             </p>
           </div>
         </div>

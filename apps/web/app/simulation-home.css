@@ -712,3 +712,6 @@
       border-color 0.32s ease;
   }
 }
+
+.landscape footer a { color: var(--landing-ink); }
+.market-availability > a { font-weight: 600; text-decoration: underline; }

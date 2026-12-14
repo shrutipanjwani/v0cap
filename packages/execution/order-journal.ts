@@ -72,8 +72,8 @@ function apply(state: Ledger, event: OrderJournalEvent, existing: OrderState | u
   state.orders.set(event.orderId, order);
 }
 
-export function createOrderJournal() {
-  const state: Ledger = { orders: new Map(), position: 0n };
+export function createOrderJournal(initialPosition = 0n) {
+  const state: Ledger = { orders: new Map(), position: initialPosition };
   const seen = new Map<string, StoredEvent>();
   function prepare(events: readonly OrderJournalEvent[]) {
     const staged: Ledger = { orders: new Map(), position: state.position };

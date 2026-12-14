@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PrivyProvider, usePrivy } from '@privy-io/react-auth';
 import { toSolanaWalletConnectors } from '@privy-io/react-auth/solana';
 import { requestArena } from '../arena-api';
@@ -28,9 +28,7 @@ function SignInForm({ solana, twitter }: Methods) {
     setBusy(true);
     setError('');
     try {
-      const token = await getAccessToken();
-      if (!token) throw Error('Your session expired. Sign in again.');
-      await requestArena('/api/identity/privy', { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+      await establishSession(getAccessToken);
       const back = new URL(params.get('back') || '/', location.origin);
       location.replace(back.origin === location.origin ? back.href : '/');
     } catch (e) {
@@ -72,7 +70,7 @@ function SignInForm({ solana, twitter }: Methods) {
     </>
   );
 }
-export default function PrivySignIn({ appId, solana, twitter }: Methods & { appId: string }) {
+function Provider({ appId, children }: { appId: string; children: ReactNode }) {
   return (
     <PrivyProvider
       appId={appId}
@@ -83,7 +81,57 @@ export default function PrivySignIn({ appId, solana, twitter }: Methods & { appI
         embeddedWallets: { solana: { createOnLogin: 'off' }, ethereum: { createOnLogin: 'off' } },
       }}
     >
-      <SignInForm solana={solana} twitter={twitter} />
+      {children}
     </PrivyProvider>
   );
+}
+
+async function establishSession(getAccessToken: () => Promise<string | null>) {
+  const token = await getAccessToken();
+  if (!token) throw Error('Your session expired. Sign in again.');
+  await requestArena('/api/identity/privy', { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+}
+
+function LandingLogin({ solana, twitter }: Methods) {
+  const { ready, authenticated, login, getAccessToken } = usePrivy();
+  const opened = useRef(false);
+  const exchanging = useRef(false);
+  const [error, setError] = useState('');
+  function open() {
+    const loginMethods: ('wallet' | 'twitter')[] = [];
+    if (solana) loginMethods.push('wallet');
+    if (twitter) loginMethods.push('twitter');
+    login({ loginMethods });
+  }
+  async function finish() {
+    if (exchanging.current) return;
+    exchanging.current = true;
+    setError('');
+    try {
+      await establishSession(getAccessToken);
+      window.dispatchEvent(new Event('v0cap-identity'));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to verify your identity.');
+      exchanging.current = false;
+    }
+  }
+  useEffect(() => {
+    if (!ready) return;
+    if (authenticated) { void finish(); return; }
+    if (!opened.current) { opened.current = true; open(); }
+  }, [ready, authenticated]);
+  return <>
+    <button type="button" disabled={!ready || (authenticated && !error)} onClick={() => authenticated ? void finish() : open()}>
+      {ready ? 'Sign in' : 'Opening sign-in…'}
+    </button>
+    {error && <span role="alert">{error}</span>}
+  </>;
+}
+
+export function LandingPrivySignIn({ appId, ...methods }: Methods & { appId: string }) {
+  return <Provider appId={appId}><LandingLogin {...methods} /></Provider>;
+}
+
+export default function PrivySignIn({ appId, ...methods }: Methods & { appId: string }) {
+  return <Provider appId={appId}><SignInForm {...methods} /></Provider>;
 }

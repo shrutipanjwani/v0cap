@@ -23,6 +23,7 @@ import { tracePaperDecision } from './paper-decision-trace.ts';
 import { recordPerp } from './record-perp.ts';
 import { createPrivacyRingsProbe, devnetGenesis, privacyProgram } from './privacy-rings.ts';
 import { verifiedDevnetSettlement } from './privacy-rehearsal-state.ts';
+import { releaseLamports } from './collateral-vault.ts';
 import { checkPhoenixDevnet } from './phoenix-devnet.ts';
 import { compareSolExecution } from './sol-execution-study.ts';
 import { loadStrategyLab, parsePerpStrategySpec } from './strategy-evaluation.ts';
@@ -101,6 +102,18 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   });
   const store = openTheses(directory);
   const identity = workspaceIdentity(app,directory,store);
+  const invitations = process.env.V0CAP_INVITED_OWNERS;
+  if (invitations !== undefined) {
+    const invited = new Set(invitations.split(',').map(key => key.trim()).filter(Boolean));
+    const restricted = new Set([root, '/api/agent-connections/:id/approve', '/api/paper/strategy-run',
+      '/api/paper/compare-execution', '/api/lab/lock', '/api/lab/replay']);
+    app.addHook('preHandler', async (request, reply) => {
+      if (request.method !== 'POST' || !restricted.has(request.routeOptions.url ?? '')) return;
+      const user = identity.account(request);
+      if (!user || !user.keys.some(key => invited.has(key)))
+        return reply.code(403).send({error:'Sign in with an invited staging account.'});
+    });
+  }
   app.post<{Body:{name?:string;host?:string}}>('/api/agent-connections', async (request,reply) => {
     const {name,host}=request.body ?? {};
     if (typeof name !== 'string' || !name.trim() || name.trim().length>48 || typeof host !== 'string' || !agentHosts.some(h=>h===host))
@@ -184,8 +197,9 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if ((thesis.market ?? 'SOL-PERP') !== 'SOL-PERP') return;
     const readiness = assessReadiness(thesis);
     const candidate = readiness.variants.find(variant => variant.ruleFingerprint === reference.ruleFingerprint);
-    if (thesis.trial?.commitment !== reference.trialCommitment || readiness.evidenceId !== reference.evidenceId || !candidate) return;
-    return { candidate, readiness, complete: thesis.trial.status === 'complete' };
+    const variant = thesis.trial?.variants.find(item => item.ruleFingerprint === reference.ruleFingerprint);
+    if (thesis.trial?.commitment !== reference.trialCommitment || readiness.evidenceId !== reference.evidenceId || !candidate || !variant) return;
+    return { candidate, variant, readiness, complete: thesis.trial.status === 'complete' };
   }
 
   function authorize(request: ThesisRequest, reply: FastifyReply, ownerOnly = false) {
@@ -621,35 +635,44 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (authorize(request, reply, true)) return checkPhoenixDevnet();
   });
 
-  type ReleaseInput = Pick<DevnetReleaseTerms, 'trialCommitment' | 'evidenceId' | 'ruleFingerprint' | 'wallet'>;
+  type ReleaseInput = Pick<DevnetReleaseTerms, 'trialCommitment' | 'evidenceId' | 'ruleFingerprint' | 'wallet'> & { grantState?: string; grantSalt?: string; grantRun?: string };
   app.post<{ Params: Params; Body: ReleaseInput }>(root + '/:id/devnet-release', async (request, reply) => {
     const access = authorize(request, reply, true);
     if (!access) return;
-    const { trialCommitment, evidenceId, ruleFingerprint, wallet } = request.body ?? {};
+    const { trialCommitment, evidenceId, ruleFingerprint, wallet, grantState, grantSalt, grantRun } = request.body ?? {};
     if (typeof wallet !== 'string' || !isAddress(wallet) || ![trialCommitment, evidenceId, ruleFingerprint].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))) {
       return reply.code(400).send({ error: 'Review a locked strategy and select a Solana devnet wallet.' });
+    }
+    if ([grantState, grantSalt, grantRun].some(value => value !== undefined) && (typeof grantRun !== 'string' || !/^[a-f0-9-]{36}$/.test(grantRun) || typeof grantState !== 'string' || !isAddress(grantState) || typeof grantSalt !== 'string' || !/^[a-f0-9]{64}$/.test(grantSalt))) {
+      return reply.code(400).send({ error: 'Supply the frozen run ID, grant account and 32-byte hex salt from the owner receipt.' });
     }
     const reference = { trialCommitment, evidenceId, ruleFingerprint };
     const { id } = access.record.thesis;
     if (access.record.devnetWallet !== wallet) return reply.code(409).send({ error: 'Verify this wallet for the thesis before reviewing release.' });
-    if (!matchesRelease(access.record.thesis, reference)) return reply.code(409).send({ error: 'The locked rule or readiness evidence changed.' });
+    const selected = matchesRelease(access.record.thesis, reference);
+    if (!selected) return reply.code(409).send({ error: 'The locked rule or readiness evidence changed.' });
     releaseReviews.delete(id);
-    const [destination, settlement] = await Promise.all([checkPhoenixDevnet(wallet), settlementFor(id, wallet)]);
+    const frozen = await solArena.releaseBinding(id, selected.variant, grantRun);
+    const [destination, settlement] = await Promise.all([
+      checkPhoenixDevnet(frozen && grantState && grantSalt ? { wallet, state: grantState, salt: grantSalt, frozen } : undefined), settlementFor(id, wallet),
+    ]);
     const current = store.get(id);
     const gate = current && matchesRelease(current.thesis, reference);
     if (!gate || current?.devnetWallet !== wallet) return reply.code(409).send({ error: 'The wallet, locked rule or readiness evidence changed.' });
     const blockers: string[] = [];
     if (!gate.complete || gate.candidate.status !== 'paper-qualified') blockers.push('This frozen variant must clear Capital Readiness.');
     if (destination.status !== 'verified') blockers.push('Phoenix Perps native SOL collateral is unavailable on verified devnet accounts.');
-    else if (!destination.trader || destination.accountedLamports === undefined) blockers.push('The wallet needs a verified Phoenix trader account on devnet.');
+    else if (!destination.trader || destination.accountedLamports === undefined) blockers.push('The guard vault needs a registered Phoenix trader on devnet.');
+    if (!destination.guard) blockers.push('An immutable collateral guard and a ready owner grant for this exact frozen run must be verified.');
     if (settlement?.wallet !== wallet) blockers.push('The wallet needs its own verified Privacy Rings devnet settlement receipt.');
-    const review: DevnetReleaseReview = { destination, blockers };
-    if (blockers.length || !destination.trader) return review;
+    if (!frozen) blockers.push('Complete a frozen SOL paper run with these exact rules before release.');
+    const review: DevnetReleaseReview = { destination, blockers, frozen };
+    if (blockers.length || !destination.guard || !destination.trader || !frozen) return review;
     const now = Date.now();
     for (const [key, terms] of releaseReviews) if (terms.expiresAt <= now) releaseReviews.delete(key);
     if (releaseReviews.size >= 128 && !releaseReviews.has(id)) return reply.code(429).send({ error: 'Too many pending devnet reviews.' });
     const terms: DevnetReleaseTerms = { nonce: randomUUID(), expiresAt: now + 300_000, thesisId: id, ...reference,
-      wallet, policy: gate.readiness.policy, cluster: 'devnet', genesis: devnetGenesis, fundingLamports: 4_000_000,
+      wallet, returnWallet: wallet, frozen, policy: gate.readiness.policy, cluster: 'devnet', genesis: devnetGenesis, fundingLamports: Number(releaseLamports), guard: destination.guard,
       phoenixProgram: destination.program, phoenixTrader: destination.trader, ringsProgram: privacyProgram };
     releaseReviews.set(id, terms);
     return { ...review, terms, message: devnetReleaseMessage(terms) };
@@ -664,11 +687,16 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (!terms || terms.wallet !== access.record.devnetWallet || terms.nonce !== nonce || typeof signature !== 'string' || !verifyDevnetReleaseApproval(terms, signature)) {
       return reply.code(409).send({ error: 'The wallet approval is missing, expired, or differs from the reviewed terms.' });
     }
-    const [destination, settlement] = await Promise.all([checkPhoenixDevnet(terms.wallet), settlementFor(id, terms.wallet)]);
+    const selected = matchesRelease(access.record.thesis, terms);
+    if (!selected) return reply.code(409).send({ error: 'The locked rule or readiness evidence changed.' });
+    const [destination, settlement, frozen] = await Promise.all([
+      checkPhoenixDevnet({ wallet: terms.wallet, state: terms.guard.state, salt: terms.guard.salt, frozen: terms.frozen }), settlementFor(id, terms.wallet), solArena.releaseBinding(id, selected.variant, terms.frozen.run),
+    ]);
     const current = store.get(id);
     const gate = current && matchesRelease(current.thesis, terms);
     if (!current || current.devnetWallet !== terms.wallet || !gate?.complete || gate.candidate.status !== 'paper-qualified' || releaseReviews.get(id) !== terms || Date.now() >= terms.expiresAt ||
-      destination.status !== 'verified' || destination.program !== terms.phoenixProgram || destination.trader !== terms.phoenixTrader ||
+      !frozen || frozen.artifactDigest !== terms.frozen.artifactDigest || frozen.paperEvidence !== terms.frozen.paperEvidence ||
+      destination.status !== 'verified' || !destination.guard || promotionMessage(destination.guard) !== promotionMessage(terms.guard) || destination.program !== terms.phoenixProgram || destination.trader !== terms.phoenixTrader ||
       destination.accountedLamports === undefined || settlement?.wallet !== terms.wallet) {
       return reply.code(409).send({ error: 'Readiness, wallet settlement, or destination changed. Open a new review.' });
     }

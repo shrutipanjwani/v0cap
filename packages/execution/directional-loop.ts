@@ -1,4 +1,5 @@
 import { createOrderedLoop } from './event-loop.ts';
+import type { OrderedCursor } from './event-loop.ts';
 import { createOrderJournal } from './order-journal.ts';
 import type { OrderJournal, OrderJournalEvent } from './order-journal.ts';
 
@@ -7,36 +8,54 @@ export type DirectionalProposal = { leg: DirectionalLeg; decisionAt: number; arr
 export type DirectionalTerms = { requestedBaseLots: string; limitPriceQuoteLotsPerUnit: string };
 export type DirectionalIntent = Omit<DirectionalProposal, 'reduceBaseLots'> & { orderId: number; terms?: DirectionalTerms };
 
-export type DirectionalEvent = { kind: 'market'; windowAt: number } | { kind: 'timer'; action: 'exit' | 'arrival' } |
+export type DirectionalEvent = { kind: 'market'; windowAt: number } | { kind: 'retry-exit' } | { kind: 'timer'; action: 'exit' | 'arrival' } |
   { kind: 'account'; orderId: number; filledBaseLots: string } | { kind: 'funding'; effectiveAt: number; rateQuoteLotsPerBaseLot: string };
 
 type Transition = { kind: 'intent' | 'arrival'; intent: DirectionalIntent } | { kind: 'skip'; reason: 'entry-cutoff' | 'position' | 'order-pending' | 'window-limit' } |
   { kind: 'account'; intent: DirectionalIntent; before: bigint; after: bigint } |
   { kind: 'funding'; position: bigint; payment: bigint };
 
+type DirectionalCheckpoint = {
+  cursor: OrderedCursor; lastEntryWindow?: number; pending?: DirectionalIntent; awaitingAccount: boolean;
+  exitDueAt: number; lastExitAttemptAt: number; fundingTimes: number[]; inventory: { at: number; position: bigint }[];
+  position: bigint;
+};
+
 export function startDirectionalLoop(startedAt: number, policy: { holdMs: number; latencyMs: number; entryCutoffAt?: number; deferredSettlement?: boolean },
-  price: (proposal: DirectionalProposal) => DirectionalTerms | undefined, journal: OrderJournal = createOrderJournal()) {
-  let lastEntryWindow: number | undefined;
-  let pending: DirectionalIntent | undefined;
-  let awaitingAccount = false;
-  let exitDueAt = Infinity;
-  const fundingTimes = new Set<number>();
-  const inventory: { at: number; position: bigint }[] = [];
+  price: (proposal: DirectionalProposal) => DirectionalTerms | undefined, externalJournal?: OrderJournal, saved?: DirectionalCheckpoint) {
+  if (saved && externalJournal) throw new Error('Paper checkpoints require an isolated journal.');
+  const journal = externalJournal ?? createOrderJournal(saved?.position);
+  let lastEntryWindow = saved?.lastEntryWindow;
+  let pending = saved?.pending;
+  let awaitingAccount = saved?.awaitingAccount ?? false;
+  let exitDueAt = saved?.exitDueAt ?? Infinity;
+  let lastExitAttemptAt = saved?.lastExitAttemptAt ?? -Infinity;
+  const fundingTimes = new Set<number>(saved?.fundingTimes);
+  const inventory: DirectionalCheckpoint['inventory'] = saved?.inventory ?? [];
+  function recordIntent(intent: DirectionalIntent) {
+    if (intent.terms) journal.append([{ kind: 'intent', eventId: intent.orderId + ':intent', orderId: String(intent.orderId),
+      receivedAt: intent.decisionAt, side: intent.leg === 'entry' ? 'buy' : 'sell', ...intent.terms }]);
+  }
+  if (pending) recordIntent(pending);
+  function canRetryExit(at: number) {
+    return journal.position > 0n && !pending && exitDueAt === Infinity && at - lastExitAttemptAt >= 1000;
+  }
 
   const loop = createOrderedLoop<DirectionalEvent, Transition>(startedAt, ({ event, sequence, receivedAt: at }) => {
     if (awaitingAccount && !policy.deferredSettlement && event.kind !== 'account') throw new Error('A directional arrival is missing its paper account event.');
     const position = journal.position;
     function submit(leg: DirectionalLeg): Transition {
+      if (leg === 'exit') lastExitAttemptAt = at;
       const proposal: DirectionalProposal = { leg, decisionAt: at, arrivalAt: at + policy.latencyMs,
         ...(leg === 'exit' && { reduceBaseLots: position }) };
       pending = { leg, decisionAt: at, arrivalAt: proposal.arrivalAt, orderId: sequence, terms: price(proposal) };
-      if (pending.terms) {
-        journal.append([{ kind: 'intent', eventId: sequence + ':intent', orderId: String(sequence), receivedAt: at,
-          side: leg === 'entry' ? 'buy' : 'sell', ...pending.terms }]);
-      }
+      recordIntent(pending);
       return { kind: 'intent', intent: pending };
     }
     switch (event.kind) {
+      case 'retry-exit':
+        if (!canRetryExit(at)) throw new Error('No residual exit is eligible for retry.');
+        return submit('exit');
       case 'market':
         if (!Number.isSafeInteger(event.windowAt) || event.windowAt > at) throw new Error('Invalid directional decision window.');
         if (at >= (policy.entryCutoffAt ?? Infinity)) return { kind: 'skip', reason: 'entry-cutoff' };
@@ -94,8 +113,12 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
         return { kind: 'funding', position: held, payment: -held * BigInt(event.rateQuoteLotsPerBaseLot) };
       }
     }
-  });
+  }, saved?.cursor);
 
-  return { ...loop, get position() { return journal.position; }, get nextArrivalAt() { return awaitingAccount ? Infinity : pending?.arrivalAt ?? Infinity; },
+  function checkpoint(): DirectionalCheckpoint {
+    return { cursor: loop.cursor(), lastEntryWindow, pending, awaitingAccount, exitDueAt, lastExitAttemptAt,
+      fundingTimes: [...fundingTimes], inventory, position: journal.position };
+  }
+  return { ...loop, checkpoint, canRetryExit, get position() { return journal.position; }, get nextArrivalAt() { return awaitingAccount ? Infinity : pending?.arrivalAt ?? Infinity; },
     get exitDueAt() { return exitDueAt; }, get pendingIntent() { return pending && { ...pending, terms: pending.terms && { ...pending.terms } }; } };
 }

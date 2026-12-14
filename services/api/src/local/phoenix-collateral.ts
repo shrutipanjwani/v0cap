@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { address } from '@solana/kit';
-import { buildNativeSolDepositFlow, decodeGlobalConfiguration, GLOBAL_FEATURE_NATIVE_SOL_COLLATERALS } from '@ellipsis-labs/rise';
+import { buildNativeSolDepositFlow, buildWithdrawSpotCollateralFlow, decodeGlobalConfiguration, GLOBAL_FEATURE_NATIVE_SOL_COLLATERALS } from '@ellipsis-labs/rise';
 import type { Authority, PhoenixInstructionClient } from '@ellipsis-labs/rise';
 import { resolveSdkLocalnetProgramPaths, SdkLocalnetContext } from '@ellipsis-labs/rise/litesvm';
 import { readPhoenixSolCollateral } from '../phoenix-devnet.ts';
@@ -44,6 +44,23 @@ const sourceAfter = context.vm.getBalance(address(source));
 assert.equal(after - before, amount);
 assert.equal(afterPhysical - beforePhysical, amount);
 assert.ok(sourceBefore !== null && sourceAfter !== null && sourceBefore - sourceAfter >= amount);
+const recipient = await context.addSigner('collateral-return', 1_000_000n);
+assert.notEqual(recipient, source);
+const recipientBefore = context.vm.getBalance(recipient);
+assert.ok(recipientBefore !== null);
+const withdrawal = await buildWithdrawSpotCollateralFlow({
+  authority: source, asset: 'SOL', destination: recipient, action: { kind: 'withoutExcess', amount },
+}, client);
+assert.equal(withdrawal.traderAccount, trader);
+assert.equal(withdrawal.destination, recipient);
+await context.trySend(withdrawal.instructions, actor);
+const finalCollateral = readPhoenixSolCollateral(context.accountData(trader), source, trader);
+assert.equal(finalCollateral, before);
+assert.equal(traderLamportsAboveRent(), beforePhysical);
+const recipientAfter = context.vm.getBalance(recipient);
+assert.ok(recipientAfter !== null);
+assert.equal(recipientAfter - recipientBefore, amount);
 console.log(JSON.stringify({ network: 'LiteSVM', phoenixProgram: fixture.programs.phoenixEternal, trader,
-  priorCollateralLamports: before.toString(), creditedLamports: (after - before).toString(), actualLamportsAboveRentDelta: (afterPhysical - beforePhysical).toString(), finalCollateralLamports: after.toString(),
+  priorCollateralLamports: before.toString(), creditedLamports: (after - before).toString(), actualLamportsAboveRentDelta: (afterPhysical - beforePhysical).toString(),
+  returnedLamports: (recipientAfter - recipientBefore).toString(), finalCollateralLamports: finalCollateral.toString(),
   slot: context.vm.getClock().slot.toString() }));

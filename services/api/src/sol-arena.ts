@@ -63,8 +63,8 @@ export function openSolArena(directory: string) {
   function find(thesis: string, id: string) {
     return db.prepare('SELECT * FROM sol_runs WHERE thesis=? AND id=?').get(thesis, id) as Row | undefined;
   }
-  async function evidence(row: Row) {
-    const artifact = await loadSolStrategy(artifacts, row.digest);
+  async function evidence(row: Row, loaded?: Awaited<ReturnType<typeof loadSolStrategy>>) {
+    const artifact = loaded ?? await loadSolStrategy(artifacts, row.digest);
     const hash = createHash('sha256');
     const replay = replaySolSession(join(folder(row.id), 'session.sqlite'), artifact, (item) => {
       hash.update(document(item));
@@ -88,11 +88,24 @@ export function openSolArena(directory: string) {
   }
   const list = (thesis: string) =>
     db.prepare('SELECT * FROM sol_runs WHERE thesis=? ORDER BY rowid DESC').all(thesis) as Row[];
+  async function releaseBinding(thesis: string, variant: Pick<ThesisVariant, 'name' | 'draft'>, pinnedRun?: string) {
+    const submission = sha256(document({ name: variant.name, rules_json: variant.draft }));
+    const rows = pinnedRun ? [find(thesis, pinnedRun)] : list(thesis);
+    for (const row of rows) {
+      if (!row || row.status !== 'complete' || row.label !== variant.name) continue;
+      const artifact = await loadSolStrategy(artifacts, row.digest);
+      if (artifact.manifest.submissionSha256 !== submission) continue;
+      const checked = await evidence(row, artifact);
+      if (checked.digest !== row.evidence) throw new Error('Frozen paper evidence changed.');
+      return { run: row.id, artifactDigest: artifact.digest, paperEvidence: checked.digest };
+    }
+  }
   return {
     artifacts,
     folder,
     list,
     find,
+    releaseBinding,
     async start(thesis: string, variant: ThesisVariant, checkReview: () => boolean) {
       if (db.prepare("SELECT 1 FROM sol_runs WHERE thesis=? AND status='running'").get(thesis))
         throw new Error('A SOL paper run is already active for this thesis.');

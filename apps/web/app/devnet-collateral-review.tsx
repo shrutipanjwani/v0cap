@@ -42,6 +42,7 @@ export default function DevnetCollateralReview({ endpoint, token, readiness, tri
   const [fingerprint, setFingerprint] = useState('');
   const [wallets, setWallets] = useState<readonly Wallet[]>([]);
   const [destination, setDestination] = useState<PhoenixDevnetDestination>();
+  const [grant, setGrant] = useState<{ state: string; salt: string; run: string }>();
   const [review, setReview] = useState<DevnetReleaseReview>();
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -91,20 +92,37 @@ export default function DevnetCollateralReview({ endpoint, token, readiness, tri
       {displayed && <div className="capital-evidence">
         <p>{venueLabel(displayed)} {displayed.slot && `Finalized slot ${displayed.slot.toLocaleString('en-US')}.`}</p>
         <p>Expected program <code>{displayed.program}</code></p>
-        {displayed.trader && <p>Expected trader PDA <code>{displayed.trader}</code></p>}
+        {displayed.vault && <p>Guard vault and trader authority <code>{displayed.vault}</code></p>}
+        {displayed.trader && <p>Guard-controlled Phoenix trader <code>{displayed.trader}</code></p>}
         {displayed.accountedLamports !== undefined && <p>Accounted collateral before release · {displayed.accountedLamports} lamports</p>}
       </div>}
       {candidate && readiness && trialCommitment && <div className="devnet-release-form">
         <label className="thesis-field">Locked variant<select value={candidate.ruleFingerprint} onChange={event => { setFingerprint(event.target.value); setReview(undefined); }}>
           {readiness.variants.map(variant => <option key={variant.ruleFingerprint} value={variant.ruleFingerprint}>{variant.name}</option>)}
         </select></label>
+        <label className="thesis-field">Devnet grant receipt<input type="file" accept=".json,application/json" disabled={busy} onChange={event => {
+          const file = event.target.files?.[0];
+          setReview(undefined);
+          setGrant(undefined);
+          if (file) void act(async () => {
+            if (file.size > 32_768) throw new Error('Choose the JSON receipt for this devnet grant.');
+            const { review: opening } = JSON.parse(await file.text());
+            if (opening?.cluster !== 'devnet' || typeof opening.state !== 'string' || typeof opening.salt !== 'string' ||
+                typeof opening.frozen?.run !== 'string') throw new Error('Choose a Solana devnet grant receipt with its private commitment opening.');
+            setGrant({ state: opening.state, salt: opening.salt, run: opening.frozen.run });
+          });
+        }} /></label>
         <button type="button" className="review-link" disabled={busy || !authority} onClick={() => void act(async () => {
           setReview(await call(endpoint + '/devnet-release', token, { trialCommitment, ruleFingerprint: candidate.ruleFingerprint,
-            evidenceId: readiness.evidenceId, wallet: authority.trim() }));
+            evidenceId: readiness.evidenceId, wallet: authority.trim(), grantState: grant?.state, grantSalt: grant?.salt, grantRun: grant?.run }));
         })}>Review 0.004 devnet SOL</button>
       </div>}
       {!!review?.blockers.length && <ul>{review.blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul>}
+      {review?.frozen && <p>Frozen strategy <code>{review.frozen.artifactDigest}</code></p>}
       {terms && review.message && <div className="capital-evidence">
+        <p>Collateral guard <code>{terms.guard.program}</code></p>
+        <p>Authorized relay <code>{terms.guard.relay}</code> through slot {terms.guard.expirySlot}.</p>
+        <p>Phoenix returns SOL to your public devnet wallet <code>{terms.returnWallet}</code>. A separate Privacy Rings deposit credits your shielded balance.</p>
         <p>Review message for {terms.fundingLamports.toLocaleString('en-US')} lamports, valid until {new Date(terms.expiresAt).toLocaleTimeString()}.</p>
         <details><summary>Inspect signed terms</summary><p><code>{review.message}</code></p></details>
         {wallets.map(item => <button key={item.name} type="button" className="review-link" disabled={busy} onClick={() => void act(async () => {

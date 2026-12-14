@@ -303,9 +303,15 @@ export type PhoenixDevnetDestination = {
   configuration: string;
   trader?: string;
   accountedLamports?: string;
+  vault?: string;
+  guard?: {
+    program: string; binarySha256: string; state: string; vault: string; relay: string;
+    commitment: string; salt: string; expirySlot: string;
+  };
 };
 
 export type DevnetReleaseTerms = {
+  frozen: { run: string; artifactDigest: string; paperEvidence: string };
   nonce: string;
   expiresAt: number;
   thesisId: string;
@@ -317,12 +323,15 @@ export type DevnetReleaseTerms = {
   genesis: string;
   fundingLamports: number;
   wallet: string;
+  returnWallet: string;
   phoenixProgram: string;
   phoenixTrader: string;
+  guard: NonNullable<PhoenixDevnetDestination['guard']>;
   ringsProgram: string;
 };
 
 export type DevnetReleaseReview = {
+  frozen?: DevnetReleaseTerms['frozen'];
   destination: PhoenixDevnetDestination;
   blockers: string[];
   terms?: DevnetReleaseTerms;

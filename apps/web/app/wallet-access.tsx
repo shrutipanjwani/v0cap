@@ -1,10 +1,15 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { getWallets } from '@wallet-standard/app';
 import type { SolanaSignMessageFeature } from '@solana/wallet-standard-features';
 import { deviceWorkspaces } from './thesis-access';
 import { requestArena } from './arena-api';
 
+const LandingPrivySignIn = dynamic(() => import('./signin/privy-sign-in').then(m => m.LandingPrivySignIn), {
+  ssr: false, loading: () => <button type="button" disabled>Opening sign-in…</button>,
+});
+type LoginConfig = { appId: string; solana: boolean; twitter: boolean };
 type Wallet = ReturnType<ReturnType<typeof getWallets>['get']>[number];
 export type Identity = {
   signedIn: boolean;
@@ -20,7 +25,21 @@ const post = <T,>(path: string, body: unknown) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-export default function WalletAccess({nativeFallback = false}:{nativeFallback?:boolean} = {}) {
+export default function WalletAccess({nativeFallback = false, inline = false}:{nativeFallback?:boolean; inline?:boolean} = {}) {
+  const [config, setConfig] = useState<LoginConfig>();
+  async function prepareLogin() {
+    setBusy(true);
+    setError('');
+    try {
+      const methods = await requestArena<LoginConfig>('/api/identity/privy/config', {});
+      if (!methods.solana && !methods.twitter) throw Error('Wallet and X sign-in are unavailable.');
+      setConfig(methods);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to open sign-in.'); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => {
+    if (inline && new URLSearchParams(location.search).has('privy_oauth_state')) void prepareLogin();
+  }, [inline]);
   const [local, setLocal] = useState<Identity['workspaces']>([]);
   const dialog = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState<Identity>(),
@@ -97,11 +116,19 @@ export default function WalletAccess({nativeFallback = false}:{nativeFallback?:b
   }
   return (
     <>
-      <button
+      {inline && config && !state?.signedIn ? <LandingPrivySignIn {...config} /> : <button
         type="button"
-        onClick={() => {
+        disabled={busy}
+        onClick={async () => {
           setError('');
-          if (!nativeFallback && state?.privyAppId && !state.signedIn) { location.assign('/signin?back='+encodeURIComponent(location.pathname+location.search)); return; }
+          if (inline && !state?.signedIn) {
+            try {
+              const identity = state ?? await requestArena<Identity>('/api/identity', {});
+              setState(identity);
+              if (!identity.signedIn && identity.privyAppId) { await prepareLogin(); return; }
+            } catch { setError('Account service unavailable.'); return; }
+          }
+          if (!inline && !nativeFallback && state?.privyAppId && !state.signedIn) { location.assign('/signin?back='+encodeURIComponent(location.pathname+location.search)); return; }
           try {
             setLocal(deviceWorkspaces().map(({ id, title, market }) => ({ id, title, market })));
           } catch {}
@@ -110,7 +137,8 @@ export default function WalletAccess({nativeFallback = false}:{nativeFallback?:b
         }}
       >
         {state?.signedIn ? 'Account' : nativeFallback ? 'Sign in with a connected wallet' : 'Sign in'}
-      </button>
+      </button>}
+      {inline && error && !dialog.current?.open && <span role="alert">{error}</span>}
       <dialog ref={dialog} className="product-dialog">
         <button className="dialog-close" onClick={() => dialog.current?.close()} aria-label="Close">
           ×

@@ -46,7 +46,7 @@ export default function PromptCopy({
   host?: string;
   mode?: 'example' | 'closing' | 'dock';
 }) {
-  const [origin, setOrigin] = useState('https://v0cap.trade');
+  const [origin, setOrigin] = useState('');
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
   const fallback = useRef<HTMLTextAreaElement>(null);
   useEffect(() => setOrigin(window.location.origin), []);
@@ -60,7 +60,7 @@ export default function PromptCopy({
       return () => window.clearTimeout(timer);
     }
   }, [status]);
-  const prompt = mode === 'dock' ? 'Read https://v0cap.trade/ai.txt and paper trade for me.' : agentPrompt(origin, idea, host);
+  const prompt = mode === 'dock' ? `Read ${origin}/ai.txt and paper trade for me.` : agentPrompt(origin, idea, host);
   async function copy() {
     try {
       await navigator.clipboard.writeText(prompt);

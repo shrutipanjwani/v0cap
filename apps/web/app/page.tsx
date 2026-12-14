@@ -1,9 +1,9 @@
-import { redirect } from 'next/navigation';
+import RecordedRoundHero from './recorded-round-hero';
 import { HowItWorks, LandingGuide, LandingFooter } from './landing-guide';
 import './landing-guide.css';
 import PromptCopy from './prompt-copy';
 import ProductNav from './product-nav';
-import type { BookLevel } from '@market-reps/arena-contract';
+import type { BookLevel, RecordedRound } from '@market-reps/arena-contract';
 import round from './recorded-round.json';
 import { StrategyTemplates } from './strategy-templates';
 import TerminalShowcase from './terminal/terminal-showcase';
@@ -31,14 +31,12 @@ const frames = round.comparisons.flatMap(({ book, sides }) => {
   ];
 });
 
-export default async function Home({ searchParams }: { searchParams: Promise<{ skip?: string }> }) {
-  const { skip } = await searchParams;
-  if (typeof skip === 'string') redirect('/workspace?skip=' + encodeURIComponent(skip) + '#saved-thesis');
+export default function Home() {
   return (
     <div className="product simulation-home landing-page">
       <ProductNav landing />
       <LegacyAnchor />
-      <SimulationHome guide={<LandingGuide />}>
+      <SimulationHome recorded={<RecordedRoundHero round={round as RecordedRound} />} recordedMarket={round.instrument.symbol} guide={<LandingGuide />}>
         <HowItWorks />
         <StrategyTemplates />
         <TerminalShowcase frames={frames} market={round.instrument.symbol} />

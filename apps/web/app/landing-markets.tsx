@@ -22,7 +22,7 @@ function groupKey({ assetClass, market }: ArenaInstrument) {
   return groups.some(({ key }) => key === assetClass) ? assetClass : 'other';
 }
 
-export default function LandingMarkets() {
+export default function LandingMarkets({ recordedMarket }: { recordedMarket: string }) {
   const [catalog, setCatalog] = useState<Catalog>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -82,10 +82,14 @@ export default function LandingMarkets() {
           })}
         </div>
       ) : (
-        <p className="market-availability" role="status">
-          {unavailable ? 'Current market availability could not be verified.' : catalog ? 'No markets are available for paper trading right now.' : 'Checking available markets…'}
+        <div className="market-availability">
+          <a href="/round">{recordedMarket} recorded market</a>
+          <p>Explore Phoenix order book fills and CoinGecko signals from the recorded round.</p>
+          <p role="status">
+          {unavailable ? 'Current market availability could not be verified.' : catalog ? 'No markets are available for paper trading right now.' : null}
           {unavailable && <button type="button" onClick={() => { setFailed(false); setCatalog(undefined); setAttempt(n => n + 1); }}>Retry</button>}
-        </p>
+          </p>
+        </div>
       )}
     </section>
   );

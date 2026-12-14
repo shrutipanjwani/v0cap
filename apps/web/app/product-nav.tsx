@@ -26,7 +26,7 @@ export default function ProductNav({ landing = false }: { landing?: boolean }) {
           <Link href="/docs">Docs</Link>
         </div>
         <div className="product-nav-actions">
-          <WalletAccess />
+          <WalletAccess inline={landing} />
           <AgentEntry label="Get started" />
         </div>
       </nav>

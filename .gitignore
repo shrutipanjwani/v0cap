@@ -4,6 +4,7 @@ node_modules/
 .next/
 dist/
 .market-reps/
+/programs/*/target/
 *.tsbuildinfo
 /apps/web/next-env.d.ts
 .DS_Store

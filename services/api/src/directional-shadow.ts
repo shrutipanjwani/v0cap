@@ -6,7 +6,7 @@ import { feeRateToMicro, usdToQuoteLots } from '@ellipsis-labs/rise';
 import type { CrossVenuePerpContext, ThesisTrial } from '@market-reps/arena-contract';
 import { labVariantRef } from '@market-reps/arena-contract';
 import { createOrderedLoop, document, ndjson, sha256, startDirectionalLoop } from '@market-reps/execution';
-import type { DirectionalEvent, DirectionalIntent, DirectionalLeg, DirectionalProposal, OrderJournal } from '@market-reps/execution';
+import type { DirectionalEvent, DirectionalIntent, DirectionalLeg, DirectionalProposal, OrderedCursor, OrderJournal } from '@market-reps/execution';
 import { entryDepthPercent, phoenixMetric, bidDepthNodeId, cappedPrice, compilePhoenixSignalGraph, fillDisplayedDepth, midpoint, midpointNodeId, priorWindowBooks, parseBookSnapshot, visibleDepth } from '@market-reps/execution/phoenix';
 import type { PhoenixSignalGraph } from '@market-reps/execution/phoenix';
 import type { BookSnapshot } from '@market-reps/execution/phoenix/tape';
@@ -16,7 +16,9 @@ import { buildPhoenixStrategyGraph } from '@market-reps/execution/phoenix';
 
 const legacyProtocol = 'v0cap-phoenix-directional-paper-v1';
 const graphProtocol = 'v0cap-phoenix-directional-paper-v2';
+export const residualExitPolicy = 'fresh-book-residual-exit-v1';
 export type DirectionalShadowInput = { kind: 'book'; book: BookSnapshot } | { kind: 'book-gap' | 'timer' | 'end' } |
+  { kind: 'exit-policy'; policy: typeof residualExitPolicy } |
   { kind: 'perp-flow'; frame: PhoenixLiveFillFrame } | { kind: 'perp-basis'; frame: PhoenixBasisFrame } |
   { kind: 'cross-venue-context'; market: string; context: CrossVenuePerpContext } |
   { kind: 'funding'; effectiveAt: number; rateQuoteLotsPerBaseLot: string } | { kind: 'funding-gap'; reason: string };
@@ -55,7 +57,14 @@ export function continuousLock(source: Pick<ThesisTrial, 'id' | 'lockedAt' | 'ex
     signalGraph, signalGraphSha256: compilePhoenixSignalGraph(signalGraph).hash };
 }
 
-export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<typeof continuousLock>, journalFor?: (reference: string) => OrderJournal) {
+type ShadowCheckpoint = {
+  cursor: OrderedCursor;
+  books: number; timers: number; fundingGaps: number; endingAt?: number; retryResidualExits: boolean;
+  frames: { at: number; book?: BookSnapshot }[]; flowFrames: PhoenixLiveFillFrame[]; basisFrames: PhoenixBasisFrame[];
+  context?: CrossVenuePerpContext; variants: ReturnType<ReturnType<typeof startDirectionalLoop>['checkpoint']>[];
+};
+
+export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<typeof continuousLock>, journalFor?: (reference: string) => OrderJournal, saved?: ShadowCheckpoint) {
   const source = JSON.parse(lock.sourceJson) as Source;
   const continuous = lock.protocol === 'v0cap-continuous-paper-v1';
   const cutoffAt = continuous ? Infinity : lock.cutoffAt;
@@ -71,7 +80,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   const scale = 10n ** BigInt(rules.baseLotsDecimals);
   const tick = BigInt(rules.tickSize) * scale;
   const feeRate = BigInt(feeRateToMicro(rules.takerFee));
-  const frames: { at: number; book?: BookSnapshot }[] = [];
+  const frames: ShadowCheckpoint['frames'] = saved?.frames ?? [];
   const decisions: { at: number; windowAt: number; reference: string; momentumBps?: number; bidDepthSharePct?: number; action: string }[] = [];
   const signals: ({ at: number; slot: number } & ReturnType<typeof graph.evaluate>)[] = [];
   const intents: (DirectionalIntent & { reference: string })[] = [];
@@ -79,13 +88,14 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     positionBaseLots: string; quoteLots: string; feeQuoteLots: string; reason?: string; slot?: number; bookAgeMs?: number })[] = [];
   const funding: { reference: string; effectiveAt: number; receivedAt: number; rateQuoteLotsPerBaseLot: string;
     positionBaseLots: string; paymentQuoteLots: string }[] = [];
-  let books = 0;
-  let timers = 0;
-  const flowFrames: PhoenixLiveFillFrame[] = [];
-  const basisFrames: PhoenixBasisFrame[] = [];
-  let context: CrossVenuePerpContext | undefined;
-  let fundingGaps = 0;
-  let endingAt: number | undefined;
+  let books = saved?.books ?? 0;
+  let timers = saved?.timers ?? 0;
+  const flowFrames: PhoenixLiveFillFrame[] = saved?.flowFrames ?? [];
+  const basisFrames: PhoenixBasisFrame[] = saved?.basisFrames ?? [];
+  let context = saved?.context;
+  let fundingGaps = saved?.fundingGaps ?? 0;
+  let endingAt = saved?.endingAt;
+  let retryResidualExits = saved?.retryResidualExits ?? false;
 
   function freshBook(at: number) {
     let low = 0;
@@ -120,8 +130,9 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
       ...(result.remaining > 0n && { reason: result.filled ? 'insufficient-depth' : 'no-liquidity-within-cap' }) };
   }
 
-  const variants = source.variants.map(variant => ({ reference: labVariantRef(variant.draft),
-    engine: startDirectionalLoop(lock.startedAt, { ...execution, entryCutoffAt: cutoffAt }, price, journalFor?.(labVariantRef(variant.draft))) }));
+  if (saved && (!continuous || journalFor || saved.variants.length !== source.variants.length)) throw new Error('Invalid paper checkpoint scope.');
+  const variants = source.variants.map((variant, index) => ({ reference: labVariantRef(variant.draft),
+    engine: startDirectionalLoop(lock.startedAt, { ...execution, entryCutoffAt: cutoffAt }, price, journalFor?.(labVariantRef(variant.draft)), saved?.variants[index]) }));
 
   function dispatch(variant: typeof variants[number], event: DirectionalEvent, at: number) {
     const packet = variant.engine.next(event, at);
@@ -154,6 +165,11 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
 
   const loop = createOrderedLoop<DirectionalShadowInput, void>(lock.startedAt, ({ event, receivedAt: at }) => {
     if (endingAt !== undefined) throw new Error('Unexpected input after the directional tape ended.');
+    if (event.kind === 'exit-policy') {
+      if (!continuous || event.policy !== residualExitPolicy || retryResidualExits) throw new Error('Invalid paper exit policy cutover.');
+      retryResidualExits = true;
+      return;
+    }
     advance(at, false);
     if (event.kind === 'book') {
       const book = parseBookSnapshot(event.book);
@@ -188,6 +204,12 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     } else if (event.kind === 'end') endingAt = at;
     else throw new Error('Unknown directional tape event.');
     advance(at, true);
+    if (retryResidualExits && event.kind === 'book' && midpoint(event.book)) {
+      for (const variant of variants) {
+        if (variant.engine.canRetryExit(at)) dispatch(variant, { kind: 'retry-exit' }, at);
+      }
+      advance(at, true);
+    }
     if (continuous && frames.length > 256 && frames[0].at < at - 45_000) {
       const keep = frames.findIndex(frame => frame.at >= at - 22_000);
       frames.splice(0, keep < 0 ? frames.length - 1 : Math.max(0, keep - 1));
@@ -212,7 +234,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
         action: !rule.base ? (source.variants[index].draft.kind === 'momentum' ? 'below-momentum' : 'base-rule-missed') : rule.blocked ? 'rule-skip' : result?.kind === 'skip' ? result.reason : 'submit-entry' });
     });
     advance(at, true);
-  });
+  }, saved?.cursor);
 
   function finish(inputSha256: string) {
     if (continuous || endingAt === undefined || endingAt < lock.throughAt || !books || !timers || variants.some(({ engine }) =>
@@ -232,7 +254,13 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     if (!continuous) throw new Error('Only continuous sessions drain incremental evidence.');
     return { decisions: decisions.splice(0), intents: intents.splice(0), accounts: accounts.splice(0), funding: funding.splice(0) };
   }
-  return { ...loop, finish, takeContinuousChanges, inspect: () => ({ books, timers, intents: intents.length, ...(lock.protocol === graphProtocol &&
+  function checkpoint(): ShadowCheckpoint {
+    if (!continuous || journalFor || decisions.length || intents.length || accounts.length || funding.length)
+      throw new Error('Checkpoint requires a drained continuous paper packet.');
+    return { cursor: loop.cursor(), books, timers, fundingGaps, endingAt, retryResidualExits, frames, flowFrames, basisFrames,
+      context, variants: variants.map(v => v.engine.checkpoint()) };
+  }
+  return { ...loop, finish, takeContinuousChanges, checkpoint, inspect: () => ({ books, timers, intents: intents.length, ...(lock.protocol === graphProtocol &&
     { signals: signals.length, lastSignal: signals[signals.length - 1] ?? null }), lastBookAt: frames[frames.length - 1]?.at ?? null,
     variants: variants.map(({ reference, engine }) => ({ reference, positionBaseLots: String(engine.position),
       nextExitAt: Number.isFinite(engine.exitDueAt) ? engine.exitDueAt : null, openOrder: engine.pendingIntent ?? null })) }) };

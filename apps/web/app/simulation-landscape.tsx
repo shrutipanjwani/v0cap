@@ -12,7 +12,7 @@ export default function SimulationLandscape({
   feedStatus,
 }: {
   rows: ArenaSimulation[];
-  feedStatus: 'loading' | 'ready' | 'unavailable';
+  feedStatus: 'loading' | 'ready' | 'unavailable' | 'recorded';
 }) {
   const connected = feedStatus === 'ready';
   const layers = useMemo(() => project(rows), [rows]);
@@ -58,7 +58,7 @@ export default function SimulationLandscape({
       <header>
         <h2 id="strategy-arena-title">Live strategy arena</h2>
         <span className={'stream-state ' + (connected && live ? 'on' : '')}>
-          {feedStatus === 'unavailable'
+          {feedStatus === 'recorded' ? 'Recorded round' : feedStatus === 'unavailable'
             ? 'Feed disconnected'
             : !connected
               ? 'Connecting to feed'
@@ -138,7 +138,7 @@ export default function SimulationLandscape({
             <div id="ridge-detail" className="ridge-tooltip" role="tooltip">
               <strong>{active.label}</strong>
               <span>
-                {active.market} · {connected ? active.status : 'Last received'} · {active.trades} closed
+                {active.market} · {connected || feedStatus === 'recorded' ? active.status : 'Last received'} · {active.trades} closed
               </span>
               {active.agent && (
                 <span>
@@ -194,7 +194,8 @@ export default function SimulationLandscape({
         </div>
       </div>
       <footer>
-        <span>Realized paper P&amp;L · USD · First to latest sample</span>
+        <span>{feedStatus === 'recorded' ? 'Recorded paper P&L · After modeled fees, before funding' : 'Realized paper P&L · USD · First to latest sample'}</span>
+        {feedStatus === 'recorded' && <a href="/round">Inspect the recorded round</a>}
       </footer>
     </section>
   );
