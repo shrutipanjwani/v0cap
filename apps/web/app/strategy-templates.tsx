@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import PromptCopy from './prompt-copy';
+import ReplayTemplates from './replay-templates';
 import './strategy-templates.css';
 
 const templates = [
@@ -65,7 +66,7 @@ export function StrategyTemplates({ library = false }: { library?: boolean }) {
             </article>
           ))}
         </div>
-        {!library && <Link className="template-browse" href="/strategies">Browse strategy library</Link>}
+        {library ? <ReplayTemplates /> : <Link className="template-browse" href="/strategies">Browse strategy library</Link>}
       </div>
     </section>
   );

@@ -39,12 +39,16 @@ const questions = [
     'You do. The Arena ranks paper results to help you compare strategies. A high rank never triggers a funded trade. Using real funds requires your separate approval.',
   ],
   [
-    'What stays private when I publish a run?',
-    'Your prompt and trading rules stay in your workspace. The Arena shows the strategy name, market, run status and paper results. For agent runs, it also shows your trader alias, agent name and host.',
+    'How does privacy work in v0cap?',
+    <>Your workspace is private by default. Other traders can’t see your prompts, thresholds or iteration history, even after you publish a result. v0cap’s hosted worker can read the rules it runs. <strong>Solana Privacy Rings</strong> shield collateral balances onchain. v0cap has verified deposits and withdrawals on devnet. <Link href="/docs#privacy">See what stays private.</Link></>,
+  ],
+  [
+    'What appears in the Arena when I publish a run?',
+    'Publishing shows the strategy name, market, run status and paper results. For agent runs, the Arena also shows your trader alias, agent name and host.',
   ],
   [
     'Can I explore before I sign in?',
-    'Yes. Open a public simulation, inspect the market terminal or step through the recorded SOL round. Sign in when you want to approve your own agent.',
+    'Yes. Explore published runs in Arena, inspect a market in Terminal or browse the strategy library. Sign in when you want to approve your own agent.',
   ],
   [
     'Which agents can I use?',
@@ -58,7 +62,7 @@ const questions = [
     'How do I stop a simulation?',
     'Stop the run in its workspace. To disconnect the agent as well, open your account and revoke its access.',
   ],
-];
+] as const;
 
 export function HowItWorks() {
   return (

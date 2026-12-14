@@ -72,7 +72,7 @@ export default function LandingMarkets({ recordedMarket }: { recordedMarket: str
                 <ul aria-label={title + ' to paper trade'}>
                   {featured.map((symbol) => (
                     <li key={symbol}>
-                      <a href={'/workspace?new=1&market=' + encodeURIComponent(symbol + '-PERP')}
+                      <a href={'/terminal?view=workspace&new=1&market=' + encodeURIComponent(symbol + '-PERP')}
                          aria-label={'Paper trade ' + symbol + '-PERP'}>{symbol}</a>
                     </li>
                   ))}
@@ -83,8 +83,8 @@ export default function LandingMarkets({ recordedMarket }: { recordedMarket: str
         </div>
       ) : (
         <div className="market-availability">
-          <a href="/round">{recordedMarket} recorded market</a>
-          <p>Explore Phoenix order book fills and CoinGecko signals from the recorded round.</p>
+          <a href={'/terminal?market=' + encodeURIComponent(recordedMarket)}>Open {recordedMarket} in Terminal</a>
+          <p>Inspect the Phoenix book or switch to the recorded tape.</p>
           <p role="status">
           {unavailable ? 'Current market availability could not be verified.' : catalog ? 'No markets are available for paper trading right now.' : null}
           {unavailable && <button type="button" onClick={() => { setFailed(false); setCatalog(undefined); setAttempt(n => n + 1); }}>Retry</button>}

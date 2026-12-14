@@ -5,7 +5,7 @@ import Link from 'next/link';
 import AgentEntry from './agent-entry';
 import WalletAccess from './wallet-access';
 
-export default function ProductNav({ landing = false }: { landing?: boolean }) {
+export default function ProductNav() {
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const update = () => setScrolled(window.scrollY > 12);
@@ -18,15 +18,15 @@ export default function ProductNav({ landing = false }: { landing?: boolean }) {
       <Link href="/" className="brand" aria-label="v0cap home">
         v0cap
       </Link>
-      <nav aria-label="Workspace">
+      <nav aria-label="Main">
         <div className="product-nav-links">
           <Link href="/terminal">Terminal</Link>
-          <Link href={landing ? '#how' : '/#how'}>How it works</Link>
           <Link href="/arena">Arena</Link>
+          <Link href="/strategies">Strategies</Link>
           <Link href="/docs">Docs</Link>
         </div>
         <div className="product-nav-actions">
-          <WalletAccess inline={landing} />
+          <WalletAccess resumeOAuth />
           <AgentEntry label="Get started" />
         </div>
       </nav>

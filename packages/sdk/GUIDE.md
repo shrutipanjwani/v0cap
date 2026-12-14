@@ -200,7 +200,7 @@ It is a reference mark and carries no fill guarantee.
 
 ## Grid and technical analysis runners
 
-Open `/workspace/runners` to compare three paper strategies on one archived BTC-PERP market stream.
+Use the SDK commands below to compare three paper strategies on one archived BTC-PERP market stream.
 The grid posts on both sides of its initial anchor and places the reverse order one spacing away after each completed rung.
 Open orders reserve capacity under the inventory cap.
 Its maker model shares each public print's volume across eligible orders in price and time order and requires a trade strictly through the resting price.

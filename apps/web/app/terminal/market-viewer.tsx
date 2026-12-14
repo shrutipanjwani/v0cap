@@ -1,13 +1,13 @@
 'use client';
 import { useEffect, useState } from 'react';
 import type { TerminalQuote } from '@market-reps/arena-contract';
-import { requestArena } from '../../arena-api';
-import MarketPanel from '../market-panel';
+import { requestArena } from '../arena-api';
+import MarketPanel from './market-panel';
 
-export default function Graph({ market, live = false }: { market: string; live?: boolean }) {
+export default function MarketViewer({ market, live = false }: { market: string; live?: boolean }) {
   const [mode, setMode] = useState(live ? 'live' : 'recorded');
   return (
-    <main className="market-viewer">
+    <section className="market-viewer">
       <nav aria-label="Market data source">
         <button aria-pressed={mode === 'live'} onClick={() => setMode('live')}>
           Live book
@@ -19,7 +19,7 @@ export default function Graph({ market, live = false }: { market: string; live?:
         )}
       </nav>
       <MarketFeed key={market + mode} market={market} live={mode === 'live'} />
-    </main>
+    </section>
   );
 }
 

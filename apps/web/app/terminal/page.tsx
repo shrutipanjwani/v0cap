@@ -1,12 +1,13 @@
 import ProductNav from '../product-nav';
 import Terminal from './terminal';
+import ThesisPanel from '../thesis-panel';
 import '../product.css';
-export default async function TerminalPage({ searchParams }: { searchParams: Promise<{ market?: string }> }) {
-  const { market } = await searchParams;
+export default async function TerminalPage({ searchParams }: { searchParams: Promise<{ market?: string; view?: string }> }) {
+  const { market, view } = await searchParams;
   return (
-    <div className="product terminal-layout">
+    <div className={view === 'workspace' ? undefined : 'product terminal-layout'}>
       <ProductNav />
-      <Terminal entryMarket={market} />
+      {view === 'workspace' ? <main className="shell intro"><ThesisPanel /></main> : <Terminal entryMarket={market} />}
     </div>
   );
 }

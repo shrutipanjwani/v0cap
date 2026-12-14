@@ -16,7 +16,7 @@ Return a link to /terminal so the trader can inspect or rerun the sample. Treat 
 
 ## Work on a saved thesis
 
-Ask the trader to open /workspace?start=agent#saved-thesis, save their thesis and target order size, and use Connect agent to copy the scoped MCP connection command for Claude Code or Codex.
+Ask the trader to open /terminal?view=workspace&start=agent#saved-thesis, save their thesis and target order size, and use Connect agent to copy the scoped MCP connection command for Claude Code or Codex.
 When the trader says they selected a skip or asks why this entry skipped, use get_selected_evidence first. Explain the recorded reason and conditions and include the returned Arena link.
 Use get_phoenix_features with symbol from get_thesis and window recorded to read the evidence, supported base rules, and metric catalog.
 Use inspect_phoenix_metrics to check coverage and sampled quantiles for the metrics that test the trader's thesis.

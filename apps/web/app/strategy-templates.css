@@ -74,6 +74,7 @@
   line-height: 1.4;
 }
 .template-grid .prompt-example button,
+.template-grid .replay-template-action,
 .template-content .template-browse {
   display: inline-flex;
   align-items: center;
@@ -93,6 +94,8 @@
   color: #191919;
 }
 .template-grid button:hover { border-color: #aaa; }
+.template-content #replay-templates { margin: 56px 0 24px; }
+.template-grid output:not(:empty) { margin-top: 12px; }
 .template-content .template-browse:hover { background: #fff; }
 .template-content :is(button, a):focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
 @media (min-width: 920px) {

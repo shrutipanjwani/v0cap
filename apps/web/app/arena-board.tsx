@@ -1,12 +1,14 @@
 'use client';
 import { useState } from 'react';
 import { usePublicSimulations } from './use-public-simulations';
+import SimulationDirectory from './simulation-directory';
 
 const money = (v: number) =>
   v.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 const colors = ['#88dec8', '#dfac72', '#a0aadf', '#db98b3', '#c2d588'];
 export default function ArenaBoard({ simulation = '' }: { simulation?: string }) {
   const { published, status } = usePublicSimulations();
+  const [runningOnly, setRunningOnly] = useState(false);
   const [selected, select] = useState(''),
     [highlight, focus] = useState(simulation);
   const all = published,
@@ -23,6 +25,8 @@ export default function ArenaBoard({ simulation = '' }: { simulation?: string })
   const x = (i: number, n: number) => 4 + (n > 1 ? i / (n - 1) : 0) * 592,
     y = (v: number) => 12 + ((hi - v) / (hi - lo || 1)) * 130;
   const active = rows.find((r) => r.id === highlight);
+  if (!simulation) return <SimulationDirectory discover published={published} status={status}
+    runningOnly={runningOnly} setRunningOnly={setRunningOnly} />;
   if (!rows.length) return <section className="sim-board board-empty"><h2>Public simulations</h2><p role="status">{status === 'loading'
     ? 'Loading public simulations…' : status === 'unavailable' ? 'Public feed unavailable.' : 'No simulations have been published yet.'}</p></section>;
   return (
@@ -137,7 +141,7 @@ export default function ArenaBoard({ simulation = '' }: { simulation?: string })
           : status === 'loading'
             ? 'Loading public rounds…'
             : published.length + ' published simulation' + (published.length === 1 ? '' : 's')}
-        <a href="/workspace?new=1">
+        <a href="/terminal?view=workspace&new=1">
           Start a simulation
         </a>
       </footer>

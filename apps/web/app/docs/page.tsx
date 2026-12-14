@@ -95,7 +95,7 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
             <h2>Tick replay</h2>
             <p>Run two rule sets over the same recorded Phoenix observations. Inspect the book at a decision and compare the entries, skipped orders and simulated fills.</p>
             <RecordedEntry />
-            <Link href="/round#decision-inspector">Inspect the recorded SOL decision</Link>
+            <Link href="/terminal?market=SOL-PERP">Open SOL-PERP in Terminal</Link>
           </section>
           <section id="results">
             <h2>Arena rankings</h2>
@@ -104,11 +104,20 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
               workspace to inspect entries, skips and simulated fills. Public ranks compare eligible strategies within
               the same round.
             </p>
-            <Link href="/discover">Explore public simulations</Link>
+            <Link href="/arena">Explore public simulations</Link>
           </section>
           <section id="visibility">
             <h2>Publishing results</h2>
+            <p>Choose a template in Strategies and connect your agent. Open Account, then Workspace to review its private runs in Terminal. Arena shows the results you choose to publish.</p>
             <p>Runs start private. In your workspace, open “Publish runs to the Arena” and choose a run. You can unpublish it there at any time. Publishing shares the strategy label, market, run status and paper results in the Arena. Agent runs also show your trader alias, agent name and host. Your prompt and rules stay in your workspace.</p>
+          </section>
+          <section id="privacy">
+            <h2>Privacy &amp; collateral</h2>
+            <p>Your agent provider can see what you send it. v0cap stores submitted rules in your workspace so the hosted worker can run them. Operators with database access can read those rules. Publishing a result keeps the rules hidden from other traders.</p>
+            <p>Solana Privacy Rings are live on mainnet. Inside the permissionless ring, balances, asset types and transfer amounts are encrypted. Wallet addresses remain visible. Deposits from and withdrawals to a public account expose amounts and timing. <a href="https://www.helius.dev/docs/api-reference/privacy">Privacy Rings documentation</a></p>
+            <p>In v0cap’s devnet rehearsal, returning 0.004 SOL brought the shielded balance from 0.006 to 0.010 SOL. That receipt covers the ring. At finalized slot 532958645, the expected Phoenix devnet program and configuration accounts were absent, so the rehearsal could not verify a Phoenix margin credit.</p>
+            <p>Before enabling funded execution, v0cap must verify that the guard releases only the amount approved for a frozen strategy, reconcile the Phoenix credit and withdrawal, and verify the return in the owner’s shielded balance. Phoenix margin, orders and fills are observable.</p>
+            <p>The same design can support other Solana perp venues. Jupiter Perps and Drift would each require their own adapter, release guard checks and verified return of funds. Phoenix is the venue integrated today.</p>
           </section>
           <section id="access">
             <h2>Agent access</h2>

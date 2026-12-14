@@ -34,7 +34,7 @@ const frames = round.comparisons.flatMap(({ book, sides }) => {
 export default function Home() {
   return (
     <div className="product simulation-home landing-page">
-      <ProductNav landing />
+      <ProductNav />
       <LegacyAnchor />
       <SimulationHome recorded={<RecordedRoundHero round={round as RecordedRound} />} recordedMarket={round.instrument.symbol} guide={<LandingGuide />}>
         <HowItWorks />

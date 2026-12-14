@@ -69,7 +69,7 @@ export default function Approval({ id }: { id: string }) {
         (workspace || grant.approved ? (
           <>
             <p>Approved. Return to your agent to submit a strategy.</p>
-            {workspace && <a href={'/workspace?accountThesis=' + workspace + '&market=' + market}>Open workspace</a>}
+            {workspace && <a href={'/terminal?view=workspace&accountThesis=' + workspace + '&market=' + market}>Open workspace</a>}
           </>
         ) : (
           <>

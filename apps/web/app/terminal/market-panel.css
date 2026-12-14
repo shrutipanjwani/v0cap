@@ -160,7 +160,8 @@
 }
 .market-viewer {
   background: #101317;
-  min-height: 100svh;
+  height: max(380px, 67svh);
+  overflow: auto;
   color: #e2e8ed;
   padding: 12px;
 }

@@ -10,8 +10,8 @@ const signalNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }
 const signalValue = (n: number | null) => n === null ? 'Unavailable' : signalNumber.format(n);
 const time = (at: number) => new Date(at).toISOString().slice(11, 23);
 
-export default function DecisionTraceViewer({ path, token, anchor, sequence }: { path: string; token: string; anchor?: number; sequence?: number }) {
-  const [opened, setOpened] = useState(sequence !== undefined);
+export default function DecisionTraceViewer({ path, token, anchor }: { path: string; token: string; anchor?: number }) {
+  const [opened, setOpened] = useState(false);
   const [trace, setTrace] = useState<SignalTrace>();
   const [index, setIndex] = useState(0);
   const [error, setError] = useState('');
@@ -21,9 +21,8 @@ export default function DecisionTraceViewer({ path, token, anchor, sequence }: {
     async function load() {
       const evidence = await requestArena<SignalTrace>(path, { signal: controller.signal, headers: { Authorization: 'Bearer ' + token } });
       if (controller.signal.aborted) return;
-      const cursor = sequence === undefined ? sessionStorage.getItem(path) : String(sequence);
+      const cursor = sessionStorage.getItem(path);
       let initial = cursor === null ? -1 : evidence.frames.findIndex(row => row.sequence === Number(cursor));
-      if (sequence !== undefined && initial < 0) throw new Error('This event is absent from the verified window.');
       if (initial < 0) initial = evidence.frames.findIndex(row => row.sampledAt === anchor);
       if (initial < 0) initial = evidence.frames.findIndex(row => row.intent);
       setTrace(evidence);
@@ -31,29 +30,15 @@ export default function DecisionTraceViewer({ path, token, anchor, sequence }: {
     }
     load().catch(cause => { if (!controller.signal.aborted) setError(cause.message); });
     return () => controller.abort();
-  }, [opened, path, token, anchor, sequence]);
+  }, [opened, path, token, anchor]);
   function move(to: number) {
     if (!trace?.frames[to]) return;
     setIndex(to);
     const next = String(trace.frames[to].sequence);
     sessionStorage.setItem(path, next);
-    if (sequence !== undefined) {
-      const url = new URL(window.location.href);
-      url.searchParams.set('event', next);
-      window.history.replaceState(null, '', url);
-    }
   }
   const frame = trace?.frames[index];
   const book = frame?.bookSequence != null && trace ? trace.books[frame.bookSequence] : undefined;
-  const [resource, query] = path.split('?');
-  const parts = resource.split('/');
-  const params = new URLSearchParams(query);
-  if (trace && frame) {
-    params.set('thesis', parts[3]);
-    params.set('round', parts[5]);
-    params.set('market', trace.market);
-    params.set('event', String(frame.sequence));
-  }
   return <section className="trace-inspector" aria-label="Paper decision trace">
     <button type="button" className="button" aria-expanded={opened} onClick={() => {
       setOpened(!opened); setError(''); setTrace(undefined);
@@ -87,7 +72,6 @@ export default function DecisionTraceViewer({ path, token, anchor, sequence }: {
           {frame.intent.terms && <> · {number.format(Number(frame.intent.terms.requestedBaseLots) / Number(trace.baseLotsPerUnit))} {trace.baseSymbol} · Limit ${number.format(Number(frame.intent.terms.limitPriceQuoteLotsPerUnit) / Number(trace.quoteLotsPerUsd))}</>}</>}</p>
         {trace.scheduledExits.length > 0 && <details><summary>Scheduled exit intents in this window ({trace.scheduledExits.length})</summary>
           {trace.scheduledExits.map(order => <p key={order.orderId}>Order #{order.orderId} · Timer {time(order.decisionAt)} UTC · Arrival {time(order.arrivalAt)} UTC</p>)}</details>}
-        {sequence === undefined && <p><a href={'/workspace/trace?' + params}>Open this event</a></p>}
         <small>Rule {trace.ruleFingerprint.slice(0, 12)} · Ledger {trace.ledgerId.slice(0, 12)} · Tape {trace.tapeId.slice(0, 12)}</small>
       </>)}
   </section>;

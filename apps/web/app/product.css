@@ -54,7 +54,7 @@
 .product-nav-links a { font-size: 13px; opacity: .78; }
 .product-nav-links a:is(:hover,:focus-visible) { opacity: 1; }
 .product-nav-actions { gap: 14px; margin-left: auto; }
-.product-nav button,
+:where(.product-nav) button,
 .product-dialog button,
 .agent-entry,
 .terminal button,

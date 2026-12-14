@@ -4,19 +4,17 @@ import type { ArenaInstrument } from '@market-reps/arena-contract';
 import { isArenaMarket } from '@market-reps/arena-contract';
 import { requestArena } from '../arena-api';
 
+import MarketViewer from './market-viewer';
+
 const functions = [
   {
     code: 'W',
-    title: 'Worksheet',
+    title: 'My workspace',
     keys: /worksheet|workspace|research|simulate|simulation|build|test|strategy|strategies|create|coingecko|funding|basis|momentum|breakout/i,
   },
   { code: 'MKT', title: 'Market viewer', keys: /market|live book|live depth/i },
   { code: 'ARENA', title: 'Public simulations', keys: /arena|public|everyone|rank/i },
-  { code: 'GP', title: 'Recorded price graph', keys: /graph|chart|price history|midpoint/i },
-  { code: 'TRACE', title: 'Decision trace', keys: /trace|skip|decision/i, market: 'SOL-PERP' },
-  { code: 'BOOK', title: 'Book and fills', keys: /ladder|depth|book|fills?/i, market: 'BTC-PERP' },
-  { code: 'TWAP', title: 'Execution comparison', keys: /twap|slice|execution cost/i, market: 'BTC-PERP' },
-  { code: 'RUN', title: 'Strategy runners', keys: /runner|grid|rsi|ema|indicator/i, market: 'BTC-PERP' },
+  { code: 'LIB', title: 'Strategy library', keys: /template|library|grid|twap|ema|rsi/i },
 ];
 type Tab = { id: string; code: string; market: string; idea?: string };
 type Pane = { tabs: Tab[]; active: string };
@@ -28,24 +26,20 @@ const tab = (code: string, market: string, idea?: string): Tab => ({
 });
 const initial: Pane[] = [{ active: 'initial', tabs: [{ id: 'initial', code: 'MKT', market: 'SOL-PERP' }] }];
 function url(t: Tab) {
-  if (t.code === 'MKT') return '/terminal/graph?mode=live&market=' + encodeURIComponent(t.market);
-  if (t.code === 'GP') return '/terminal/graph?market=' + encodeURIComponent(t.market);
-  if (t.code === 'W')
-    return (
-      '/workspace?market=' +
-      encodeURIComponent(t.market) +
-      (t.idea ? '&new=1&idea=' + encodeURIComponent(t.idea) : '')
-    );
-  return (
-    {
-      ARENA: '/arena',
-      TRACE: '/round#decision-inspector',
-      BOOK: '/workspace/fills',
-      TWAP: '/workspace/execution',
-      RUN: '/workspace/runners',
-    } as Record<string, string>
-  )[t.code];
+  if (t.code === 'W') {
+    const params = new URLSearchParams({ view: 'workspace', market: t.market });
+    if (t.idea) {
+      params.set('new', '1');
+      params.set('idea', t.idea);
+    }
+    return '/terminal?' + params;
+  }
+  return t.code === 'LIB' ? '/strategies' : '/arena';
 }
+
+const retiredFunctions: Record<string, string> = {
+  GP: 'MKT', BOOK: 'MKT', TRACE: 'W', TWAP: 'LIB', RUN: 'LIB',
+};
 function valid(data: unknown): data is Pane[] {
   return (
     Array.isArray(data) &&
@@ -61,7 +55,7 @@ function valid(data: unknown): data is Pane[] {
           (t: Tab) =>
             typeof t?.id === 'string' &&
             isArenaMarket(t.market) &&
-            functions.some((f) => f.code === t.code && (!f.market || f.market === t.market)) &&
+            (functions.some((f) => f.code === t.code) || Object.hasOwn(retiredFunctions, t.code)) &&
             (!t.idea || typeof t.idea === 'string'),
         ),
     )
@@ -82,7 +76,10 @@ export default function Terminal({ entryMarket }: { entryMarket?: string }) {
     let restored = initial;
     try {
       const saved = JSON.parse(localStorage.getItem('v0cap.terminal.v1') ?? 'null');
-      if (valid(saved)) restored = saved;
+      if (valid(saved)) restored = saved.map(pane => ({
+        ...pane,
+        tabs: pane.tabs.map(item => ({ ...item, code: retiredFunctions[item.code] ?? item.code })),
+      }));
     } catch {}
     let paneIndex = 0;
     if (entryMarket && isArenaMarket(entryMarket)) {
@@ -128,11 +125,6 @@ export default function Terminal({ entryMarket }: { entryMarket?: string }) {
       } catch {}
   }, [panes, ready]);
   function open(code: string, symbol = market, idea?: string) {
-    const f = functions.find((f) => f.code === code)!;
-    if (f.market && f.market !== symbol) {
-      say(f.title + ' has recorded evidence for ' + f.market + '. Select that market to open it.');
-      return;
-    }
     const i = Math.min(focused, panes.length - 1),
       p = panes[i],
       exists = p.tabs.find((t) => t.code === code && t.market === symbol && t.idea === idea);
@@ -224,9 +216,7 @@ export default function Terminal({ entryMarket }: { entryMarket?: string }) {
   );
   const actionMarket = searchedMarket ?? market;
   const actions = functions.filter((f) =>
-    searchedMarket
-      ? !f.market || f.market === searchedMarket
-      : (f.title + ' ' + f.code).toLowerCase().includes(query),
+    searchedMarket || (f.title + ' ' + f.code).toLowerCase().includes(query),
   );
   const watchlist = [...new Set([market, 'SOL-PERP', 'BTC-PERP', ...instruments])];
   return (
@@ -280,10 +270,10 @@ export default function Terminal({ entryMarket }: { entryMarket?: string }) {
             ))}
             <h3>Functions</h3>
             {actions.map((f) => (
-              <button key={f.code} onClick={() => open(f.code, f.market ?? actionMarket)}>
+              <button key={f.code} onClick={() => open(f.code, actionMarket)}>
                 {f.title}
                 <small>
-                  {f.market ?? actionMarket} · {f.code}
+                  {actionMarket} · {f.code}
                 </small>
               </button>
             ))}
@@ -295,12 +285,7 @@ export default function Terminal({ entryMarket }: { entryMarket?: string }) {
         <button onClick={() => open('MKT', market)}>Market</button>
         <button onClick={() => open('W', market)}>Test a strategy</button>
         <button onClick={() => open('ARENA', market)}>Simulations</button>
-        {market === 'SOL-PERP' && (
-          <button onClick={() => open('TRACE', market)}>Inspect recorded decision</button>
-        )}
-        {market === 'BTC-PERP' && (
-          <button onClick={() => open('BOOK', market)}>Inspect recorded fills</button>
-        )}
+        <button onClick={() => open('LIB', market)}>Strategy library</button>
       </nav>
       {hint && <p role="status">{hint}</p>}
       <div className="market-workstation">
@@ -354,12 +339,12 @@ export default function Terminal({ entryMarket }: { entryMarket?: string }) {
                     ×
                   </button>
                 </div>
-                <iframe
+                {t.code === 'MKT' ? <MarketViewer key={t.id} market={t.market} live /> : <iframe
                   title={(functions.find((f) => f.code === t.code)?.title ?? 'Function') + ' pane ' + (i + 1)}
                   src={url(t)}
                   className="terminal-function"
                   key={t.id}
-                />
+                />}
               </section>
             );
           })}

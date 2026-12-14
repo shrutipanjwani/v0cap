@@ -408,9 +408,9 @@ export default function ThesisPanel() {
     if (next === market) return;
     try {
       localStorage.setItem(activeMarketKey, next);
-      if (connection || localStorage.getItem(connectionKey(next))) window.location.assign('/workspace?market='+encodeURIComponent(next));
+      if (connection || localStorage.getItem(connectionKey(next))) window.location.assign('/terminal?view=workspace&market='+encodeURIComponent(next));
       else {
-        window.history.replaceState(null, '', window.location.pathname + '?market=' + encodeURIComponent(next));
+        window.history.replaceState(null, '', window.location.pathname + '?view=workspace&market=' + encodeURIComponent(next));
         setMarket(next);
       }
     } catch {
@@ -429,7 +429,7 @@ export default function ThesisPanel() {
       const previous=localStorage.getItem(connectionKey(market));
       if(previous){const item=JSON.parse(previous) as Connection;if(!localStorage.getItem('v0cap.saved.'+item.id))rememberWorkspace({...item,title:market+' workspace',market});}
       rememberWorkspace({...owner,title:created.title,market});
-      window.history.replaceState(null,'',window.location.pathname+'?market='+encodeURIComponent(market)+'&'+(token==='wallet-session'?'accountThesis':'deviceThesis')+'='+created.id);
+      window.history.replaceState(null,'',window.location.pathname+'?view=workspace&market='+encodeURIComponent(market)+'&'+(token==='wallet-session'?'accountThesis':'deviceThesis')+'='+created.id);
       localStorage.setItem(connectionKey(market), JSON.stringify(owner));
       if (starterId) {
         if (instrument?.sharedReplay) await request(endpoint(created.id) + '/replay', token, {});

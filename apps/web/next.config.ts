@@ -10,7 +10,10 @@ const config: NextConfig = {
   devIndicators: false,
   poweredByHeader: false,
   async redirects() {
-    return [{ source: '/', has: [{ type: 'query', key: 'skip' }], destination: '/workspace#saved-thesis', permanent: false }];
+    return [
+      { source: '/', has: [{ type: 'query', key: 'skip' }], destination: '/terminal?view=workspace#saved-thesis', permanent: false },
+      { source: '/workspace', destination: '/terminal?view=workspace', permanent: false },
+    ];
   },
   async rewrites() {
     if (standalonePreview) return [

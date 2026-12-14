@@ -195,7 +195,7 @@ export default function SimulationLandscape({
       </div>
       <footer>
         <span>{feedStatus === 'recorded' ? 'Recorded paper P&L · After modeled fees, before funding' : 'Realized paper P&L · USD · First to latest sample'}</span>
-        {feedStatus === 'recorded' && <a href="/round">Inspect the recorded round</a>}
+
       </footer>
     </section>
   );

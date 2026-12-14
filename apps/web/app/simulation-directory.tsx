@@ -105,7 +105,7 @@ export default function SimulationDirectory({ published, status, runningOnly, se
       <div className="runs-inner">
         <header className="runs-heading">
           <div>
-            {discover ? <h1 id="runs-title">Discover simulations</h1> : (
+            {discover ? <h1 id="runs-title">Arena</h1> : (
               <>
                 <h2 id="runs-title">Arena</h2>
                 <p>Run each variation at live market prices with virtual money, and v0cap ranks them by return. You choose which go live. Keep your edge private until you wanna publish.</p>
@@ -167,9 +167,9 @@ export default function SimulationDirectory({ published, status, runningOnly, se
             </div>
           </>
         ) : (
-          <p className="run-plot-empty">{status === 'loading' ? 'Published strategies appear here as their owners share them.' : status === 'unavailable' && !published.length ? 'Public results are unavailable.' : search ? 'No simulations match your search.' : runningOnly ? 'No running strategies in these results.' : 'No public simulations have been published yet.'} {!search && <a href="/round">Explore the recorded round</a>}</p>
+          <p className="run-plot-empty">{status === 'loading' ? 'Published strategies appear here as their owners share them.' : status === 'unavailable' && !published.length ? 'Public results are unavailable.' : search ? 'No simulations match your search.' : runningOnly ? 'No running strategies in these results.' : 'No public simulations have been published yet.'}</p>
         )}
-        {!discover && <div className="runs-discover"><Link href="/discover">View all simulations</Link></div>}
+        {!discover && <div className="runs-discover"><Link href="/arena">View all simulations</Link></div>}
       </div>
     </section>
   );
