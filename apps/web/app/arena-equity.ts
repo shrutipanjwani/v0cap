@@ -10,6 +10,10 @@ export function net(r:ArenaSimulation){
   if(r.mode==='Continuous')return r.equity?.at(-1)?.netUsd??r.experiment?.netUsd??null;
   return r.eligible?r.pnl:null;
 }
+export function negativeEquity(r:ArenaSimulation){
+  const amount=capital(r),result=net(r);
+  return amount!=null && result!=null && amount+result<0;
+}
 export const hasFill=(r:ArenaSimulation)=>(r.fills??r.trades)>0;
 export function paperReturn(r:ArenaSimulation){
   const size=capital(r),value=net(r);

@@ -4,7 +4,7 @@ import {useRouter} from 'next/navigation';
 import {useState} from 'react';
 import type {ArenaSimulation} from '@market-reps/arena-contract';
 import EquityChart,{EquitySpark} from './equity-chart';
-import {age,ageMs,capital,credit,hasFill,money,net,paperReturn,percent,usd} from './arena-equity';
+import {age,ageMs,capital,credit,hasFill,money,negativeEquity,net,paperReturn,percent,usd} from './arena-equity';
 import {usePublicSimulations} from './use-public-simulations';
 import {activeRun} from './simulation-landscape';
 import ArenaSolMarket from './arena-sol-market';
@@ -32,7 +32,7 @@ export default function LiveArena({initial,initialCohort}:{initial?:ArenaSimulat
       <tbody>{rows.map(r=><tr key={r.id} data-active={focus?.id===r.id} onMouseEnter={()=>select(r.id)} onClick={e=>{if((e.target as HTMLElement).closest('a'))return;select(r.id);if(window.matchMedia('(hover:hover)').matches)router.push(href(r.id));}}>
         <th scope="row"><Link href={href(r.id)} onFocus={()=>select(r.id)}>{r.label}</Link><small>{credit(r)}</small></th>
         <td><span className="rank-status" data-live={activeRun(r)}>{activeRun(r)?'Running':r.status}</span></td><td>{age(r,now)}</td>
-        <td><EquitySpark row={r}/></td><td data-gain={(paperReturn(r)??0)>0}>{paperReturn(r)==null?'–':percent(paperReturn(r)!)}<small>{hasFill(r)&&net(r)!=null?money(net(r)!):'–'}</small></td>
+        <td><EquitySpark row={r}/></td><td data-gain={(paperReturn(r)??0)>0}>{paperReturn(r)==null?'–':percent(paperReturn(r)!)}<small>{hasFill(r)&&net(r)!=null?money(net(r)!):'–'}</small>{negativeEquity(r)&&<small className="equity-deficit">Negative paper equity</small>}</td>
         <td>{hasFill(r)&&r.drawdownPct!=null?percent(r.drawdownPct):'–'}</td><td>{r.trades}</td></tr>)}</tbody></table></div>;
   }
   return <><div className="race-intro"><p>Public paper strategies on Phoenix.</p><span className="arena-feed-state" data-ready={status==='ready'}>{status==='ready'?'Connected':status==='loading'?'Connecting':'Feed disconnected'}</span></div>
