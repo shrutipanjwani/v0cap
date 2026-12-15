@@ -146,7 +146,9 @@ export default function DispersionArena({workspace, run:runId, sequence, selecti
       </tr>)}</tbody></table></div></section>
     <div className="exp-tools">{replay && idx > 0 && <form onSubmit={changeLimit}>
       <label>Edit {labels[idx]} <input aria-label="New dispersion limit in bps" type="number" min="0" max="10000" step="any" placeholder={String(thresholds?.[idx])} value={newLimit} onChange={e => setNewLimit(e.target.value)} required/> bps</label><button>Replay change</button></form>}
-      {replay && <AgentEntry label="Run these variations with my agent" initialIdea={prompt}/>}
+      {replay && thresholds && thresholds.length === rows.length && thresholds.every(Number.isFinite) &&
+        <AgentEntry key={prompt} label="Run these variations with my agent" initialIdea={prompt}
+          experiment={{market:'SOL-PERP',notionalUsd:run.notionalUsd,limitsBps:thresholds}}/>}
       {!replay && idx>=0 && rows[idx].id && <button aria-expanded={sharing} onClick={()=>setSharing(!sharing)}>Share variant</button>}
       {!replay && run.status === 'running' && <button disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop paper run'}</button>}</div>
     {sharing && workspace && idx>=0 && rows[idx].id && <ShareVariant key={rows[idx].id} workspace={workspace} variantId={rows[idx].id!}/>}

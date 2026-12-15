@@ -60,7 +60,7 @@ export default function PromptCopy({
       return () => window.clearTimeout(timer);
     }
   }, [status]);
-  const prompt = mode === 'dock' ? `Read ${origin}/ai.txt and paper trade for me.` : agentPrompt(origin, idea, host);
+  const prompt = agentPrompt(origin, idea, host);
   async function copy() {
     try {
       await navigator.clipboard.writeText(prompt);

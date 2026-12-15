@@ -45,7 +45,8 @@ export function SizedReplay({strategy,fork}:{strategy:BtcReplayPreset;fork?:Extr
     {error && <p role="alert">{error}</p>}
     {receipt && <><section className="race-card"><header><h2>At your size · ${receipt.plan.notionalUsd.toLocaleString()} each</h2></header>
       <BtcComparison rows={receipt.summary.variants} plan={receipt.plan}/></section>
-      <AgentEntry key={JSON.stringify(receipt.plan)} label="Run these variations with my agent" initialIdea={'Run my '+strategy.name+' replay and its selected settings on live Phoenix in my private Arena. Use this exact paper experiment: '+JSON.stringify(receipt.plan)+'. Return the private Arena link.'}/></>}
+      <AgentEntry key={JSON.stringify(receipt.plan)} label="Run these variations with my agent" experiment={receipt.plan}
+        initialIdea={'Run my '+strategy.name+' replay and its selected settings on live Phoenix in my private Arena. Return the private Arena link.'}/></>}
   </>;
 }
 

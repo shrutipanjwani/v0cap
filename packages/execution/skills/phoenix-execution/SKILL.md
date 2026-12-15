@@ -5,12 +5,14 @@ description: Author and review deterministic Phoenix perpetual strategies in v0c
 
 # Phoenix execution in v0cap
 
-## Start a private breakout experiment
+## Start with the trader's idea
 
-For a SOL 15-minute breakout with eight-venue dispersion limits, read `/agents.md` on the trader's v0cap origin (the hosted origin is `https://v0cap.trade`).
-Send the actual market, paper size and limits with the first approval request.
-Put the original limit first and keep the grant token in the agent's secret storage.
-With a matching grant, use `launch_dispersion_experiment` and return its Arena link.
+Read `/agents.md` on the trader's v0cap origin (the hosted origin is `https://v0cap.trade`).
+Use the trader's idea and ask only for missing details.
+If the trader only wants to connect, request a workspace without an experiment.
+Keep the grant token in the agent's secret storage.
+Use a preset only when the trader chooses it.
+Preserve the selected replay settings and return the Arena link after the run is confirmed.
 Use `list_paper_experiments` to recover a previous run and `get_experiment_ledger` to explain its closed trades, fees, funding and first disagreement.
 Link the entry and settlement packets for any attributed result.
 
@@ -26,7 +28,8 @@ CoinGecko mapping identifies the asset; the recorded response determines metric 
 
 1. Read the saved thesis with `get_thesis`, then use `get_phoenix_features` for supported rules, units, data and lookbacks.
 2. Use `inspect_phoenix_metrics` for coverage and observed distributions before choosing thresholds.
-3. Submit a baseline and named challengers with `submit_variant` and run them with `run_paired_replay`.
+3. Save requested rules with `submit_variant`.
+For a comparison, keep the original first and run the requested variants together with `run_paired_replay`.
 Keep sizing, execution limits and the tape fixed when isolating the effect of a signal.
 4. Report net results, comparable windows, partial fills, remaining exposure and observed rule skips.
 Label skipped, filled, partially filled and missing-evidence windows separately.

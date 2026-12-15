@@ -16,7 +16,7 @@ export default function Connections(){
   return <main className="dash-page connections-page">
     <section className="connection-setup">
       <h1>Connect your agent</h1>
-      <p>Choose your agent for setup instructions and a paper experiment to try.</p>
+      <p>Choose your agent to connect a private paper workspace.</p>
       <ConnectionPicker/>
     </section>
     <aside className="connection-grants"><h2>Your connections</h2>

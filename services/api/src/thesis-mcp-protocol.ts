@@ -143,7 +143,13 @@ export async function handleThesisMcp(body: unknown, api: ThesisApi) {
       const requested = params?.protocolVersion;
       return success(id, { protocolVersion: requested && thesisMcpProtocols.includes(requested) ? requested : thesisMcpProtocols[0],
         capabilities: { tools: {} }, serverInfo: { name: 'v0cap', version: '0.1.0' },
-        instructions: 'For a dispersion comparison with a paper grant use launch_dispersion_experiment. When comparing performance use get_experiment_ledger for the specified run. Use its attribution and reference the matching entry and settlement packets. When the trader asks why an entry was skipped or refers to what they selected in Arena, call get_selected_evidence first. Cite its Arena URL and explain the recorded reason and any recorded observed values and thresholds. If conditions are unavailable, report the saved reason without inferring values or hypothetical fills. For strategy work, read get_phoenix_execution_skill, then the thesis and Phoenix catalog. Inspect coverage and propose named challengers with explicit hypotheses. The owner reviews and locks forward trials in v0cap.' });
+        instructions: [
+          'Start with the trader’s request. If they only want to connect, stop after confirming access.',
+          'For strategy work, read get_thesis, get_phoenix_execution_skill and get_phoenix_features. Ask what to test if the idea is missing.',
+          'Check coverage and explain unsupported rules. Use presets only when selected. Run only the requested simulations.',
+          'For performance comparisons use get_experiment_ledger for the specified run and link the matching entry and settlement packets.',
+          'For a selected decision or skip, call get_selected_evidence first. Cite its Arena URL and explain the recorded reason, values and thresholds. Do not infer missing observations or hypothetical fills.',
+        ].join(' ') });
     }
     case 'ping': return success(id, {});
     case 'tools/list': return success(id, { tools });
