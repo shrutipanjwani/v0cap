@@ -1,4 +1,3 @@
-/* The private replay palette is the product palette. Scope it to application routes. */
 .internal-app:is(.product,.workspace-page)[class] {
   --surface:#181819;
   --panel:#242425;

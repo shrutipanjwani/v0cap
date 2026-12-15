@@ -25,7 +25,6 @@
   text-wrap: pretty;
 }
 
-/* The book fades out inside the intro, before the first strategy line. */
 .lab-books {
   position: absolute;
   z-index: -1;

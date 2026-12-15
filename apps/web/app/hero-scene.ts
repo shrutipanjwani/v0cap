@@ -62,8 +62,7 @@ export function createScene(canvas: HTMLCanvasElement, field: Field) {
   const fade = ctx.createLinearGradient(0, 0, w, 0);
   fade.addColorStop(0, 'black');
   fade.addColorStop(.22, 'transparent');
-  // Perspective projection. Distance shrinks both the time axis and the
-  // return scale. Each tick joins the same value across all lane depths.
+  // Project the tick marks and all lanes through the same perspective.
   function project(t: number, depth: number, value: number): Vertex {
     const scale = 1 / (1 + .46 * depth);
     return {
@@ -72,7 +71,6 @@ export function createScene(canvas: HTMLCanvasElement, field: Field) {
         .38 * (high - value) / span) * scale),
     };
   }
-  // Build the end plane once per resize or standings change.
   const rail = new Path2D();
   const zero = new Path2D();
   const ticks = labels.map(({ value, text }) => {
@@ -103,8 +101,7 @@ export function createScene(canvas: HTMLCanvasElement, field: Field) {
   }
 
   const depthOf = (i: number) => lanes.length === 1 ? 0 : 1 - i / (lanes.length - 1);
-  // Fade through the same recorded field at the lap boundary. The new tips
-  // sweep this outline away, so the chart never blanks or doubles its lines.
+  // Keep the previous outline visible until the next lap draws over it.
   const outline = new Path2D();
   lanes.forEach(({points}, i) => {
     const depth = depthOf(i);
@@ -156,7 +153,6 @@ export function createScene(canvas: HTMLCanvasElement, field: Field) {
       const end = Math.floor(cursor);
       const now = points[end], next = points[end + 1];
       const value = next == null ? now : now + (next - now) * (cursor - end);
-      // Expand the first samples into view, then pull the camera back.
       const remaining = 1 - fraction;
       const scale = 1 + .8 * (remaining + remaining ** 2 + remaining ** 3 + remaining ** 4);
       const at = (n: number) => n / Math.max(1, points.length - 1) * scale;

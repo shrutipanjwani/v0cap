@@ -4,6 +4,16 @@ node_modules/
 .next/
 dist/
 .market-reps/
+.vercel/
+/PRODUCT-AUDIT.md
+/plan.md
+*.pem
+*.key
+*-keypair.json
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
 /programs/*/target/
 *.tsbuildinfo
 /apps/web/next-env.d.ts

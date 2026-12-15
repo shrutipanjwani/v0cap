@@ -77,7 +77,6 @@ function Race({ latest, recorded, offline }: { latest: Field; recorded: boolean;
       const text = format(tip.value);
       if (metric.current!.textContent !== text) metric.current!.textContent = text;
       metric.current!.dataset.positive = String(tip.value > 0);
-      // Place the tag on the open side of the moving point, within the canvas.
       label.style.setProperty('--head-x', tip.x + 'px');
       label.style.setProperty('--head-y', tip.y + 'px');
     }
