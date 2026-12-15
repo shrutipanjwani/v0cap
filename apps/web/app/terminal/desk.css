@@ -47,7 +47,7 @@
   opacity: 0.4;
   cursor: default;
 }
-.md-bar,
+:where(.internal-app) .md-bar,
 .md-steps,
 .md-meta {
   display: flex;
@@ -86,8 +86,8 @@
 .md-status[data-live='true']::before {
   background: var(--buy);
 }
-.md-bar time,
-.md-depth .md-bar span,
+:where(.internal-app) .md-bar time,
+:where(.internal-app) .md-depth .md-bar span,
 .sg-view .md-bar span {
   margin-left: auto;
 }
@@ -98,7 +98,7 @@
 }
 .md-empty,
 .md-plot,
-.md-depth,
+:where(.internal-app) .md-depth,
 .sg-view {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -111,7 +111,7 @@
   min-height: 320px;
   color: var(--muted);
 }
-.md-depth,
+:where(.internal-app) .md-depth,
 .md-plot {
   padding: 16px 18px;
 }
@@ -204,11 +204,11 @@
   max-width: 34%;
   font-size: 11px;
 }
-.md-depth .md-bar b {
+:where(.internal-app) .md-depth .md-bar b {
   color: var(--ink);
   font-weight: 500;
 }
-.md-level {
+:where(.internal-app) .md-level {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   text-align: right;
@@ -218,30 +218,30 @@
   font-size: 12px;
   gap: 4px;
 }
-.md-depth .md-level:nth-child(2) {
+:where(.internal-app) .md-depth .md-level:nth-child(2) {
   color: var(--muted);
   font-size: 11px;
   margin: 7px 0 3px;
 }
-.md-level :is(span, b) {
+:where(.internal-app) .md-level :is(span, b) {
   position: relative;
   padding-right: 5px;
 }
-.md-level b {
+:where(.internal-app) .md-level b {
   color: var(--buy);
   font-weight: 550;
 }
-.md-level b + b {
+:where(.internal-app) .md-level b + b {
   color: var(--sell);
 }
-.md-level i {
+:where(.internal-app) .md-level i {
   position: absolute;
   right: 50%;
   height: 92%;
   background: var(--buy);
   opacity: 0.115;
 }
-.md-level i + i {
+:where(.internal-app) .md-level i + i {
   left: 50%;
   right: auto;
   background: var(--sell);
@@ -355,10 +355,10 @@
   .md-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .md-level {
+  :where(.internal-app) .md-level {
     font-size: clamp(10px, 2.9cqw, 13px);
   }
-  .md-depth,
+  :where(.internal-app) .md-depth,
   .md-plot {
     padding: 12px;
   }
@@ -370,15 +370,15 @@
   .sg-row {
     padding: 0 10px;
   }
-  .md-level :is(span, b) {
+  :where(.internal-app) .md-level :is(span, b) {
     padding-right: 1px;
   }
   .md-chart {
     font-size: 10px;
   }
 }
-.md-level b + b,
-.md-depth .md-level:nth-child(2) span:nth-child(3) {
+:where(.internal-app) .md-level b + b,
+:where(.internal-app) .md-depth .md-level:nth-child(2) span:nth-child(3) {
   text-align: left;
   padding-left: 6px;
 }

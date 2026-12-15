@@ -23,7 +23,7 @@
   letter-spacing: -.05em;
   font-weight: 500;
 }
-.how-intro ul { list-style: none; padding: 0; margin: 0; border-bottom: 1px solid #ccc; }
+.how-intro ul { list-style: none; padding: 0; margin: 0; }
 .how-intro li {
   border-top: 1px solid #ccc;
   padding: clamp(14px, 1.6vw, 23px) 0;
@@ -93,7 +93,6 @@
 .guide-faq {
   max-width: 760px;
   padding-block: clamp(50px, 7vw, 100px);
-  border-top: 1px solid #ccc;
 }
 .guide-faq h2 {
   font-size: clamp(36px, 5vw, 70px);
@@ -106,6 +105,7 @@
 .guide-faq details:last-child {
   border-bottom: 1px solid #cacaca;
 }
+.guide-faq details a { color: #242424; text-decoration: underline; text-underline-offset: 3px; }
 .guide-faq summary {
   list-style: none;
   display: flex;

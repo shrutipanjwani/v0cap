@@ -9,9 +9,9 @@
 .mk-search,
 .mk-filters,
 .mk-foot,
-.mk-trades header,
-.mk-context header,
-.mk-context strong,
+:where(.internal-app) .mk-trades header,
+:where(.internal-app) .mk-context header,
+:where(.internal-app) .mk-context strong,
 .mk-layout label,
 .mk-switch {
   display: flex;
@@ -169,29 +169,29 @@
   gap: 10px;
   grid-template-columns: minmax(0, 1fr);
 }
-.mk-trades,
-.mk-context {
+:where(.internal-app) .mk-trades,
+:where(.internal-app) .mk-context {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
   min-width: 0;
 }
-.mk-trades {
+:where(.internal-app) .mk-trades {
   padding: 16px 14px;
 }
-.mk-trades header,
-.mk-context header {
+:where(.internal-app) .mk-trades header,
+:where(.internal-app) .mk-context header {
   justify-content: space-between;
   color: var(--muted);
   font-size: 11px;
 }
-.mk-trades header strong,
-.mk-context header strong {
+:where(.internal-app) .mk-trades header strong,
+:where(.internal-app) .mk-context header strong {
   color: var(--ink);
   font-size: 14px;
   font-weight: 600;
 }
-.mk-trade {
+:where(.internal-app) .mk-trade {
   display: grid;
   grid-template-columns: 0.95fr 1.15fr 1fr;
   gap: 4px;
@@ -200,11 +200,11 @@
   text-align: right;
   font-size: 12px;
 }
-.mk-trade span:first-child {
+:where(.internal-app) .mk-trade span:first-child {
   color: var(--muted);
   text-align: left;
 }
-.mk-trade:nth-child(2) {
+:where(.internal-app) .mk-trade:nth-child(2) {
   color: var(--muted);
   font-size: 11px;
   margin: 7px 0 3px;
@@ -214,15 +214,15 @@
   gap: 10px;
   grid-template-columns: minmax(0, 1fr);
 }
-.mk-context header {
+:where(.internal-app) .mk-context header {
   padding: 14px 16px;
   border-bottom: 1px solid var(--line);
 }
-.mk-context img {
+:where(.internal-app) .mk-context img {
   width: 16px;
   height: 16px;
 }
-.mk-venues {
+:where(.internal-app) .mk-venues {
   overflow: auto;
 }
 .internal-app .mk-venues table {
@@ -252,7 +252,7 @@
   letter-spacing: 0;
   padding-block: 9px;
 }
-.mk-venues tr:hover {
+:where(.internal-app) .mk-venues tr:hover {
   background: var(--soft);
 }
 .internal-app :is(.mk-context, .mk-trades) > p {
@@ -349,7 +349,7 @@
   .mk-metrics b {
     font-size: 12px;
   }
-  .mk-venues :is(th, td):nth-child(n + 4) {
+  :where(.internal-app) .mk-venues :is(th, td):nth-child(n + 4) {
     display: none;
   }
 }

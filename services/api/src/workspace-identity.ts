@@ -15,6 +15,22 @@ const cookie = (r: FastifyRequest, name: string) =>
     .find((v) => v.startsWith(name + '='))
     ?.slice(name.length + 1) ?? '';
 
+export const arenaOrigin = new URL(process.env.V0CAP_ARENA_ORIGIN || 'https://v0cap.trade').origin;
+const workspaceOrigins = new Set([arenaOrigin]);
+for (const value of (process.env.V0CAP_ADDITIONAL_ARENA_ORIGINS ?? '').split(',')) {
+  const origin = value.trim();
+  if (!origin) continue;
+  const url = new URL(origin);
+  if (url.protocol !== 'https:' || origin !== url.origin || url.hostname.includes('*'))
+    throw new Error('Additional workspace origins must be exact HTTPS origins.');
+  workspaceOrigins.add(origin);
+}
+
+export function isWorkspaceOrigin(origin: string) {
+  return workspaceOrigins.has(origin) ||
+    (process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin));
+}
+
 export function workspaceIdentity(app: FastifyInstance, folder: string, store: ReturnType<typeof openTheses>) {
   const db = new DatabaseSync(join(folder, 'identity.sqlite'));
   db.exec(
@@ -27,13 +43,9 @@ export function workspaceIdentity(app: FastifyInstance, folder: string, store: R
   const appId = process.env.PRIVY_APP_ID;
   const verifyPrivy =
     appId && process.env.PRIVY_APP_SECRET ? privyAuth(appId, process.env.PRIVY_APP_SECRET) : undefined;
-  const audience = new URL(process.env.V0CAP_ARENA_ORIGIN || 'https://v0cap.trade').origin;
   function originOf(request: FastifyRequest) {
     const origin = request.headers.origin;
-    return origin === audience ||
-      (process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin ?? ''))
-      ? origin
-      : undefined;
+    return origin && isWorkspaceOrigin(origin) ? origin : undefined;
   }
   const options = (origin: string, seconds: number) =>
     '; HttpOnly; SameSite=Strict; Path=/api; Max-Age=' + seconds + (origin.startsWith('https:') ? '; Secure' : '');

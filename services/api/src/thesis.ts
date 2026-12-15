@@ -35,7 +35,7 @@ import { releaseLamports } from './collateral-vault.ts';
 import { checkPhoenixDevnet } from './phoenix-devnet.ts';
 import { compareSolExecution } from './sol-execution-study.ts';
 import { loadStrategyLab, parsePerpStrategySpec } from './strategy-evaluation.ts';
-import { workspaceIdentity } from './workspace-identity.ts';
+import { arenaOrigin, isWorkspaceOrigin, workspaceIdentity } from './workspace-identity.ts';
 import { document as promotionMessage } from '@market-reps/execution';
 import { openSolArena } from './sol-arena.ts';
 import type { PromotionTerms } from './sol-arena.ts';
@@ -58,14 +58,9 @@ type StoredThesis = NonNullable<ReturnType<ReturnType<typeof openTheses>['get']>
 type ForwardSettings = Pick<PaperCampaignLock, 'durationSeconds' | 'variants' | 'execution' | 'includeCoinGecko'>;
 const root = '/api/theses';
 const commitment = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
-const arenaOrigin = new URL(process.env.V0CAP_ARENA_ORIGIN || 'https://v0cap.trade').origin;
 
 function evidenceOrigin(origin: string | undefined) {
-  if (!origin) return arenaOrigin;
-  const url = URL.parse(origin);
-  if (url?.origin === origin && (origin === arenaOrigin || origin === 'https://www.v0cap.trade' ||
-      ((url.protocol === 'http:' || url.protocol === 'https:') && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) return origin;
-  return arenaOrigin;
+  return origin && isWorkspaceOrigin(origin) ? origin : arenaOrigin;
 }
 
 function skipLink(origin: string, id: string, market?: ArenaMarket) {

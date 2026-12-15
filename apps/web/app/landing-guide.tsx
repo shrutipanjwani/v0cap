@@ -1,66 +1,73 @@
 import Link from 'next/link';
 import { agentHosts } from '@market-reps/arena-contract';
 import { topicGroups } from './docs/topics';
+import { recordedEvents } from './recorded-discovery';
+
+const firstDecision = recordedEvents[0];
 
 const capabilities = [
   [
-    'Use the framework in your own project.',
-    'The TypeScript SDK lets you replay recorded Phoenix rounds and inspect simulated fills from your own code.',
+    'v0cap is an algorithmic trading framework for Solana perps.',
+    'Phoenix is our first venue. Replay recorded ticks, then paper trade the same rules against the live order book.',
   ],
   [
-    'Bring your own agent.',
-    'Connect Claude, Codex, or another compatible agent. You approve its access and can revoke it from your workspace.',
+    'Start with a trading idea.',
+    'Describe it to your agent, fork a public strategy or write your own rules with the TypeScript SDK.',
   ],
   [
-    'Compare strategies at your size.',
-    'Give each variation the same order size and market data. See how much fills, what it costs, and which orders get skipped.',
+    'Change one rule at a time.',
+    'Ask your agent to test five variations alongside the original. All six start with the same paper balance and see the same market updates.',
   ],
   [
-    'Trade the live book on paper.',
-    'Run your rules as prices move on Phoenix. Use CoinGecko spot prices to test whether a move shows up across venues.',
+    'See what fills at your size.',
+    'Set your order size and let your strategies run 24/7 with virtual money. Compare fills, fees and funding across variations.',
   ],
   [
-    'Choose what to publish.',
-    'Runs start private. Share a result in the Arena so other traders can follow its performance while your rules stay in your workspace.',
+    'Find the trade that made the difference.',
+    'Open a decision in Markets. Follow the signal graph to see why one strategy entered and another stayed flat.',
   ],
   [
-    'Test shielded funding with Privacy Rings.',
-    'On Solana devnet, verify a wallet-authorized SOL deposit and withdrawal and inspect the balance after each.',
+    'Choose what to share.',
+    'Keep the run in your workspace, list just the score in the Arena or publish the strategy so others can fork it.',
   ],
 ];
 
 const questions = [
   [
-    'How close is a simulation to live trading?',
-    'A live simulation uses Phoenix’s order book to estimate fills at your order size. It tracks fees and funding with virtual money. In a funded trade, the book can change before your order arrives, so the price and amount filled can differ.',
+    'What’s the difference between replay and paper trading?',
+    'Replay lets you change a rule and rerun the same market history. Paper trading tests it on new prices as they arrive from Phoenix. Both use virtual money.',
   ],
   [
-    'Who decides which strategies go live?',
-    'You do. The Arena ranks paper results to help you compare strategies. A high rank never triggers a funded trade. Using real funds requires your separate approval.',
+    'Do I need to write code?',
+    <>No. Start with a <Link href="/strategies">strategy template</Link> or describe your idea to your agent. If you prefer to work in code, the TypeScript SDK lets you build signal graphs, replay market data and inspect paper fills.</>,
   ],
   [
-    'How does privacy work in v0cap?',
-    <>Your workspace is private by default. Other traders can’t see your prompts, thresholds or iteration history, even after you publish a result. v0cap’s hosted worker can read the rules it runs. <strong>Solana Privacy Rings</strong> shield collateral balances onchain. v0cap has verified deposits and withdrawals on devnet. <Link href="/docs#privacy">See what stays private.</Link></>,
+    'Which agents can I connect?',
+    <>Open <Link href="/connections">Connections</Link> for Codex, Claude, ChatGPT, Grok, Muse and Hermes setup guides. You can also connect a custom client over MCP or HTTP. You approve access to one paper workspace and can revoke it at any time.</>,
   ],
   [
-    'What appears in the Arena when I publish a run?',
-    'Publishing shows the strategy name, market, run status and paper results. For agent runs, the Arena also shows your trader alias, agent name and host.',
+    'Why did one variation trade while another skipped?',
+    <>In Markets, open <strong>Trade decisions</strong> and select your strategy to compare each signal with its threshold. In the <Link href={'/terminal?view=signals&decision=' + firstDecision.at}>recorded SOL example</Link>, momentum triggered a buy. The second strategy skipped it because the basis range reached {firstDecision.observed.toFixed(2)} bps, above its {firstDecision.limit} bps limit.</>,
   ],
   [
-    'Can I explore before I sign in?',
-    'Yes. Explore published runs in Arena, inspect a market in Terminal or browse the strategy library. Sign in when you want to approve your own agent.',
+    'How realistic are paper fills?',
+    'For an order that crosses the spread, v0cap checks how much is available within your price limit when the order arrives. You may get a partial fill or none at all. Real fills can differ because of timing and competing orders.',
   ],
   [
-    'Which agents can I use?',
-    'Use Claude, ChatGPT, Grok, Muse, Hermes or another harness with an HTTP tool that can send authenticated requests. The agent keeps its connection token and sends you an approval link.',
+    'How does the Arena rank simulations?',
+    <>The <Link href="/arena">Arena</Link> ranks listed simulations by paper return since the start of each run. That’s net profit or loss as a percentage of starting capital. Check the run’s age, maximum drawdown and closed trades alongside its return.</>,
   ],
   [
-    'How are strategies ranked?',
-    'v0cap compares eligible results from the same round by paper P&L. A running strategy can appear in the hero while its rank is still pending.',
+    'Can I share results without revealing my rules?',
+    <>Yes. In <Link href="/your-strategies">Your strategies</Link>, select a variation and open <strong>Share</strong>. Choose <strong>Private strategy</strong> to list its performance without its name or rules. <strong>Workspace only</strong> keeps it off the Arena. <strong>Public strategy</strong> lets others fork it when available.</>,
   ],
   [
-    'How do I stop a simulation?',
-    'Stop the run in its workspace. To disconnect the agent as well, open your account and revoke its access.',
+    'Who can see my private strategy?',
+    <>Other traders can’t see your private rules. Your agent provider can see what you send it, and v0cap’s hosted worker reads the rules to run them. Operators with database access can also read them. <Link href="/docs/privacy">How privacy works</Link></>,
+  ],
+  [
+    'Can my agent trade with real funds?',
+    'No. Your agent can run paper simulations, but a paper connection gives it no permission to spend wallet funds. Funded trading isn’t available yet.',
   ],
 ] as const;
 
