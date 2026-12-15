@@ -216,6 +216,7 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
     const missingFunding = fundingGap();
     return {lastAt:state.lastAt,lastBookAt:state.lastBookAt,bookAvailable:state.lastBookAt!==null,gaps:state.gaps,missingFunding,
       variants:state.rows.map(r=>({reference:r.name,name:r.name,position:Number(r.position)/Number(scale),fills:r.fills,skips:r.skips,closed:r.closed,
+        positionValueUsd:r.position===0n?0:state.lastBookAt!==null && state.lastAt-state.lastBookAt<=1000?Number(r.position)/Number(scale)*state.mid:null,
         feesUsd:Number(r.fees)/1e6,fundingUsd:Number(r.funding)/1e6,closedNetUsd:net(r),curve:[...r.curve],lastDecision:r.lastDecision,
         windows:r.windows,tradedWindows:r.tradedWindows,drawdownUsd:r.drawdown,
         netUsd:missingFunding || (r.position!==0n && (state.lastBookAt===null || state.lastAt-state.lastBookAt>1000)) ? null :

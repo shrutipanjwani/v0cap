@@ -24,7 +24,11 @@ export type ArenaSolMarket = {
   context:{at:number;venues:{exchange:string;price:number|null;indexPrice?:number|null;fundingRate:number|null;openInterestUsd:number|null;basis:number|null;lastTradeAt:number}[]}|null;
   lastAttemptAt:number|null; contextAvailable:boolean; history:{at:number;mid:number}[];
 };
-export type ArenaSimulation = { equity?:{at:number;netUsd:number|null}[]; fills?:number; feesUsd?:number; position?:number; paperSizeUsd?:number; startedAt?:number; pair?:{experiment_id:string;hypothesis_title:string}; experiment?: ArenaExperiment; agent?: AgentCredit; observedAt?: number; id: string; label: string; market: string; mode: 'Replay' | 'Forward' | 'Continuous'; cohort: string;
+export type ArenaFillMark={at:number;sequence:number;kind:'Entry fill'|'Exit fill'|'Funding';netUsd:number|null;feeUsd?:number;turnoverUsd?:number;paymentUsd?:number};
+export type ArenaEventReceipt={at:number;sequence:number;label:string;market:string;events:ArenaFillMark[];
+  decision?:{action:string;observedBps?:number;limitBps:number;slot?:number;snapshotAgeMs?:number|null;fresh?:boolean}};
+export type ArenaSimulation = { startingCapitalUsd?:number;tradeCashUsd?:number;positionValueUsd?:number|null;markedNetUsd?:number|null;markAt?:number;endedAt?:number;fundingUsd?:number;
+  drawdownPct?:number|null;sharpe?:number|null;events?:ArenaFillMark[]; equityHistory?:{at:number;netUsd:number|null}[]; equity?:{at:number;netUsd:number|null}[]; fills?:number; feesUsd?:number; position?:number; paperSizeUsd?:number; startedAt?:number; pair?:{experiment_id:string;hypothesis_title:string}; experiment?: ArenaExperiment; agent?: AgentCredit; observedAt?: number; id: string; label: string; market: string; mode: 'Replay' | 'Forward' | 'Continuous'; cohort: string;
   status: string; curve: number[]; pnl: number | null; trades: number; drawdown: number | null; funding: boolean; eligible: boolean };
 export type MarketBar = { time: number; close: number };
 export type BookLevel = [price: number, quantity: number];

@@ -45,7 +45,7 @@ export function directionalArtifacts(db: DatabaseSync) {
     const {symbol, baseLotsDecimals, tickSize, takerFee} = marketRules!;
     return document({schema:'v0cap-directional-strategy-v1', runtimeSha256,
       graph:engine.continuousLock({...source, variants:[variant]}).signalGraph,
-      execution:{market,capBps,holdMs,latencyMs,notionalUsd,bookMaxAgeMs,symbol,baseLotsDecimals,tickSize,takerFee}});
+      execution:{...(variant.draft.direction && {direction:variant.draft.direction}),market,capBps,holdMs,latencyMs,notionalUsd,bookMaxAgeMs,symbol,baseLotsDecimals,tickSize,takerFee}});
   }
   function freeze(source: Source): DirectionalArtifacts {
     const insert = db.prepare('INSERT OR IGNORE INTO directional_artifacts(digest,content) VALUES(?,?)');

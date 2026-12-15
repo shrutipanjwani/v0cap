@@ -8,7 +8,10 @@ import { capturePerpContext } from './perp-context.ts';
 import { capturePhoenixBasis } from './phoenix-basis.ts';
 import type { MarketFeed } from './continuous-paper.ts';
 
-export const perpContextIntervalMs = 15 * 60_000;
+const pollSeconds=Number(process.env.V0CAP_PERP_CONTEXT_POLL_SECONDS ?? 900);
+if(!Number.isSafeInteger(pollSeconds) || pollSeconds<30 || pollSeconds>3600)
+  throw Error('V0CAP_PERP_CONTEXT_POLL_SECONDS must be between 30 and 3600.');
+export const perpContextIntervalMs=pollSeconds*1000;
 
 export function phoenixContinuousFeed(reserveCredit: () => boolean): MarketFeed {
   const contextDue = new Map<string, number>();

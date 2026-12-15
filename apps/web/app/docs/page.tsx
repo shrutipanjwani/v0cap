@@ -108,7 +108,7 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
           </section>
           <section id="visibility">
             <h2>Publishing results</h2>
-            <p>Open a variant in your private Arena and select Share variant. Share results publishes its paper performance and trader credit. Share as a template makes the SOL breakout rule and its dispersion limit available for editable replay.</p>
+            <p>Open a variant in your private Arena and select Share variant. Share results publishes paper performance and trader credit. Share trade receipts lets visitors inspect individual fills, fees and funding in Terminal. Share as a template makes the SOL breakout rule and its dispersion limit available for editable replay.</p>
             <p>Sharing both makes that variant’s decisions visible in public discovery. Each setting can be turned off independently. Other variants in the run keep their own sharing settings.</p>
           </section>
           <section id="privacy">

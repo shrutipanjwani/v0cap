@@ -18,7 +18,7 @@
 .arena-feed-state {font-size:11px;color:#b2b2b7;white-space:nowrap}
 .arena-feed-state:before,.rank-status:before,.race-focus i {content:'';display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:#85858b}
 .arena-feed-state[data-ready=true]:before,.rank-status[data-live=true]:before {background:#77c593}
-.race-totals {display:grid;grid-template-columns:repeat(4,1fr);margin:30px 0}
+.race-totals {display:grid;grid-template-columns:repeat(5,1fr);margin:30px 0}
 .race-totals div {display:flex;flex-direction:column-reverse;gap:6px;padding-left:20px;border-left:1px solid var(--line)}
 .race-totals div:first-child {padding-left:0;border:0}
 .race-totals dt {font-size:12px;color:#aaaab0}.race-totals dd {margin:0;font-size:clamp(27px,3vw,37px);line-height:1;font-weight:550;letter-spacing:-.055em}
@@ -104,3 +104,36 @@
 .race-end {stroke-linecap:round;stroke-width:4}
 .race-line {stroke-linejoin:round;stroke-linecap:round}
 .race-gap-key {font-size:10px}
+.race-totals dd {color:var(--ink);opacity:1}
+.race-focus .race-result {flex:0 1 auto}
+.race-edge {display:inline-block;border:1px solid #535358;border-radius:var(--radius-inset);padding:3px 7px}
+.race-edge[data-positive=true] {background:#21342b;color:#9fe7b8;border-color:#395e49}
+.race-group {display:block;margin-top:4px;padding:2px 5px;color:#c6c6ce;background:#2a2a2d;border:1px solid #48484b;border-radius:var(--radius-control);font:inherit;font-size:11px;cursor:pointer}
+@media(max-width:500px){.race-rank th:nth-child(7),.race-rank td:nth-child(7){display:table-cell}}
+
+@media(max-width:900px){
+  .race-focus:has(.race-result) {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px 16px}
+  .race-focus:has(.race-result)>i {display:none}
+  .race-focus:has(.race-result)>span:first-of-type {grid-column:1;grid-row:1}
+  .race-focus:has(.race-result)>a {grid-column:2;grid-row:1;justify-self:end}
+  .race-focus .race-result {align-self:start}
+  .race-focus .race-result:last-of-type {text-align:right}
+  .race-focus .race-result small {max-width:32ch}
+}
+.race-totals {grid-template-columns:repeat(4,1fr)}
+.score-focus {margin-top:8px}.score-focus>span:not(:first-child){flex:0 1 auto}
+.equity-caption {display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:#bbbcc4;min-height:22px}
+.equity-caption b {color:var(--ink)}.equity-caption a {text-decoration:underline}
+.race-rank .equity-table :is(th,td) {display:table-cell;padding:10px 12px}
+.race-rank .equity-table th:first-child {min-width:170px}
+.race-rank summary,.score-empty {padding:12px 16px;font-size:12px;color:#babbc1}.race-rank summary {cursor:pointer;border-top:1px solid #39393b}
+@media(max-width:760px){
+.race-totals {grid-template-columns:1fr 1fr}
+.race-rank .equity-table :is(th,td):nth-child(2),.race-rank .equity-table :is(th,td):nth-child(4) {display:none}
+.race-rank .equity-table :is(th,td){padding:8px 6px}.race-rank .equity-table th:first-child{min-width:125px}
+.score-focus {flex-wrap:wrap}.score-focus>span:first-child{min-width:45%}
+}
+.run-equity {padding:16px}.run-equity small,.run-equity p,.equity-ledger dt {color:var(--muted);font-size:12px}
+.run-equity-head {display:flex;justify-content:space-between;gap:12px;align-items:center;margin:20px 0}
+.run-equity-head small,.run-equity details a {display:block}.run-equity details a {padding:5px 0}
+.equity-ledger {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}.equity-ledger dd{margin:4px 0;font-variant-numeric:tabular-nums}.run-equity summary{cursor:pointer}

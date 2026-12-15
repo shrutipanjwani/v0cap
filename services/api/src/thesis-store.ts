@@ -47,6 +47,8 @@ export function openTheses(directory: string) {
     db.exec('ALTER TABLE pairings ADD COLUMN experiment TEXT');
   }
   db.exec('CREATE TABLE IF NOT EXISTS published_runs(thesis TEXT NOT NULL, run TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY(thesis,run)) STRICT');
+  if(!db.prepare('PRAGMA table_info(published_runs)').all().some(c=>c.name==='receipts'))
+    db.exec('ALTER TABLE published_runs ADD COLUMN receipts INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE TABLE IF NOT EXISTS strategy_templates(thesis TEXT NOT NULL, variant TEXT NOT NULL, owner TEXT NOT NULL, run TEXT NOT NULL, reference TEXT NOT NULL, label TEXT NOT NULL, bps REAL NOT NULL, PRIMARY KEY(thesis,variant)) STRICT');
   const read = db.prepare('SELECT revision, payload FROM theses WHERE id = ?');
   const insert = db.prepare('INSERT INTO theses VALUES (?, 0, ?) ON CONFLICT(id) DO NOTHING');
@@ -287,10 +289,13 @@ export function openTheses(directory: string) {
         .run(thesis,template.id,owner,template.run,template.reference,template.label,template.limitBps);
       else db.prepare('DELETE FROM strategy_templates WHERE thesis=? AND variant=? AND owner=?').run(thesis,template.id,owner);
     },
-    publications: () => db.prepare(`SELECT p.thesis,p.run,t.revision FROM published_runs p JOIN theses t ON t.id=p.thesis
-      WHERE p.owner=json_extract(t.payload,'$.walletOwner') ORDER BY p.thesis,p.run`).all() as {thesis:string;run:string;revision:number}[],
+    publications: () => db.prepare(`SELECT p.thesis,p.run,t.revision,p.receipts FROM published_runs p JOIN theses t ON t.id=p.thesis
+      WHERE p.owner=json_extract(t.payload,'$.walletOwner') ORDER BY p.thesis,p.run`).all() as {thesis:string;run:string;revision:number;receipts:number}[],
+    setReceiptSharing(thesis:string,run:string,owner:string,share:boolean){
+      return db.prepare('UPDATE published_runs SET receipts=? WHERE thesis=? AND run=? AND owner=?').run(Number(share),thesis,run,owner).changes===1;
+    },
     setPublication(thesis:string, run:string, owner:string, published:boolean) {
-      if (published) db.prepare('INSERT INTO published_runs VALUES(?,?,?) ON CONFLICT(thesis,run) DO UPDATE SET owner=excluded.owner').run(thesis,run,owner);
+      if (published) db.prepare('INSERT INTO published_runs(thesis,run,owner) VALUES(?,?,?) ON CONFLICT(thesis,run) DO UPDATE SET owner=excluded.owner').run(thesis,run,owner);
       else db.prepare('DELETE FROM published_runs WHERE thesis=? AND run=? AND owner=?').run(thesis,run,owner);
     },
     walletTheses: (wallet: string) => db.prepare("SELECT id,json_extract(payload,'$.connection.name') AS agentName,json_extract(payload,'$.connection.host') AS host,json_extract(payload,'$.agent.expiresAt') AS grantExpires,json_extract(payload,'$.thesis.title') AS title,json_extract(payload,'$.thesis.market') AS market FROM theses WHERE json_extract(payload,'$.walletOwner')=? ORDER BY rowid DESC").all(wallet),

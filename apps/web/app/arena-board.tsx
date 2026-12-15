@@ -6,6 +6,7 @@ import { useState } from 'react';
 import ExperimentComparison from './experiment-comparison';
 import { SharedDecision } from './discovery';
 import PairWindows from './pair-windows';
+import RunEquityDetail from './run-equity-detail';
 import PerformancePlot, { traceColors } from './performance-plot';
 import SimulationDirectory from './simulation-directory';
 import { activeRun, paperUsd } from './simulation-landscape';
@@ -45,7 +46,7 @@ export default function ArenaBoard({ simulation, initial, decision }: Props) {
               <span>{run.market}</span><span>{run.mode} paper</span>
               {run.agent && <span>{run.agent.trader} · {run.agent.name}</span>}
             </header>
-            <div className="arena-stage">
+            {run.mode!=='Replay' && (run.markedNetUsd!==undefined || run.equity?.length) ? <RunEquityDetail key={run.id} run={run} rows={rows}/> : <div className="arena-stage">
               <div className="arena-chart">
                 <div className="run-preview-head"><div>
                   <span>Realized paper P&amp;L</span>
@@ -63,7 +64,7 @@ export default function ArenaBoard({ simulation, initial, decision }: Props) {
                   <span>{row.trades} closed {row.trades === 1 ? 'trade' : 'trades'} · {row.pnl === null ? 'Unscored' : paperUsd.format(row.pnl)}</span>
                 </Link>)}
               </aside>
-            </div>
+            </div>}
           </section>
           {status === 'unavailable' && <p role="status">Public feed disconnected. Showing the last received results.</p>}
           <ExperimentComparison selected={simulation} rows={rows.flatMap(row => row.experiment

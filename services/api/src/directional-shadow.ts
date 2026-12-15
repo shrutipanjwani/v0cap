@@ -101,7 +101,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   const decisions: { at: number; windowAt: number; reference: string; momentumBps?: number; bidDepthSharePct?: number; dispersionBps?: number; alignment?: WindowAlignment; action: string }[] = [];
   const signals: ({ at: number; slot: number } & ReturnType<typeof graph.evaluate>)[] = [];
   const intents: (DirectionalIntent & { reference: string })[] = [];
-  const accounts: (Extract<DirectionalEvent, { kind: 'account' }> & { reference: string; at: number; leg: DirectionalLeg;
+  const accounts: (Extract<DirectionalEvent, { kind: 'account' }> & { reference: string; at: number; leg: DirectionalLeg; side?:'buy'|'sell';
     positionBaseLots: string; quoteLots: string; feeQuoteLots: string; reason?: string; slot?: number; bookAgeMs?: number })[] = [];
   const funding: { reference: string; effectiveAt: number; receivedAt: number; rateQuoteLotsPerBaseLot: string;
     positionBaseLots: string; paymentQuoteLots: string }[] = [];
@@ -126,13 +126,13 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     return frame?.book && at - frame.at <= execution.bookMaxAgeMs ? frame : undefined;
   }
 
-  function price({ leg, decisionAt, reduceBaseLots }: DirectionalProposal) {
+  function price({ leg, side, decisionAt, reduceBaseLots }: DirectionalProposal) {
     const frame = freshBook(decisionAt);
     const mid = frame?.book && midpoint(frame.book);
     if (!mid) return;
     const quantity = reduceBaseLots ?? usdToQuoteLots(execution.notionalUsd) * scale / mid;
     if (quantity <= 0n) return;
-    return { requestedBaseLots: String(quantity), limitPriceQuoteLotsPerUnit: String(cappedPrice(mid, execution.capBps, tick, leg === 'entry' ? 'buy' : 'sell')) };
+    return { requestedBaseLots: String(quantity), limitPriceQuoteLotsPerUnit: String(cappedPrice(mid, execution.capBps, tick, side ?? (leg === 'entry' ? 'buy' : 'sell'))) };
   }
 
   function match(intent: DirectionalIntent, at = intent.arrivalAt): ShadowFill {
@@ -140,7 +140,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     if (at - intent.arrivalAt > 1000) return { filled:0n, turnover:0n, fee:0n, reason:'arrival-expired' };
     const book = frame?.book;
     if (!book || !intent.terms) return { filled: 0n, turnover: 0n, fee: 0n, reason: !intent.terms ? 'no-price-at-decision' : 'no-fresh-book-at-arrival' };
-    const side = intent.leg === 'entry' ? 'buy' : 'sell';
+    const side = intent.side ?? (intent.leg === 'entry' ? 'buy' : 'sell');
     const levels = side === 'buy' ? book.asks : book.bids;
     const depth = visibleDepth(levels, BigInt(intent.terms.limitPriceQuoteLotsPerUnit), tick, side, rules);
     const result = fillDisplayedDepth(depth, BigInt(intent.terms.requestedBaseLots), scale, feeRate);
@@ -150,7 +150,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
 
   if (saved && (!continuous || journalFor || saved.variants.length !== source.variants.length)) throw new Error('Invalid paper checkpoint scope.');
   const variants = source.variants.map((variant, index) => ({ reference: labVariantRef(variant.draft),
-    engine: startDirectionalLoop(lock.startedAt, { ...execution, entryCutoffAt: cutoffAt, bookWindow:minuteWindow, deferredSettlement:minuteWindow }, price, journalFor?.(labVariantRef(variant.draft)), saved?.variants[index]) }));
+    engine: startDirectionalLoop(lock.startedAt, { ...execution, direction:variant.draft.direction, entryCutoffAt: cutoffAt, bookWindow:minuteWindow, deferredSettlement:minuteWindow }, price, journalFor?.(labVariantRef(variant.draft)), saved?.variants[index]) }));
 
   function dispatch(variant: typeof variants[number], event: DirectionalEvent, at: number) {
     const packet = variant.engine.next(event, at);
@@ -169,13 +169,13 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
       const value = fill.filled * limit;
       if (fill.filled < 0n || fill.turnover < 0n || fill.fee < 0n ||
           (fill.filled === 0n ? fill.turnover !== 0n || fill.fee !== 0n : fill.turnover === 0n) ||
-          (intent.leg === 'entry' ? fill.turnover * scale > value : fill.turnover * scale < value))
+          ((intent.side ?? (intent.leg==='entry'?'buy':'sell'))==='buy' ? fill.turnover * scale > value : fill.turnover * scale < value))
         throw Error('Recorded settlement disagrees with the directional order.');
     }
     const event = { kind: 'account' as const, orderId: intent.orderId, filledBaseLots: String(fill.filled) };
     const account = dispatch(variant, event, at);
     if (account.kind !== 'account') throw new Error('Directional fill did not reach the paper account.');
-    accounts.push({ reference: variant.reference, at, ...event, leg: intent.leg,
+    accounts.push({ reference: variant.reference, at, ...event, leg: intent.leg, ...(intent.side && {side:intent.side}),
       positionBaseLots: String(account.after), quoteLots: String(fill.turnover), feeQuoteLots: String(fill.fee),
       reason: fill.reason, slot: fill.slot, bookAgeMs: fill.bookAgeMs });
   }

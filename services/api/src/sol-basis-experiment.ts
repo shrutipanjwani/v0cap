@@ -23,3 +23,14 @@ export function relativeBasisVariants(): Thesis['variants'] {
     },
   }));
 }
+
+export const twoSidedBasisPreset='sol-two-sided-basis-v1';
+export function twoSidedBasisVariants():Thesis['variants'] {
+  const spread={metric:'spread_bps',operator:'lte',threshold:3} as const;
+  return [
+    {name:'Bid support · Long control',draft:{kind:'imbalance',variantId:'long-control',threshold:51,conditions:[spread]}},
+    {name:'Bid support · Long ≤ 10 bps',draft:{kind:'imbalance',variantId:'long-gate',threshold:51,conditions:[spread,{metric:'cross_venue_basis_range_bps',operator:'lte',threshold:10}]}},
+    {name:'Ask pressure · Short control',draft:{kind:'imbalance',variantId:'short-control',direction:'short',threshold:76.2,conditions:[spread]}},
+    {name:'Premium fade · Short ≥ 16 bps',draft:{kind:'imbalance',variantId:'short-fade',direction:'short',threshold:76.2,conditions:[spread,{metric:'relative_perp_premium_bps',operator:'lte',threshold:-16}]}},
+  ];
+}

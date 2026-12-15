@@ -34,7 +34,7 @@ export const labSignals = {
 
 export type LabKind = keyof typeof labSignals;
 export const starterLabKinds = ['momentum', 'rebound', 'breakout', 'imbalance', 'flow'] as const satisfies readonly LabKind[];
-export type LabDraft = { kind: LabKind; threshold: number; lookbackMs?: 900000; variantId?: string; conditions?: LabCondition[] };
+export type LabDraft = { direction?:'short'; kind: LabKind; threshold: number; lookbackMs?: 900000; variantId?: string; conditions?: LabCondition[] };
 export type LabDecision = { kind: LabKind; variantId?: string; result: 'closed' | 'flat' | 'unscored'; reason: string; netPnlUsd: number | null; feesUsd: number; entry: StrategyFill | null; exit: StrategyFill | null; remainingExposureSol?: number;
   conditionEvidence?: { observedAt: number; conditions: (LabCondition & { observed: number; passed: boolean })[] } };
 export type LabReport = {
@@ -197,7 +197,8 @@ export type PrivateRounds = {
   campaignReview?: PaperCampaignReview;
 };
 
-export function labRulePayload({ kind, threshold, lookbackMs, conditions }: LabDraft, market: ArenaMarket = 'SOL-PERP') {
+export function labRulePayload({ kind, threshold, lookbackMs, conditions, direction }: LabDraft, market: ArenaMarket = 'SOL-PERP') {
+  if(direction==='short')return {protocol:'phoenix-short-entry-rule-v1',market,kind,threshold,direction,conditions:conditions??[]} as const;
   if (lookbackMs) return { protocol: 'phoenix-minute-breakout-v1', market, kind, threshold, lookbackMs, conditions: conditions ?? [] } as const;
   if (market !== 'SOL-PERP') return { protocol: 'phoenix-perp-entry-rule-v1', market, kind, threshold,
     ...(conditions?.length && { catalog: labMetricCatalogVersion, conditions }) } as const;
@@ -344,7 +345,7 @@ function describeBaseRule(draft: LabDraft) {
     case 'momentum': return `Enter when the midpoint gains ${draft.threshold} bps in 4s.`;
     case 'rebound': return `Enter after a ${draft.threshold} bps pullback over 4s followed by a 0.5 bps rebound in 1s.`;
     case 'breakout': return draft.lookbackMs ? 'Enter above the high of the previous 15 complete minutes.' : `Enter ${draft.threshold} bps above the previous 8s midpoint high.`;
-    case 'imbalance': return `Enter when bids exceed ${draft.threshold}% of visible top-five depth and the spread is at most 8 bps.`;
+    case 'imbalance': return draft.direction==='short' ? `Sell short when asks reach ${draft.threshold}% of visible top-five depth and the spread is at most 8 bps.` : `Enter when bids reach ${draft.threshold}% of visible top-five depth and the spread is at most 8 bps.`;
     case 'flow': return `Enter when buys reach ${draft.threshold}% of Phoenix taker flow, with at least $1,000 filled over 20s.`;
     case 'momentum-flow': return `Enter when the midpoint gains 2 bps in 4s and buys reach ${draft.threshold}% of Phoenix taker flow, with at least $1,000 filled over 20s.`;
   }

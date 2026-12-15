@@ -147,7 +147,7 @@ export function btcAccount(plan:BtcExperiment,rules:RunnerMarket,startedAt:numbe
     return {lastAt,lastBookAt,bookAvailable:mid!==null,gaps,missingFunding,firstSlot,completed,readings:[...readings].sort((a,b)=>a.at-b.at),variants:rows.map(r=>({
       name:r.name,reference:r.reference,samples:r.samples,position:Number(r.position)/scale,fills:r.fills,filledLots:String(r.filledLots),closed:r.closed,skips:0,
       lastDecision:r.lastDecision,shortfallUsd:r.shortfallUsd,closedNetUsd:Number(r.closedNet+r.funding)/1e6,
-      netUsd:missingFunding?null:marked(r),
+      netUsd:missingFunding?null:marked(r),positionValueUsd:r.position===0n?0:marked(r)===null?null:Number(r.position)/scale*mid!,
       fundingUsd:Number(r.funding)/1e6,feesUsd:Number(r.fees)/1e6,curve:[...r.curve]}))};
   }
   return {apply,ingest,summary,isComplete:()=>completed,checkpoint:()=>null};

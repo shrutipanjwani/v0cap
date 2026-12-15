@@ -1,4 +1,4 @@
-import {solBasisPreset,solBasisVariants,solBasisHoldMs,relativeBasisPreset,relativeBasisVariants} from './sol-basis-experiment.ts';
+import {solBasisPreset,solBasisVariants,solBasisHoldMs,relativeBasisPreset,relativeBasisVariants,twoSidedBasisPreset,twoSidedBasisVariants} from './sol-basis-experiment.ts';
 import {solMarketDisplay} from './sol-market-display.ts';
 import {parseBtcExperiment,type BtcExperiment} from '@market-reps/arena-contract';
 import { replayCatalogRule } from './catalog-replays.ts';
@@ -391,16 +391,16 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   app.get<{Params:Params}>(publicationPath,async(request,reply) => {
     const access = authorize(request,reply,true);
     if (!access) return;
-    const published = new Set(store.publications().filter(row => row.thesis === request.params.id).map(row => row.run));
+    const published = new Map(store.publications().filter(row => row.thesis === request.params.id).map(row => [row.run,row]));
     const shared = new Set(store.sharedTemplates().filter(t => t.thesis === request.params.id).map(t => t.id));
     const templates = new Map(continuous.replayTemplates(request.params.id).map(t => [t.id,t]));
     return reply.header('Cache-Control','private, no-store').send(ownerRuns(request.params.id).map(({id,label,market,status,mode}) => {
       const template = templates.get(id);
-      return {id,label,market,status,mode,published:published.has(id),
+      return {id,label,market,status,mode,published:published.has(id),receiptsShared:!!published.get(id)?.receipts,
         ...(template && {templateShared:shared.has(id),limitBps:template.limitBps})};
     }));
   });
-  app.put<{Params:Params & {run:string};Body:{published?:boolean; templateShared?:boolean}}>(publicationPath+'/:run',async(request,reply) => {
+  app.put<{Params:Params & {run:string};Body:{published?:boolean; templateShared?:boolean;receiptsShared?:boolean}}>(publicationPath+'/:run',async(request,reply) => {
     if (!identity.originOf(request)) return reply.code(403).send({error:'Use the workspace to publish.'});
     const access = authorize(request,reply,true);
     if (!access) return;
@@ -408,7 +408,10 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (!user || (access.record.walletOwner && !user.keys.includes(access.record.walletOwner)))
       return reply.code(403).send({error:'Sign in with the owning account to publish a run.'});
     const {id, run} = request.params;
-    const {published,templateShared} = request.body ?? {};
+    const {published,templateShared,receiptsShared} = request.body ?? {};
+    if(typeof receiptsShared==='boolean' && published===undefined && templateShared===undefined){
+      return store.setReceiptSharing(id,run,access.record.walletOwner??user.owner,receiptsShared)?{id:run,receiptsShared}:reply.code(409).send({error:'Share results first.'});
+    }
     if (!((typeof published === 'boolean' && templateShared === undefined) || (typeof templateShared === 'boolean' && published === undefined)))
       return reply.code(400).send({error:'Choose one sharing setting.'});
     const template = templateShared !== undefined && continuous.replayTemplates(id).find(t => t.id === run);
@@ -425,7 +428,11 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     store.setPublication(id,run,access.record.walletOwner,published!);
     return {id:run,published};
   });
-  const snapshot = publicSimulationSnapshot(store,(id,phase) => runResults(id,phase,true));
+  const publishedSnapshot = publicSimulationSnapshot(store,(id,phase) => runResults(id,phase,true));
+  const snapshot=()=>{
+    const receipts=new Set(store.publications().filter(p=>p.receipts).map(p=>p.run));
+    return publishedSnapshot().map(row=>receipts.has(row.id)?row:{...row,events:undefined});
+  };
   app.get('/api/arena/templates', async (_request,reply) => reply.header('Cache-Control','no-store').send(
     store.sharedTemplates().map(({id,label,limitBps}) => ({id,label,limitBps,market:'SOL-PERP'}))));
   app.get<{Querystring:{simulation?:string;sequence?:string}}>('/api/arena/decisions', async (request,reply) => {
@@ -434,6 +441,17 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (sequence !== undefined && (!simulation || !Number.isSafeInteger(Number(sequence)+1) || Number(sequence)<1))
       return reply.code(400).send({error:'Invalid decision window.'});
     return sharedDecisions(store,continuous,simulation,sequence === undefined ? undefined : Number(sequence));
+  });
+  app.get<{Params:{id:string;sequence:string}}>('/api/arena/simulations/:id/events/:sequence',async(request,reply)=>{
+    reply.header('Cache-Control','no-store');
+    const {id}=request.params,seq=Number(request.params.sequence);
+    if(!Number.isSafeInteger(seq)||seq<1)return reply.code(400).send({error:'Invalid event.'});
+    const share=store.publications().find(p=>p.run===id);
+    const template=store.sharedTemplates().find(t=>t.id===id);
+    const result=share && (share.receipts || template) && continuous.publicEvent(share.thesis,id,seq,template);
+    if(result && !share?.receipts){result.events=[];if(!result.decision)return reply.code(404).send({error:'Public event unavailable.'});}
+    const visible=result && snapshot().find(r=>r.id===id);
+    return visible ? {...result,label:visible.label} : reply.code(404).send({error:'Public event unavailable.'});
   });
   registerPublicSimulationFeed(app, snapshot);
   app.get('/api/arena/simulations', async (_request,reply) => reply.header('Cache-Control','no-store').send(snapshot()));
@@ -505,14 +523,15 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const active = continuous.activeStandard(thesis.id);
     if (active) return {run:continuous.latest(thesis.id,active)};
     const relative=request.body?.preset===relativeBasisPreset;
-    const basis=relative || request.body?.preset===solBasisPreset;
+    const twoSided=request.body?.preset===twoSidedBasisPreset;
+    const basis=twoSided || relative || request.body?.preset===solBasisPreset;
     if(basis && (market!=='SOL-PERP'||thesis.variants.length))return reply.code(409).send({error:'Start this experiment in an empty SOL-PERP workspace.'});
     const pair=request.body?.preset===breakoutPairPreset;
     const showcase=pair || request.body?.preset==='sol-cohort-v1';
     if(request.body?.preset!==undefined && !basis && !showcase) return reply.code(400).send({error:'Unknown experiment preset.'});
     if(showcase && (market!=='SOL-PERP' || (!pair && thesis.notionalUsd!==200000) || thesis.variants.length)) return reply.code(409).send({error:pair?'Start the pair in an empty SOL-PERP workspace.':'Start the showcase in an empty SOL-PERP workspace with $200,000 paper size.'});
     if (!basis && !showcase && !thesis.variants.length) return reply.code(400).send({error:'Add at least one strategy rule first.'});
-    const variants = freezeVariants(relative?relativeBasisVariants():basis?solBasisVariants():thesis.variants,market);
+    const variants = freezeVariants(twoSided?twoSidedBasisVariants():relative?relativeBasisVariants():basis?solBasisVariants():thesis.variants,market);
     const blocked = showcase ? null : await recordingBlocker(market,variants);
     if (blocked) return reply.code(409).send({error:blocked});
     const marketRules = await fetchPhoenixMarketRules(marketBase(market)).catch(()=>undefined);

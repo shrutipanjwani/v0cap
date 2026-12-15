@@ -14,7 +14,7 @@ function baseGates(draft: LabDraft) {
       gate({ id: 'pullback-bps', op: 'change-bps', value: 'mid-1s', reference: 'mid-5s' }, '4s pullback', 'bps', -draft.threshold, 'lte'),
       gate({ id: 'rebound-bps', op: 'change-bps', value: 'mid-now', reference: 'mid-1s' }, '1s rebound', 'bps', 0.5)];
     case 'imbalance': return [
-      gate({ id: bidDepthNodeId, op: 'bid-depth-share-pct', levels: 5 }, 'Bid share of top-five depth', '%', draft.threshold),
+      gate({ id: bidDepthNodeId, op: 'bid-depth-share-pct', levels: 5 }, 'Bid share of top-five depth', '%', draft.direction==='short'?Number((100-draft.threshold).toFixed(8)):draft.threshold, draft.direction==='short'?'lte':'gte'),
       gate({ id: 'spread-from-bid', op: 'spread-from-bid-bps' }, 'Spread from best bid', 'bps', 8, 'lte')];
     case 'flow': case 'momentum-flow': return [
       ...(draft.kind === 'momentum-flow' ? [momentum(2)] : []),

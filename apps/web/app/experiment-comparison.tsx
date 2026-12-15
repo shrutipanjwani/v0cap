@@ -13,18 +13,18 @@ export default function ExperimentComparison({rows, selected}: {rows:Row[]; sele
   const comparison = [control,...rows.filter(r=>r.experiment.controlId===control.id)];
   const num = (r:Row) => r.experiment.netUsd;
   const score = (r:Row) => r.experiment.markedAt === control.experiment.markedAt ? num(r) : null;
-  const ordered = comparison.sort((a,b)=>(score(b)??-Infinity)-(score(a)??-Infinity));
-  return <section className="experiment-comparison" aria-label="Compare with a control">
-    <header><div><h3>Compare with a control</h3><p>{money.format(control.experiment.allocation)} paper size per strategy · Net P&amp;L includes open positions, fees and settled funding.</p></div>
+  const ordered = [control,...comparison.filter(r=>r!==control).sort((a,b)=>(score(b)??-Infinity)-(score(a)??-Infinity))];
+  return <section className="experiment-comparison" aria-label="P&L vs original">
+    <header><div><h3>P&L vs original</h3><p>{money.format(control.experiment.allocation)} paper size per strategy · Net P&amp;L includes open positions, fees and settled funding.</p></div>
     <label>Control<select value={control.id} onChange={e=>setChoice(e.target.value)}>
       {controls.map(r=><option key={r.id} value={r.id}>{r.label}</option>)}</select></label></header>
-    <div className="board-scroll"><table><thead><tr>{['Current rank','Strategy','Net P&L','Return','Against control'].map(s=><th key={s}>{s}</th>)}</tr></thead>
+    <div className="board-scroll"><table><thead><tr>{['Strategy','Net P&L','Return','P&L vs original'].map(s=><th key={s}>{s}</th>)}</tr></thead>
     <tbody>{ordered.map(r=>{
       const value=score(r), base=score(control);
-      return <tr key={r.id}><td>{value===null?'Pending':ordered.findIndex(x=>score(x)===value)+1}</td>
-      <th scope="row">{r.label}<small>{r.id===control.id?'Control':'Variant'}</small></th><td>{value===null?'Pending':money.format(value)}</td>
+      return <tr key={r.id}>
+      <th scope="row">{r.label}<small>{r.id===control.id?'Original':'Variant'}</small></th><td>{value===null?'Pending':money.format(value)}</td>
       <td>{value===null?'Pending':(100*value/r.experiment.allocation).toFixed(3)+'%'}</td>
-      <td>{r.id===control.id?'Control':value===null || base===null?'Pending':money.format(value-base)}</td></tr>;
+      <td>{r.id===control.id?'Original':value===null || base===null?'Pending':money.format(value-base)}</td></tr>;
     })}</tbody></table></div>
   </section>;
 }

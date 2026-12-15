@@ -4,7 +4,7 @@ import { createOrderJournal } from './order-journal.ts';
 import type { OrderJournal, OrderJournalEvent } from './order-journal.ts';
 
 export type DirectionalLeg = 'entry' | 'exit';
-export type DirectionalProposal = { leg: DirectionalLeg; decisionAt: number; arrivalAt: number; reduceBaseLots?: bigint };
+export type DirectionalProposal = { side?:'buy'|'sell'; leg: DirectionalLeg; decisionAt: number; arrivalAt: number; reduceBaseLots?: bigint };
 export type DirectionalTerms = { requestedBaseLots: string; limitPriceQuoteLotsPerUnit: string };
 export type DirectionalIntent = Omit<DirectionalProposal, 'reduceBaseLots'> & { orderId: number; terms?: DirectionalTerms };
 
@@ -21,7 +21,7 @@ type DirectionalCheckpoint = {
   position: bigint;
 };
 
-export function startDirectionalLoop(startedAt: number, policy: { holdMs: number; latencyMs: number; entryCutoffAt?: number; deferredSettlement?: boolean; bookWindow?: boolean },
+export function startDirectionalLoop(startedAt: number, policy: { direction?:'short'; holdMs: number; latencyMs: number; entryCutoffAt?: number; deferredSettlement?: boolean; bookWindow?: boolean },
   price: (proposal: DirectionalProposal) => DirectionalTerms | undefined, externalJournal?: OrderJournal, saved?: DirectionalCheckpoint) {
   if (saved && externalJournal) throw new Error('Paper checkpoints require an isolated journal.');
   const journal = externalJournal ?? createOrderJournal(saved?.position);
@@ -34,11 +34,11 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
   const inventory: DirectionalCheckpoint['inventory'] = saved?.inventory ?? [];
   function recordIntent(intent: DirectionalIntent) {
     if (intent.terms) journal.append([{ kind: 'intent', eventId: intent.orderId + ':intent', orderId: String(intent.orderId),
-      receivedAt: intent.decisionAt, side: intent.leg === 'entry' ? 'buy' : 'sell', ...intent.terms }]);
+      receivedAt: intent.decisionAt, side: intent.side ?? (intent.leg === 'entry' ? 'buy' : 'sell'), ...intent.terms }]);
   }
   if (pending) recordIntent(pending);
   function canRetryExit(at: number) {
-    return journal.position > 0n && !pending && exitDueAt === Infinity && at - lastExitAttemptAt >= 1000;
+    return journal.position !== 0n && !pending && exitDueAt === Infinity && at - lastExitAttemptAt >= 1000;
   }
 
   const loop = createOrderedLoop<DirectionalEvent, Transition>(startedAt, ({ event, sequence, receivedAt: at }) => {
@@ -47,8 +47,9 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
     function submit(leg: DirectionalLeg): Transition {
       if (leg === 'exit') lastExitAttemptAt = at;
       const proposal: DirectionalProposal = { leg, decisionAt: at, arrivalAt: at + policy.latencyMs,
-        ...(leg === 'exit' && { reduceBaseLots: position }) };
-      pending = { leg, decisionAt: at, arrivalAt: proposal.arrivalAt, orderId: sequence, terms: price(proposal) };
+        ...(policy.direction==='short' && {side:leg==='entry'?'sell' as const:'buy' as const}),
+        ...(leg === 'exit' && { reduceBaseLots: position<0n?-position:position }) };
+      pending = { leg, ...(proposal.side && {side:proposal.side}), decisionAt: at, arrivalAt: proposal.arrivalAt, orderId: sequence, terms: price(proposal) };
       recordIntent(pending);
       return { kind: 'intent', intent: pending };
     }
@@ -82,7 +83,7 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
         if (!awaitingAccount || !pending || pending.orderId !== event.orderId || (policy.deferredSettlement ? at < pending.arrivalAt : at !== pending.arrivalAt) ||
             !/^\d{1,25}$/.test(event.filledBaseLots)) throw new Error('Paper account event does not match the directional order.');
         const filled = BigInt(event.filledBaseLots);
-        if (filled > BigInt(pending.terms?.requestedBaseLots ?? '0') || (pending.leg === 'exit' && filled > position)) {
+        if (filled > BigInt(pending.terms?.requestedBaseLots ?? '0') || (pending.leg === 'exit' && filled > (position<0n?-position:position))) {
           throw new Error('Paper account fill exceeded the directional order or position.');
         }
         if (!policy.bookWindow && filled > 0n && fundingTimes.has(at)) throw new Error('A simulated fill and a Phoenix funding event share a timestamp. Settlement ordering is ambiguous.');
@@ -101,7 +102,7 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
           if (intent.leg === 'entry') exitDueAt = at + policy.holdMs;
           inventory.push({ at, position: after });
         }
-        if (policy.deferredSettlement && !policy.bookWindow && intent.leg === 'exit' && after > 0n) exitDueAt = at + policy.holdMs;
+        if (policy.deferredSettlement && !policy.bookWindow && intent.leg === 'exit' && after !== 0n) exitDueAt = at + policy.holdMs;
         pending = undefined;
         awaitingAccount = false;
         return { kind: 'account', intent, before: position, after };
