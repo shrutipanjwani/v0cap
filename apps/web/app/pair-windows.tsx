@@ -1,4 +1,5 @@
 'use client';
+import CoinGeckoSource from './coingecko-source';
 import { useEffect, useState } from 'react';
 import { requestArena } from './arena-api';
 
@@ -37,7 +38,7 @@ export default function PairWindows({ id, title, decision }: { id: string; title
   return <section id="decision-windows" className="experiment-comparison" aria-label="Published decision windows">
     <h3>{title}</h3>
     {windows.length ? <div className="board-scroll"><table>
-      <thead><tr>{['Decision (UTC)', 'Control', 'Challenger', 'Phoenix slot', 'Best bid / ask', 'CoinGecko age'].map(label=><th key={label}>{label}</th>)}</tr></thead>
+      <thead><tr>{['Decision (UTC)', 'Control', 'Challenger', 'Phoenix slot', 'Best bid / ask'].map(label=><th key={label}>{label}</th>)}<th><CoinGeckoSource /> age</th></tr></thead>
       <tbody>{windows.map(w=><tr key={w.window_at}>
         <th scope="row"><time dateTime={new Date(w.decision_at).toISOString()}>{new Date(w.decision_at).toISOString().slice(11,19)}</time>{w.divergence_at!==null && <small>Diverged</small>}</th>
         <td>{w.control}</td><td>{w.challenger}</td><td>{w.phoenix_l2.slot}</td>

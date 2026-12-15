@@ -1,3 +1,4 @@
+import CoinGeckoSource from '../coingecko-source';
 import BookLevels from './book-levels';
 import Link from 'next/link';
 import type {ArenaEventReceipt} from '@market-reps/arena-contract';
@@ -15,6 +16,6 @@ export default async function EventReceipt({id,sequence}:{id:string;sequence:str
   return <><Link href={'/arena?simulation='+encodeURIComponent(id)}>Back to simulation</Link>{receipt?<section className="race-card run-equity">
     <h1>{receipt.label}</h1><p>{receipt.market} · {clock(receipt.at)} · Packet {sequence}</p>
     {receipt.events.map((e,i)=><p key={i}><strong>{e.kind}</strong> · {e.turnoverUsd!=null?usd.format(e.turnoverUsd)+' filled · '+usd.format(e.feeUsd??0)+' fees':money(e.paymentUsd??0)}</p>)}
-    {receipt.decision && <><h2>{receipt.decision.action}</h2><p>{receipt.decision.observedBps!=null?receipt.decision.observedBps.toFixed(2)+' bps observed · ':''}{receipt.decision.limitBps} bps allowed</p><p>{receipt.decision.slot?'Phoenix slot '+receipt.decision.slot:''}{receipt.decision.snapshotAgeMs!=null?' · CoinGecko snapshot '+Math.round(receipt.decision.snapshotAgeMs/1000)+'s old':''}</p></>}
+    {receipt.decision && <><h2>{receipt.decision.action}</h2><p>{receipt.decision.observedBps!=null?receipt.decision.observedBps.toFixed(2)+' bps observed · ':''}{receipt.decision.limitBps} bps allowed</p><p>{receipt.decision.slot?'Phoenix slot '+receipt.decision.slot:''}{receipt.decision.snapshotAgeMs!=null?<> · <CoinGeckoSource /> snapshot {Math.round(receipt.decision.snapshotAgeMs/1000)}s old</>:null}</p></>}
     {receipt.book && <div className="signals"><h2>Packet book · slot {receipt.book.slot}</h2><BookLevels book={receipt.book}/></div>}</section>:<p>Public event unavailable.</p>}</>;
 }

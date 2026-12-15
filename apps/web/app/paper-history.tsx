@@ -1,5 +1,6 @@
 'use client';
 
+import CoinGeckoSource from './coingecko-source';
 import { useEffect, useState } from 'react';
 import { requestArena } from './arena-api';
 import type { PaperVariant } from './continuous-paper';
@@ -39,7 +40,7 @@ function LedgerEvent({ entry, labels, runId }: { entry: Entry; labels: Map<strin
   return <article className="paper-event">
     <header><a href={eventUrl(runId, sequence)} title="Link to this ledger event"><time dateTime={new Date(at).toISOString()}>{new Date(at).toLocaleTimeString()}</time></a>
       {diverged && <strong>Decisions diverged</strong>}
-      {window && <span>Phoenix slot {window.slot} · {window.snapshot_age_ms === null ? 'No CoinGecko snapshot' : 'CoinGecko snapshot ' + Math.floor(window.snapshot_age_ms / 1000) + 's old'}</span>}
+      {window && <span>Phoenix slot {window.slot} · {window.snapshot_age_ms === null ? 'No CoinGecko snapshot' : <> <CoinGeckoSource /> snapshot {Math.floor(window.snapshot_age_ms / 1000)}s old</>}</span>}
     </header>
     {changes.decisions.map(d => {
       const intent = changes.intents.find(i => i.reference === d.reference);

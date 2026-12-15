@@ -1,3 +1,4 @@
+import CoinGeckoSource from './coingecko-source';
 import Link from 'next/link';
 import PairedDecision from './paired-decision';
 import { recorded, comparisonPath, recordedPath, recordedEvents, currency, clock } from './recorded-discovery';
@@ -28,7 +29,7 @@ export default function RecordedComparison({decision}:{decision?:string}) {
     </div>
     {divergence && <article className="recorded-decision"><small>{clock(divergence.at)} · Phoenix slot {pair.book?.slot.toLocaleString('en-US')}</small>
       <h2>Momentum entered. Basis filter skipped.</h2>
-      <p>CoinGecko basis range was <strong>{divergence.observed.toFixed(2)} bps</strong>. The challenger allowed {divergence.limit} bps.</p>
+      <p><CoinGeckoSource /> basis range was <strong>{divergence.observed.toFixed(2)} bps</strong>. The challenger allowed {divergence.limit} bps.</p>
       <p>{divergence.net===null ? 'The entry was filled. Its exit was unscored.' : 'The control closed at '+currency(divergence.net)+' after fees. The challenger stayed flat.'}</p></article>}
     <details className="recorded-evidence" open={divergence?undefined:true} key={index}><summary>Signals, fills and order book</summary>
     <PairedDecision key={pair.windowStartAt} pair={pair} instrument={recorded.instrument} notionalUsd={recorded.notionalUsd} context={recorded.context}/></details></>

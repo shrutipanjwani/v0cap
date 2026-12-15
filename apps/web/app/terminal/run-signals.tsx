@@ -1,4 +1,5 @@
 'use client';
+import CoinGeckoSource from '../coingecko-source';
 import { useRouter } from 'next/navigation';
 import { DecisionNav, DecisionSource, workspaceToken, utc as stamp } from './decision-nav';
 import { useEffect, useState } from 'react';
@@ -208,6 +209,7 @@ export default function RunSignals({
               {!!p.decisions.length && (
                 <details className="di-detail" open={!result.graph}>
                   <summary>Strategy actions · {p.decisions.length}</summary>
+                  {p.decisions.some(d => d.dispersionBps != null) && <small>Price dispersion from <CoinGeckoSource /></small>}
                   {p.decisions.length ? (
                     p.decisions.map((d, i) => (
                       <div className="dash-row" key={i}>

@@ -1,4 +1,5 @@
 'use client';
+import CoinGeckoSource from './coingecko-source';
 import {useEffect,useState} from 'react';
 import type {ArenaSolMarket} from '@market-reps/arena-contract';
 import {requestArena} from './arena-api';
@@ -33,7 +34,7 @@ export default function ArenaSolMarket(){
     <div className="sol-market-data">
       <div><small>Phoenix SOL-PERP</small><strong>{book?usd.format(book.mid):'Awaiting quote'}</strong>
         <small>{failed?'Feed disconnected':book?'Midpoint · '+age(book.at,now):'Awaiting Phoenix book'}</small></div>
-      <div><small>CoinGecko perp median</small><strong>{median===null?'Unavailable':usd.format(median)}</strong>
+      <div><small><CoinGeckoSource /> perp median</small><strong>{median===null?'Unavailable':usd.format(median)}</strong>
         <small>{median!==null?prices.length+' venues · oldest trade '+age(Math.min(...fresh.map(v=>v.lastTradeAt)),now):'Awaiting fresh venue prices'}</small></div>
       <div title="Median venue perp premium minus the Phoenix mark-to-index premium"><small>Phoenix relative premium</small>
         <strong>{discount==null?'Unavailable':Math.abs(discount).toFixed(1)+' bps'}</strong>

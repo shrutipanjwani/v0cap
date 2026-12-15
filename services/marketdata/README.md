@@ -1,10 +1,10 @@
-# Phoenix Terminal stream v1
+# Phoenix market stream v1
 
 The public read-only endpoint is `GET /api/terminal/markets/:market/stream` using server-sent events.
 The TypeScript contract is in [terminal-stream.ts](../../packages/arena-contract/terminal-stream.ts).
 The API uses the active paper worker's accepted book when available.
 For an idle market it shares a viewer subscription until the last reader disconnects.
-Opening Terminal never creates an account, paper run or trade.
+Opening Markets never creates an account, paper run or trade.
 
 ## Reading from any language
 
@@ -29,11 +29,12 @@ Opening Terminal never creates an account, paper run or trade.
 
 ## Go parity check
 
-From the repository root with the local preview running, check a short capture with the following commands.
+Start the [local API](../../README.md#3-start-the-app) and install Go 1.22 or later.
+From the repository root, check a short capture of the public SOL-PERP book.
 
 ```sh
-rtk proxy go build -C services/marketdata -o /tmp/v0cap-checkstream ./cmd/checkstream
-rtk proxy curl -NsS http://127.0.0.1:4187/api/terminal/markets/SOL-PERP/stream | rtk proxy /tmp/v0cap-checkstream -books 20
+go build -C services/marketdata -o /tmp/v0cap-checkstream ./cmd/checkstream
+curl -NsS http://127.0.0.1:8080/api/terminal/markets/SOL-PERP/stream | /tmp/v0cap-checkstream -books 20
 ```
 
 The command exits after 20 books, so curl can report a closed downstream pipe.

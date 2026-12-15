@@ -1,4 +1,5 @@
 'use client';
+import CoinGeckoSource from '../coingecko-source';
 import { useEffect, useState } from 'react';
 import { time, usd } from './market-picker';
 import { terminalProtocol, type TerminalFrame, type TerminalSnapshot } from '@market-reps/arena-contract';
@@ -125,8 +126,7 @@ export function VenueContext({ sample }: { sample: Sample }) {
     <section className="mk-context">
       <header>
         <strong>
-          <img src="/coingecko-mark.svg" alt="" width="16" height="16" />
-          CoinGecko
+          <CoinGeckoSource logo />
         </strong>
         {c && <span>Snapshot · {time(c.receivedAt)} UTC</span>}
       </header>

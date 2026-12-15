@@ -1,5 +1,6 @@
 'use client';
 
+import CoinGeckoSource from './coingecko-source';
 import { useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { describeLabRule, labMetrics, remainingLabExposure } from '@market-reps/arena-contract';
@@ -198,7 +199,7 @@ export default function PairedDecision({ pair, instrument, notionalUsd, context,
         return range && <p className="pair-note" key={side.variant.draft.variantId ?? side.variant.draft.kind}>{side.variant.name} · Prior 8s high {range.highUsd ?? 'unavailable'} USD · Current midpoint {range.midpointUsd ?? 'unavailable'} USD · Range ends before <Timestamp at={range.until} /></p>;
       })}
       {context?.status === 'available' && [...leftReadings, ...rightReadings].some(reading => reading.source.startsWith('CoinGecko')) &&
-        <p className="pair-note">CoinGecko snapshot <Timestamp at={context.receivedAt} /></p>}
+        <p className="pair-note"><CoinGeckoSource /> snapshot <Timestamp at={context.receivedAt} /></p>}
     </section>
     <SharedBook key={pair.windowStartAt + ':' + left.variant.name + ':' + right.variant.name} pair={pair} instrument={instrument} />
     {action && <footer className="pair-action">{action}</footer>}

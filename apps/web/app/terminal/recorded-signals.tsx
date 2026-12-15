@@ -1,4 +1,5 @@
 'use client';
+import CoinGeckoSource from '../coingecko-source';
 import { useRouter } from 'next/navigation';
 import type { PhoenixSignalGraph } from '@market-reps/execution/phoenix';
 import { labVariantRef, type TerminalSignalValues } from '@market-reps/arena-contract';
@@ -130,7 +131,7 @@ export default function RecordedSignals({
             <BookLevels book={pair.book} />
             {recorded.context?.status === 'available' && (
               <p>
-                CoinGecko snapshot · {new Date(recorded.context.receivedAt).toISOString().slice(11, 23)} UTC
+                <CoinGeckoSource /> snapshot · {new Date(recorded.context.receivedAt).toISOString().slice(11, 23)} UTC
               </p>
             )}
           </aside>

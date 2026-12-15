@@ -131,7 +131,7 @@ export function LandingFooter() {
               <span>perp order books, trades and funding</span>
             </p>
             <p>
-              <a className="footer-source" href="https://docs.coingecko.com/">
+              <a className="footer-source" href="https://www.coingecko.com/">
                 <img src="/coingecko-mark.svg" alt="" width="16" height="16" />CoinGecko
               </a>{' '}
               <span>price and cross-venue derivatives data</span>

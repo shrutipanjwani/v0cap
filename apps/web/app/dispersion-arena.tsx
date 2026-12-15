@@ -1,5 +1,6 @@
 'use client';
 
+import CoinGeckoSource from './coingecko-source';
 import { useState, type FormEvent } from 'react';
 import BtcComparison,{type BtcRow} from './btc-comparison';
 import { btcSettings, dispersionDemo } from '@market-reps/arena-contract';
@@ -92,6 +93,7 @@ export default function DispersionArena({workspace, run:runId, sequence, selecti
     <header className="exp-heading"><div><p>{run.market} · {replay ? 'Controlled replay' : 'Private paper'}</p><h1>Decision window</h1></div></header>
     {packet ? <section className="exp-proof"><h2>{new Date(packet.at).toISOString().slice(11,23)} UTC</h2>
       {packet.changes.windows?.[0] && <p>Phoenix slot {packet.changes.windows[0].slot}</p>}
+      {!replay && packet.changes.decisions.some(d => d.dispersionBps != null) && <p>Price dispersion from <CoinGeckoSource /></p>}
       <div className="exp-readings">{packet.changes.decisions.map(d => <div key={d.reference}><b>{labels[references.indexOf(d.reference)]}</b>
         <span>{d.action}</span>{typeof d.dispersionBps === 'number' && <small>{d.dispersionBps.toFixed(2)} bps observed</small>}</div>)}</div>
       {packet.changes.accounts.map((f,i) => <p key={i}>{labels[references.indexOf(f.reference)]} · {f.leg} · {f.filledBaseLots} lots filled · {usd(Number(f.feeQuoteLots)/1e6)} fee</p>)}

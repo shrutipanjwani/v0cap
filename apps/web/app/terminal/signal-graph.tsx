@@ -1,4 +1,5 @@
 'use client';
+import CoinGeckoSource from '../coingecko-source';
 import { useState } from 'react';
 import { labMetrics, type TerminalSignalValues } from '@market-reps/arena-contract';
 import type { PhoenixSignalGraph, SignalNode } from '@market-reps/execution/phoenix';
@@ -472,7 +473,7 @@ function DependencyMap({
       </div>
       <div className="sg-selection">
         <div>
-          <strong>{label(source)}</strong> <span>{sourceName}</span>
+          <strong>{label(source)}</strong> <span><CoinGeckoSource source={sourceName} /></span>
         </div>
         <div>
           {previous && <span>Previous {display(previous[source.id], unit(source))} → </span>}

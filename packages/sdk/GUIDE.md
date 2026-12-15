@@ -4,11 +4,16 @@ Use the Phoenix signal graph and paper execution engine with Bun 1.4.5 or Node.j
 
 ## Start in this checkout
 
-From the repository root, run the saved BTC maker round with Bun.
-The workspace scripts use the pinned Bun binary installed by the existing monorepo bootstrap (`npm ci` on a fresh checkout).
+Install dependencies with `npm ci` at the repository root.
+For an offline example, run `node examples/quickstart.mjs` to compare six SOL breakout rules on controlled inputs.
+
+To replay your own Phoenix maker round, first record 20 seconds of the public BTC book.
+The recording requires network access and a new output directory.
+The replay runs offline using the Bun binary installed by npm.
 
 ```sh
-bun run sdk:replay .market-reps/maker/shared-paper-btc
+npm run execution:paper -- shadow BTC 20 .market-reps/maker/sdk-btc
+npm run sdk:replay -- .market-reps/maker/sdk-btc
 ```
 
 Pass another completed recording to replay it.
@@ -20,13 +25,13 @@ The command prints a paper receipt after verifying the archived ledgers.
 From the repository root, build the installable package.
 
 ```sh
-bun run sdk:pack
+npm run sdk:pack
 ```
 
 From a separate Bun 1.4.5 project, install the tarball and pass an absolute recording path to the CLI.
 
 ```sh
-bun add /path/to/market-reps/.market-reps/sdk/v0cap-sdk-0.1.0.tgz
+bun add /path/to/v0cap/.market-reps/sdk/v0cap-sdk-0.1.0.tgz
 bun run --bun v0cap-replay /path/to/recorded-round
 ```
 
@@ -35,7 +40,7 @@ Consumers can also import the typed SDK directly as shown below.
 
 ## Check SDK code
 
-Run `bun run sdk:lint` from the repository root.
+Run `npm run sdk:lint` from the repository root.
 It applies Oxlint and the Landmines recommended rules to SDK and execution sources and the Phoenix maker routing rehearsal.
 The additional restrictions check prose comments and explicit package exports.
 Use the offline routing rehearsal below to verify order states and accounting.
@@ -127,7 +132,7 @@ The simulator owns its queue estimates, and the live pilot requires wallet appro
 From the repository root, run the rehearsal with a recorded SOL paper pilot directory.
 
 ```sh
-npm run maker:verify-routing -- .market-reps/maker/paper-pilot/forward-01
+npm run maker:verify-routing -- /path/to/sol-paper-pilot
 ```
 
 The command reproduces the recorded quote pair and checks the IDs, sides, prices and quantities encoded in the Phoenix order packets.
@@ -141,10 +146,10 @@ Use the executable revision recorded by the pilot.
 Set `round` to a completed pilot round directory, `public` to a new private working directory, and `wallet` to the parent pilot wallet directory (also the directory for round one).
 
 ```sh
-bun run maker:blind export "$round" "$public"
-bun run maker:blind seal "$public"
-bun run maker:blind reveal "$round" "$public"
-bun run maker:blind report "$wallet"
+npm run maker:blind -- export "$round" "$public"
+npm run maker:blind -- seal "$public"
+npm run maker:blind -- reveal "$round" "$public"
+npm run maker:blind -- report "$wallet"
 ```
 
 The export contains quote terms, public books and public fills.
@@ -188,8 +193,8 @@ Reopen the same database with the same terms and frames to resume.
 From the repository root, use a frozen directional round and a local database path:
 
 ```sh
-bun run paper:twap ROUND_DIRECTORY paper.sqlite result.json 5 2 momentum
-bun run paper:twap ROUND_DIRECTORY paper.sqlite result.json 5 Infinity momentum
+npm run paper:twap -- ROUND_DIRECTORY paper.sqlite result.json 5 2 momentum
+npm run paper:twap -- ROUND_DIRECTORY paper.sqlite result.json 5 Infinity momentum
 ```
 
 The first invocation commits up to two new TWAP children.
@@ -210,11 +215,11 @@ Both model 250 ms order latency and require a book received within one second.
 The report marks open positions and includes execution fees before funding.
 
 ```sh
-bun run paper:strategy grid
-bun run paper:strategy ema
-bun run paper:strategy rsi
-bun run paper:strategy grid demo grid.sqlite 220
-bun run paper:strategy grid demo grid.sqlite Infinity report
+npm run paper:strategy -- grid
+npm run paper:strategy -- ema
+npm run paper:strategy -- rsi
+npm run paper:strategy -- grid demo grid.sqlite 220
+npm run paper:strategy -- grid demo grid.sqlite Infinity report
 ```
 
 Replace the preset with a JSON file matching `RunnerSpec` to configure level count, spacing, size, inventory cap, bar interval or indicator parameters.

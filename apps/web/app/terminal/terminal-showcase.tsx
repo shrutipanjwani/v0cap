@@ -1,4 +1,5 @@
 'use client';
+import CoinGeckoSource from '../coingecko-source';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
@@ -35,7 +36,7 @@ function Decisions({ example: e }: { example: Example }) {
       <div className="preview-checks">
         {[e.momentum, e.basis].map((r) => (
           <div key={r.name}>
-            <div><small>{r.source}</small>{r.name}</div>
+            <div><small><CoinGeckoSource source={r.source} /></small>{r.name}</div>
             <div><small>Rule {limit(r)}</small>{observed(r)}</div>
             <strong data-tone={r.passed ? 1 : -1}>{r.passed ? 'Passed' : 'Blocked'}</strong>
           </div>
@@ -66,7 +67,7 @@ function DecisionGraph({ example: e }: { example: Example }) {
           <path d="M50 25H84 M50 75H84 M60 25C70 25 63 75 74 75" />
         </svg>
         <div><small>Phoenix</small><strong>{e.momentum.name}</strong>{observed(e.momentum)}</div>
-        <div><small>CoinGecko</small><strong>Basis range</strong>{observed(e.basis)}</div>
+        <div><small><CoinGeckoSource /></small><strong>Basis range</strong>{observed(e.basis)}</div>
         {[e.momentum, e.basis].map((r, i) => (
           <div key={r.name}>
             <small>{i === 0 ? 'Momentum' : 'Basis filter'}</small><strong>{limit(r)}</strong>
