@@ -57,15 +57,13 @@ export default function ContinuousPaper({
   const [loaded, setLoaded] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const [history,setHistory] = useState<{experiments:{id:string;startedAt:number;arenaPath:string;status:string}[];next:number|null}>();
-  const [cursor,setCursor] = useState<number>();
   const url = endpoint + '/continuous';
   useEffect(()=>{
-    const abort=new AbortController();
-    requestArena<NonNullable<typeof history>>(endpoint+'/experiments'+(cursor?'?before='+cursor:''),{signal:abort.signal,headers:{Authorization:'Bearer '+token}})
-      .then(result=>{if (!abort.signal.aborted) setHistory(result);}).catch(()=>{if (!abort.signal.aborted) setHistory(undefined);});
-    return ()=>abort.abort();
-  },[endpoint,token,run?.id,cursor]);
+    if (!run || token!=='wallet-session')return;
+    const query=new URLSearchParams(location.search);
+    if(query.has('skip')||query.has('ledgerRun')||query.has('decision')||query.has('manage')||query.has('round'))return;
+    location.replace('/arena?'+new URLSearchParams({workspace:workspaceId,run:run.id}));
+  },[run?.id,token,workspaceId]);
   const publications = useRunPublications(endpoint + '/publications', token, run?.id);
   const hasRun = !!run;
   useEffect(() => { if (hasRun) onPaperWorkspace(workspaceId); }, [hasRun, workspaceId, onPaperWorkspace]);
@@ -127,17 +125,14 @@ export default function ContinuousPaper({
       row.mode === 'Continuous' && row.label === v.name && row.market === run?.market);
     return [v.reference, matches.length === 1 ? matches[0] : undefined];
   }));
-  const experiment = run && Array.isArray(run.attribution);
-  const otherRuns = experiment ? publications.rows : publications.rows.filter(row => !Array.from(publicationRows.values()).some(v => v?.id === row.id));
+
+  const otherRuns = publications.rows.filter(row => !Array.from(publicationRows.values()).some(v => v?.id === row.id));
   const stopButton = running && <button className="paper-action" type="button" disabled={busy} onClick={() => void act(true)}>
     {busy ? 'Stopping…' : 'Stop paper run'}
   </button>;
   return (
     <section className="paper-session" aria-label="Continuous paper trading">
-      {!!history?.experiments.length && <details className="paper-other-runs"><summary>Private experiment history</summary>
-        {history.experiments.map(e=><p key={e.id}><a href={e.arenaPath}>SOL breakout · {new Date(e.startedAt).toLocaleString()} · {e.status} ↗</a></p>)}
-        {history.next && <button onClick={()=>setCursor(history.next!)}>Earlier experiments</button>}{cursor && <button onClick={()=>setCursor(undefined)}>Latest experiments</button>}</details>}
-      {experiment ? <a className="paper-action" href={'/arena?' + new URLSearchParams({workspace:workspaceId, run:run.id})}>Open experiment</a> : run && summary ? <WorkspaceComparison
+      {run && summary ? <WorkspaceComparison
         variants={summary.variants} market={run.market} status={run.status} lockedAt={run.lockedAt}
         lastBookAt={summary.lastBookAt} missingFunding={summary.missingFunding} fresh={fresh} stopButton={stopButton}
         publicationAction={v => { const row = publicationRows.get(v.reference); return row && publications.button(row); }}>
@@ -145,7 +140,7 @@ export default function ContinuousPaper({
             variants={summary.variants} running={running} />
         </WorkspaceComparison>
         : <h3>Continuous paper trading</h3>}
-      {running && !summary && !experiment && stopButton}
+      {running && !summary && stopButton}
       {!running && rules.length > 0 && <button className="paper-action" type="button" disabled={busy || !loaded} onClick={() => void act(false)}>
         {busy ? 'Starting…' : run ? 'Start new paper run' : 'Start continuous paper'}
       </button>}

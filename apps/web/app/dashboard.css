@@ -21,8 +21,8 @@
 .dash-nav a:hover,.dash-nav summary:hover,.rail-workspaces a:hover {background:#303032;color:#fff}
 .dash-nav a[aria-current] {background:#404042;color:white}
 .dashboard summary {cursor:pointer}
-.dash-sidebar summary,.connection-faq summary,.personal-workspaces>summary {list-style:none}
-.dash-sidebar summary::-webkit-details-marker,.connection-faq summary::-webkit-details-marker,.personal-workspaces>summary::-webkit-details-marker {display:none}
+.dash-sidebar summary,.connection-faq summary {list-style:none}
+.dash-sidebar summary::-webkit-details-marker,.connection-faq summary::-webkit-details-marker {display:none}
 .dash-nav details a {padding-left:23px;font-size:13px}
 .dash-nav details[open] summary svg {transform:rotate(180deg)}
 .dash-nav .rail-doc-shortcut,.rail-wallet-shortcut {display:none}
@@ -73,7 +73,6 @@
 .personal-run {border-top:1px solid var(--line);font-size:13px}.personal-run small {margin-top:3px}.personal-run time {color:#b6b6bd;font-size:12px}
 .run-state {display:inline-flex;align-items:center;gap:6px;text-transform:capitalize;font-size:12px}
 .run-state:before {content:'';width:6px;height:6px;background:#999;border-radius:50%}.run-state[data-running=true]:before {background:#80bd97}
-.personal-workspaces {margin-top:24px}.personal-workspaces>summary {font-size:13px;font-weight:520}.personal-workspaces>summary:after {content:'⌄';margin-left:8px}
 .connections-page {display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,24%);align-items:start;gap:36px 24px}
 .connection-setup>p {margin:8px 0 24px}
 .connection-grants {border:1px solid var(--line);border-radius:13px;padding:18px;min-width:0}

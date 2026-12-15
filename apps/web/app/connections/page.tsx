@@ -22,6 +22,6 @@ export default function Connections(){
     <aside className="connection-grants"><h2>Your connections</h2>
     {failed?<p>Account unavailable. <button onClick={refresh}>Retry</button></p>:!identity?<p>Loading connections…</p>:!identity.signedIn?<div className="dash-row"><p>Sign in to see your connected agents.</p><WalletAccess/></div>:agents.length?
     agents.map(w=><div key={w.id} className="dash-row"><div><strong>{w.agentName}</strong><small>{w.host} · {w.title}</small></div><span>{(w.grantExpires??0)>Date.now()?'Approved':'Inactive'}</span></div>):<p>No agents connected.</p>}</aside>
-    <section className="connection-faq"><h2>FAQs</h2>{faqs.map(([q,a])=><details key={q}><summary>{q}</summary><p>{a}</p></details>)}<Link className="dash-doc-link" href="/docs#access">Agent access documentation</Link></section>
+    <section className="connection-faq"><h2>FAQs</h2>{faqs.map(([q,a])=><details key={q}><summary>{q}</summary><p>{a}</p></details>)}<Link className="dash-doc-link" href="/docs/access">Agent access documentation</Link></section>
   </main>;
 }

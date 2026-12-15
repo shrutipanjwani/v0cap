@@ -106,15 +106,15 @@ export function LandingFooter() {
           <nav aria-label="Product documentation">
             <h2>Product</h2>
             {topicGroups.map(group => group.topics.map(([id, label]) => (
-              <Link key={id} href={'/docs#' + id}>{label}</Link>
+              <Link key={id} href={'/docs/' + id}>{label}</Link>
             )))}
           </nav>
           <nav aria-label="Agent connectors">
             <h2>Connectors</h2>
             {agentHosts.filter(host => host !== 'Other').map(host => (
-              <Link key={host} href={'/docs?agent=' + host + '#quickstart'}>v0cap for {host}</Link>
+              <Link key={host} href={'/docs/quickstart?agent=' + host}>v0cap for {host}</Link>
             ))}
-            <Link href="/docs#access">HTTP &amp; MCP</Link>
+            <Link href="/docs/access">HTTP &amp; MCP</Link>
           </nav>
           <div>
             <p>

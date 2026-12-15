@@ -1,3 +1,4 @@
+import { branchPlan } from './paper-workspace.ts';
 import {solBasisPreset,solBasisVariants,solBasisHoldMs,relativeBasisPreset,relativeBasisVariants,twoSidedBasisPreset,twoSidedBasisVariants} from './sol-basis-experiment.ts';
 import {solMarketDisplay} from './sol-market-display.ts';
 import {parseBtcExperiment,type BtcExperiment} from '@market-reps/arena-contract';
@@ -131,7 +132,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   const invitations = process.env.V0CAP_INVITED_OWNERS;
   if (invitations !== undefined) {
     const invited = new Set(invitations.split(',').map(key => key.trim()).filter(Boolean));
-    const restricted = new Set([root, '/api/agent-connections/:id/approve', '/api/paper/strategy-run',
+    const restricted = new Set([root, root+'/:id/continuous/:run/branch', '/api/agent-connections/:id/approve', '/api/paper/strategy-run',
       '/api/paper/compare-execution', '/api/lab/lock', '/api/lab/replay']);
     app.addHook('preHandler', async (request, reply) => {
       if (request.method !== 'POST' || !restricted.has(request.routeOptions.url ?? '')) return;
@@ -213,15 +214,19 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (!row) return reply.code(404).send({error:'Connection expired. Request a new approval link.'});
     return reply.header('Cache-Control','no-store').send({name:row.name,host:row.host,approved:!!row.thesis,experiment:row.experiment && (!row.thesis || identity.account(request)?.keys.includes(store.get(String(row.thesis))?.walletOwner ?? '')) ? JSON.parse(String(row.experiment)) : null});
   });
-  app.post<{Params:Params;Body:{market?:string;notionalUsd?:number;visibility?:string}}>('/api/agent-connections/:id/approve', async(request,reply)=>{
+  app.post<{Params:Params;Body:{market?:string;notionalUsd?:number;visibility?:string;existingId?:string}}>('/api/agent-connections/:id/approve', async(request,reply)=>{
     const user=identity.account(request);
     if (!user || !identity.originOf(request)) return reply.code(401).send({error:'Sign in on v0cap to approve your agent.'});
-    const {market,notionalUsd:size,visibility}=request.body ?? {};
+    const {market,notionalUsd:size,visibility,existingId}=request.body ?? {};
+    if(existingId!==undefined && (typeof existingId!=='string'||!existingId||visibility!=='private'))
+      return reply.code(400).send({error:'Choose a private workspace.'});
     if (!isArenaMarket(market) || typeof size!=='number' || !Number.isFinite(size) || size<0.01 || size>maxReplayNotionalUsd ||
       (visibility!=='public' && visibility!=='private')) return reply.code(400).send({error:'Choose a market, visibility and valid paper size.'});
     const pending = store.pairing(request.params.id);
     if (!pending) return reply.code(404).send({error:'Approval link expired.'});
     const plan: DispersionExperiment | BtcExperiment | null = pending.experiment ? JSON.parse(String(pending.experiment)) : null;
+    if(existingId!==undefined && (plan || pending.thesis && pending.thesis!==existingId))
+      return reply.code(409).send({error:'This request cannot attach to that workspace.'});
     if (plan && (plan.market !== market || plan.notionalUsd !== size)) return reply.code(409).send({error:'Paper scope differs from the proposed experiment.'});
     if (pending.thesis && !user.keys.includes(store.get(String(pending.thesis))?.walletOwner ?? ''))
       return reply.code(403).send({error:'This connection belongs to another account.'});
@@ -230,13 +235,14 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       if (!listing?.markets.some(m=>m.market===market && !m.paperBlocker)) return reply.code(409).send({error:'Market unavailable for paper simulation.'});
     }
     const previous = store.pairing(request.params.id)?.thesis;
-    const thesisId = previous ? String(previous) : store.approvePairing(request.params.id,user,market,size,'private');
+    const thesisId = previous ? String(previous) : store.approvePairing(request.params.id,user,market,size,'private',existingId);
     const ownsGrant = () => {
       const record = store.get(thesisId);
-      return !!record?.agent?.paper && record.agent.expiresAt > Date.now() && user.keys.includes(record.walletOwner ?? '');
+      return record?.connection?.id===request.params.id && !!record?.agent?.paper && record.agent.expiresAt > Date.now() && user.keys.includes(record.walletOwner ?? '');
     };
     if (!ownsGrant()) return reply.code(403).send({error:'Paper approval is unavailable.'});
-    return plan ? launchExperiment(thesisId,request.params.id,plan,ownsGrant) : {thesisId};
+    return plan ? launchExperiment(thesisId,request.params.id,plan,ownsGrant) :
+      {thesisId,...(existingId && {arenaPath:'/arena?workspace='+encodeURIComponent(thesisId)})};
   });
   app.get<{Params:Params}>('/api/agent-connections/:id/status',async(request,reply)=>{
     const token=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization ?? '')?.[1];
@@ -402,13 +408,71 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       const runs=continuous.runDirectory(workspace).map(r=>{
         const query=new URLSearchParams({workspace,run:r.id});
         const inspect='/terminal?view=signals&'+query;
-        return {...r,title,workspace,inspect,href:r.experiment?'/arena?'+query:inspect};
+        return {...r,title,workspace,inspect,href:'/arena?'+query};
       });
       const other=listArenaSimulations(store,[workspace],id=>[...solArena.results(id,'active'),...solArena.results(id,'finished')]);
       return [...runs,...other.map(r=>({id:r.id,market:r.market,status:r.status,startedAt:r.startedAt??0,title:r.label,workspace,href:manage}))];
     }).flat().sort((a,b)=>b.startedAt-a.startedAt);
     return rows;
   });
+  app.get<{Params:Params;Querystring:{run?:string;selection?:string}}>(root+'/:id/workspace',async(request,reply)=>{
+    const access=authorize(request,reply,true);
+    if(!access)return;
+    reply.header('Cache-Control','private, no-store');
+    const {id}=request.params;
+    const index=Number(request.query.selection??0);
+    if(!Number.isSafeInteger(index)||index<0)return reply.code(400).send({error:'Invalid strategy.'});
+    const run=continuous.workspace(id,request.query.run,index);
+    if(request.query.run!==undefined && !run)return reply.code(404).send({error:'Paper run not found.'});
+    if(run?.variants.length && !run.variants[index])return reply.code(400).send({error:'Unknown variant.'});
+    const {title,market}=access.record.thesis;
+    return {title,market,run,runs:continuous.runDirectory(id).map(({id,startedAt,status,names})=>({id,startedAt,status,count:names.length}))};
+  });
+  app.get<{Params:Params & {run:string}}>(root+'/:id/continuous/:run/runtime',async(request,reply)=>{
+    if(!authorize(request,reply,true))return;
+    const runtime=continuous.runtimeCode(request.params.id,request.params.run);
+    return runtime?reply.header('Cache-Control','private, no-store').send(runtime):
+      reply.code(404).send({error:'No verified executable is available for this run.'});
+  });
+  app.post<{Params:Params & {run:string};Body:{variantId:string;requestId:string;title?:string;values?:number[]}}>(
+    root+'/:id/continuous/:run/branch',async(request,reply)=>{
+      const access=authorize(request,reply,true);
+      if(!access)return;
+      const user=identity.account(request);
+      if(!user || !identity.originOf(request) || !user.keys.includes(access.record.walletOwner??''))
+        return reply.code(403).send({error:'Sign in as the workspace owner.'});
+      const {id,run}=request.params;
+      const {variantId,requestId,title,values}=request.body??{};
+      const fork=title!==undefined;
+      if(typeof requestId!=='string'||!/^[a-zA-Z0-9_-]{8,80}$/.test(requestId)||
+        (fork ? typeof title!=='string'||!title.trim()||title.length>120||values!==undefined : !Array.isArray(values)||!values.length))
+        return reply.code(400).send({error:'Name a private fork or choose one to five variations.'});
+      const base=continuous.forkableStrategies(id,run).get(variantId);
+      if(!base)return reply.code(404).send({error:'This version is unavailable for copying.'});
+      const key='branch:'+commitment({id,run,variantId,requestId,title,values});
+      const existing=()=>continuous.derivedRun(key);
+      const prior=existing();
+      if(prior)return {workspace:prior.thesis,run:prior.id};
+      const size=access.record.thesis.notionalUsd;
+      let plan;
+      try { plan=branchPlan(base,size,values??[]); }
+      catch(e){return reply.code(400).send({error:e instanceof Error?e.message:'Invalid values.'});}
+      const {market}=base;
+      const variants=freezeVariants(plan.variants,market);
+      const blocked=await recordingBlocker(market,variants);
+      if(blocked)return reply.code(409).send({error:blocked});
+      const marketRules=await fetchPhoenixMarketRules(marketBase(market)).catch(()=>undefined);
+      if(!marketRules)return reply.code(503).send({error:'Waiting for fresh Phoenix market rules.'});
+      if(!authorize(request,reply,true))return;
+      const duplicate=existing();
+      if(duplicate)return {workspace:duplicate.thesis,run:duplicate.id};
+      const settings=base.kind==='rule'?{execution:base.execution,runtimeSha256:base.runtimeSha256}:undefined;
+      // A fork starts private and inherits neither the source's grant nor any listing.
+      const workspace=fork?store.create(title!.trim(),size,plan.variants,market,'private',user.owner,settings).thesis.id:id;
+      const started=continuous.start(workspace,{...defaults,...settings?.execution,market,marketRules,notionalUsd:size,bookMaxAgeMs:1000},
+        variants,false,undefined,key,plan.btc,settings?.runtimeSha256);
+      return reply.code(201).send({workspace,run:started});
+    });
   app.get<{Params:Params & {run:string};Querystring:{sequence?:string;selection?:string}}>(root+'/:id/continuous/:run/inspect',async(request,reply)=>{
     if(!authorize(request,reply))return;
     reply.header('Cache-Control','private, no-store');

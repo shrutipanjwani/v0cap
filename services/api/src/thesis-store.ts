@@ -265,7 +265,7 @@ export function openTheses(directory: string) {
     connectionStatus(id:string, token:string) {
       return db.prepare('SELECT thesis FROM pairings WHERE id=? AND hash=? AND expires>?').get(id,digest(token),Date.now());
     },
-    approvePairing(id:string, account:{owner:string;keys:string[]}, market:ArenaMarket, size:number, visibility:'public'|'private') {
+    approvePairing(id:string, account:{owner:string;keys:string[]}, market:ArenaMarket, size:number, visibility:'public'|'private', existingId?:string) {
       db.exec('BEGIN IMMEDIATE');
       try {
         const row=db.prepare('SELECT * FROM pairings WHERE id=? AND expires>? AND thesis IS NULL').get(id,Date.now());
@@ -276,7 +276,11 @@ export function openTheses(directory: string) {
         const credit={id,name:String(row.name),host:String(row.host),trader};
         const experiment: DispersionExperiment | BtcExperiment | null = row.experiment ? JSON.parse(String(row.experiment)) : null;
         const variants = experiment?.market==='SOL-PERP' ? dispersionVariants(experiment.limitsBps).map(v => ({...v, agent:credit})) : [];
-        const {thesis}=this.create(experiment?.market==='BTC-PERP' ? btcSettings[experiment.preset].name : experiment ? 'SOL breakout · dispersion limits' : credit.name+' · '+market,size,variants,market,visibility,account.owner);
+        const existing=existingId ? get(existingId) : undefined;
+        if(existingId!==undefined && (!existing || experiment || !account.keys.includes(existing.walletOwner??'') ||
+          existing.thesis.market!==market || existing.thesis.notionalUsd!==size || (existing.agent?.expiresAt??0)>Date.now()))
+          throw Object.assign(Error('Choose an owned workspace with matching paper settings and no active grant.'),{statusCode:409});
+        const {thesis}=existing??this.create(experiment?.market==='BTC-PERP' ? btcSettings[experiment.preset].name : experiment ? 'SOL breakout · dispersion limits' : credit.name+' · '+market,size,variants,market,visibility,account.owner);
         const record=get(thesis.id)!;
         record.connection=credit;
         record.agent={hash:String(row.hash),expiresAt:Date.now()+7*86400000,paper:true};
@@ -316,7 +320,7 @@ export function openTheses(directory: string) {
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     },
-    walletTheses: (wallet: string) => db.prepare("SELECT id,json_extract(payload,'$.connection.name') AS agentName,json_extract(payload,'$.connection.host') AS host,json_extract(payload,'$.agent.expiresAt') AS grantExpires,json_extract(payload,'$.thesis.title') AS title,json_extract(payload,'$.thesis.market') AS market FROM theses WHERE json_extract(payload,'$.walletOwner')=? ORDER BY rowid DESC").all(wallet),
+    walletTheses: (wallet: string) => db.prepare("SELECT id,json_extract(payload,'$.connection.name') AS agentName,json_extract(payload,'$.connection.host') AS host,json_extract(payload,'$.agent.expiresAt') AS grantExpires,json_extract(payload,'$.thesis.notionalUsd') AS notionalUsd,json_extract(payload,'$.thesis.title') AS title,json_extract(payload,'$.thesis.market') AS market FROM theses WHERE json_extract(payload,'$.walletOwner')=? ORDER BY rowid DESC").all(wallet),
     create(title: string, notionalUsd: number, variants: Thesis['variants'] = [], market: ArenaMarket = 'SOL-PERP', visibility: 'private' | 'public' = 'private', walletOwner?: string, forkSettings?:ForkSettings) {
       const id = randomUUID();
       const token = credential();

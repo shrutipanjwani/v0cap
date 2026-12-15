@@ -37,11 +37,11 @@
 .race-scale span {position:absolute;right:10px;transform:translateY(-50%)}
 .race-stage {position:relative;min-width:0;flex:1}.race-stage svg {width:100%;height:100%;overflow:visible}
 .race-axis {display:flex;justify-content:space-between;margin-top:3px}
-.race-stage path {fill:none;vector-effect:non-scaling-stroke}
+.race-stage :is(.race-grid,.race-zero,.race-line,.race-target) {fill:none;vector-effect:non-scaling-stroke}
 .race-grid {stroke:#343438}.race-zero {stroke:#67676c;stroke-dasharray:3 4}
 .race-line {stroke:#797980;stroke-width:1.3;opacity:.6;transition:opacity .18s,stroke .18s}
-[data-focus=true]>.race-line {opacity:1;stroke:#c7c5e7;stroke-width:2.2}
-[data-focus=true][data-positive=true]>.race-line {stroke:#83d797}
+[data-focus=true]>.race-line {opacity:1;stroke:currentColor;stroke-width:1.8}
+.arena-spark {display:block;width:clamp(88px,9.5vw,134px);height:auto}
 .race-target {stroke:transparent;stroke-width:12;cursor:pointer}
 .race-empty {position:absolute;inset:40% 0 auto;text-align:center;font-size:13px;color:#bdbdc3}
 .race-focus {background:#29292c;border:1px solid #3b3b3f;padding:11px 14px;border-radius:var(--radius-inset);min-height:62px;font-size:12px}

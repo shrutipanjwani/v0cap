@@ -1,3 +1,4 @@
+import { positionHistory } from './paper-workspace.ts';
 import { marketUpdates, packetTrace, updatesFor } from './packet-trace.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { setImmediate as yieldToFeed } from 'node:timers/promises';
@@ -557,6 +558,22 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
       }catch(error){warn('Historical Arena marks unavailable: '+String(error));}
     }
   }
+  type Fill=Parameters<typeof positionHistory>[0][number];
+  const fillCache=new Map<string,Fill[]>();
+  const fillPacket=db.prepare('SELECT p.at,d.delta FROM decisions d JOIN packets p ON p.seq=d.seq WHERE d.run=? AND d.seq=?');
+  function workspaceFills(run:string,sequence:number){
+    const key=run+':'+sequence;
+    const previous=fillCache.get(key);
+    if(previous)return previous;
+    const row=fillPacket.get(run,sequence);
+    if(!row)return [];
+    const delta=JSON.parse(String(row.delta||archive.read('decision',run,sequence)));
+    const fills:Fill[]=delta.accounts.filter((f:Fill)=>BigInt(f.filledBaseLots)>0n)
+      .map((f:Fill)=>({...f,at:f.at??Number(row.at),sequence}));
+    if(fillCache.size>=1024)fillCache.delete(fillCache.keys().next().value!);
+    fillCache.set(key,fills);
+    return fills;
+  }
   return {
     lastContext:(market:ArenaMarket)=>contexts.get(market),
     btcReplay:btc.replay,
@@ -726,6 +743,83 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
       }
       return true;
     },
+    derivedRun(key:string){
+      return db.prepare('SELECT id,thesis FROM runs WHERE experiment_key=?').get(key);
+    },
+    runtimeCode(thesis:string,run:string){
+      const row=db.prepare('SELECT lock,digest FROM runs WHERE thesis=? AND id=?').get(thesis,run);
+      if(!row || hash(String(row.lock))!==row.digest)return;
+      const lock:Lock=JSON.parse(String(row.lock));
+      const source:Source=JSON.parse(lock.sourceJson);
+      const digest=lock.protocol==='btc-paper-v1'?source.btc?.runtimeSha256:'artifacts' in lock?lock.artifacts?.runtimeSha256:undefined;
+      if(!digest)return;
+      const code=db.prepare(lock.protocol==='btc-paper-v1'?'SELECT body AS code FROM btc_runtimes WHERE digest=?':
+        'SELECT content AS code FROM directional_artifacts WHERE digest=?').get(digest)?.code;
+      return typeof code==='string' && hash(code)===digest ? {code,digest}:undefined;
+    },
+    workspace(thesis:string,runId:string|undefined,selection:number) {
+      const row=runId===undefined?db.prepare('SELECT * FROM runs WHERE thesis=? ORDER BY rowid DESC LIMIT 1').get(thesis):
+        db.prepare('SELECT * FROM runs WHERE thesis=? AND id=?').get(thesis,runId);
+      if(!row)return null;
+      if(hash(String(row.lock))!==row.digest)throw Error('Frozen rules changed');
+      const lock:Lock=JSON.parse(String(row.lock)),source:Source=JSON.parse(lock.sourceJson);
+      const id=String(row.id),live=runs.get(id);
+      const saved=!live && row.summary?JSON.parse(String(row.summary)):undefined;
+      const summary=live?.account.summary()??saved;
+      const equity:EquityBook=live?.equity??saved?.performance??{};
+      const partial=live?.needsHistory??saved?.needsHistory;
+      const capital=source.startingCapitalUsd??source.execution!.notionalUsd;
+      const cohort=hash('paper-arena:'+String(row.digest)).slice(0,24);
+      const runtimeSha256=source.btc?.runtimeSha256??('artifacts' in lock?lock.artifacts?.runtimeSha256:undefined);
+      const digests=lock.protocol==='btc-paper-v1'?lock.digests:'artifacts' in lock?lock.artifacts?.strategyDigests:undefined;
+      const variants=summary?.variants.map((v:Reading & {reference:string;feesUsd:number;fundingUsd:number;closedNetUsd:number;
+        lastDecision:string;shortfallUsd?:number|null;positionValueUsd?:number|null},i:number)=>{
+        const record=equity[v.reference];
+        const stale=row.status==='running' && Date.now()-(summary.lastBookAt??0)>15000;
+        const marked=row.status!=='failed' && !summary.missingFunding && (!v.position || (summary.bookAvailable && !stale));
+        const net=marked?v.netUsd:null;
+        // Only draw a full settlement curve when every fill is indexed and
+        // the account reconciles. Entry fills do not realize a P&L change.
+        const settlements:{at:number;netUsd:number}[]=[];
+        if(!partial && record && record.events.length<256 && !summary.missingFunding &&
+            record.events.filter(e=>e.kind!=='Funding').length===v.fills && !source.btc && source.variants.length){
+          let realized=0,closed=0;
+          for(const event of record.events){
+            if(event.kind==='Funding')realized+=event.paymentUsd??0;
+            else if(event.kind==='Exit fill'){
+              const flat=workspaceFills(id,event.sequence).some(f=>f.reference===v.reference && f.positionBaseLots==='0');
+              if(!flat)continue;
+              if(event.netUsd===null){closed=-1;break;}
+              realized=event.netUsd;
+              closed++;
+            }else continue;
+            settlements.push({at:event.at,netUsd:realized});
+          }
+          if(closed!==v.closed||Math.abs(realized-v.closedNetUsd)>1e-6)settlements.length=0;
+          else settlements.unshift({at:source.lockedAt,netUsd:0});
+        }
+        return {settlements,id:hash(cohort+':'+i).slice(0,24),reference:v.reference,name:source.showcase===breakoutPairPreset?pairTitles[i]:v.name,
+          controlId:summary.variants.length>1?experimentReading(source,summary,v,i,cohort).controlId:null,
+          digest:digests?.[i],draft:source.variants[i]?.draft,netUsd:net,position:v.position,closed:v.closed,fills:v.fills,
+          mark:v.position && marked && v.positionValueUsd!=null?v.positionValueUsd/v.position:null,
+          closedNetUsd:summary.missingFunding?null:v.closedNetUsd,feesUsd:v.feesUsd,fundingUsd:v.fundingUsd,
+          shortfallUsd:v.shortfallUsd,lastDecision:v.lastDecision,drawdownPct:partial?null:record?.drawdownPct,
+          sharpe:record?hourlySharpe(record,v.closed):null};
+      })??[];
+      const selected=variants[selection];
+      const record=selected ? equity[String(selected.reference)] : undefined;
+      const events=record?.events??[];
+      // The performance index contains fill packet IDs. Avoid walking every market
+      // decision to reconstruct a handful of positions on every workspace refresh.
+      const sequences=[...new Set(events.filter(e=>e.kind!=='Funding').map(e=>e.sequence))].slice(-64);
+      const fills=sequences.flatMap(sequence=>workspaceFills(id,sequence).filter(f=>f.reference===selected.reference));
+      const positions=positionHistory(fills,source.execution!.marketRules!.baseLotsDecimals,selected?.position??0);
+      const history=(record?.minutes??[]).filter(p=>p.at<(record?.recent[0]?.at??Infinity)).concat(record?.recent??[]);
+      return {id,market:row.market,status:row.status,error:row.error,capital,startedAt:source.lockedAt,at:summary?.lastAt,
+        missingFunding:summary?.missingFunding,variants,history,events,positions,runtimeSha256,btc:source.btc,
+        execution:source.execution,graph:'signalGraph' in lock?lock.signalGraph:undefined,
+        firstDifference:selected?db.prepare('SELECT seq FROM first_divergences WHERE run=? AND reference=?').get(id,selected.reference)?.seq:undefined};
+    },
     runDirectory(thesis:string) {
       return db.prepare(`SELECT id,market,status,lock,json_extract(lock,'$.startedAt') AS startedAt,
         experiment_key IS NOT NULL AS experiment FROM runs WHERE thesis=? ORDER BY rowid DESC`).all(thesis)
@@ -781,9 +875,9 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
         next:db.prepare('SELECT min(seq) AS seq FROM (SELECT min(seq) AS seq FROM decisions WHERE run=? AND seq>? UNION ALL SELECT min(seq) FROM packet_updates WHERE run=? AND seq>?)').get(id,seq,id,seq)?.seq,
         values,funding:changes.funding,decisions:changes.decisions,intents:changes.intents,accounts:accounts.map(f=>({...f,arrivalBook:arrivalBooks.get((f.at-(f.bookAgeMs??0))+':'+f.slot)}))}};
     },
-    forkableStrategies(thesis:string) {
+    forkableStrategies(thesis:string, runId?:string) {
       const result = new Map<string,ArenaFork>();
-      for (const row of db.prepare('SELECT market,digest,lock FROM runs WHERE thesis=?').iterate(thesis)) {
+      for (const row of db.prepare('SELECT market,digest,lock FROM runs WHERE thesis=? AND (? IS NULL OR id=?)').iterate(thesis,runId??null,runId??null)) {
         const lock:Lock = JSON.parse(String(row.lock));
         const source:Source = JSON.parse(lock.sourceJson);
         const cohort = hash('paper-arena:'+row.digest).slice(0,24);
@@ -946,7 +1040,7 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
         lockedAt: source.lockedAt,
         notionalUsd: source.execution?.notionalUsd,
         ...(source.btc && lock.protocol==='btc-paper-v1' && {btc:source.btc,strategyDigests:lock.digests}),
-        ...(row.experiment_key && !source.btc && {attribution:attributed(String(row.id),source.variants.map(v=>labVariantRef(v.draft)),after)}),
+        ...(row.experiment_key && !source.btc && source.variants.some(v=>v.draft.lookbackMs) && {attribution:attributed(String(row.id),source.variants.map(v=>labVariantRef(v.draft)),after)}),
         firstDifferences:db.prepare('SELECT reference,seq AS sequence FROM first_divergences WHERE run=?').all(row.id),
         commitment: row.digest,
         ...(lock.protocol !== solCohortVersion && lock.artifacts && {strategyDigests:lock.artifacts.strategyDigests, strategies:source.variants.map((v,i)=>({name:v.name, draft:v.draft, digest:lock.artifacts!.strategyDigests[i]}))}),

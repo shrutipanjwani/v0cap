@@ -19,7 +19,7 @@ export type Identity = {
   handle: string | null;
   xEnabled: boolean;
   wallet: string | null;
-  workspaces: { agentName?: string; host?: string; grantExpires?: number; id: string; title: string; market: string }[];
+  workspaces: { agentName?: string; host?: string; grantExpires?: number; notionalUsd?: number; id: string; title: string; market: string }[];
 };
 const post = <T,>(path: string, body: unknown) =>
   requestArena<T>('/api/identity/' + path, {

@@ -26,7 +26,7 @@ function RouteChrome({path,links=false}:{path:string;links?:boolean}){
   const personal=path==='/terminal' && query.get('view')==='workspace' || path==='/arena' && query.has('workspace');
   const active=personal?'/your-strategies':path==='/strategies'?'/arena':path.startsWith('/connect/')?'/connections':path;
   if(links)return destinations.map(([href,name,d])=><Link key={href} href={href} title={name} aria-label={name} aria-current={active===href?'page':undefined}>{icon(d)}<span>{name}</span></Link>);
-  return path==='/balances'?'Wallet balances':path==='/docs'?'Documentation':destinations.find(d=>d[0]===active)?.[1]??'Workspace';
+  return path==='/balances'?'Wallet balances':destinations.find(d=>d[0]===active)?.[1]??'Workspace';
 }
 function Frame({path,children}:{path:string;children:ReactNode}) {
   const [identity,setIdentity]=useState<Identity>(),[funds,setFunds]=useState<Funds>();
@@ -90,11 +90,11 @@ function Frame({path,children}:{path:string;children:ReactNode}) {
             {icon('m11 7-5 5 5 5 M18 7l-5 5 5 5')}</button></div>
         <nav aria-label="Dashboard" className="dash-nav">
           <Suspense fallback={destinations.map(([href,name,d])=><Link key={href} href={href} title={name} aria-label={name}>{icon(d)}<span>{name}</span></Link>)}><RouteChrome path={path} links/></Suspense>
-          <details key={path==='/docs'?'docs':'more'} open={path==='/docs'||undefined}><summary>More{icon('m7 10 5 5 5-5')}</summary><Link href="/docs" aria-current={path==='/docs'?'page':undefined}>Documentation</Link></details>
-          <Link className="rail-doc-shortcut" href="/docs" aria-current={path==='/docs'?'page':undefined} title="Documentation" aria-label="Documentation">{icon(bookIcon)}</Link>
+          <details><summary>More{icon('m7 10 5 5 5-5')}</summary><Link href="/docs">Documentation</Link></details>
+          <Link className="rail-doc-shortcut" href="/docs" title="Documentation" aria-label="Documentation">{icon(bookIcon)}</Link>
         </nav>
         {!!identity?.workspaces.length && <details className="rail-workspaces" open><summary>Workspaces {icon('m7 10 5 5 5-5')}</summary>
-          {identity.workspaces.map(w=><Link key={w.id} href={'/terminal?'+new URLSearchParams({view:'workspace',accountThesis:w.id,market:w.market})} title={w.title}><span>{w.title}</span></Link>)}</details>}
+          {identity.workspaces.map(w=><Link key={w.id} href={'/arena?'+new URLSearchParams({workspace:w.id})} title={w.title}><span>{w.title}</span></Link>)}</details>}
         <div className="dash-account"><Link href="/strategies" className="dash-primary" title="Run a simulation" aria-label="Run a simulation">{icon('M6 12h12 M12 6v12')}<span>Run a simulation</span></Link>
           <div className="dash-profile">
             <span className="dash-avatar" aria-hidden="true">{name.replace('@','').slice(0,2).toUpperCase()}</span>
@@ -114,5 +114,5 @@ function Frame({path,children}:{path:string;children:ReactNode}) {
 }
 export default function Dashboard({children}:{children:ReactNode}) {
   const path=usePathname();
-  return path === '/' ? children : <Frame path={path}>{children}</Frame>;
+  return path === '/' || path === '/docs' || path.startsWith('/docs/') ? children : <Frame path={path}>{children}</Frame>;
 }

@@ -21,12 +21,6 @@ html:has(.internal-app) { background:#181819; color-scheme:dark; }
 .internal-app .product-dialog { background:var(--panel); color:var(--ink); border-color:var(--line); }
 .internal-app .product-dialog button:not(.dialog-close) { background:#333335; color:var(--ink); border-color:#49494c; }
 .internal-app .product-dialog textarea { background:var(--inset); color:var(--ink); border-color:var(--line); }
-.internal-app .docs-layout { max-width:1130px; padding-block:40px; }
-.internal-app .docs-layout h1 { font:540 clamp(26px,4vw,42px)/1.1 var(--font-sans); letter-spacing:-.045em; }
-.internal-app .docs-layout :is(p,li,dd) { color:#c9c9cf; }
-.internal-app .docs-layout :is(.docs-nav-group h2,dd small) { color:var(--muted); }
-.internal-app .docs-layout :is(section,dl div) { border-color:var(--line); }
-.internal-app .docs-layout article a { color:var(--ink); }
 .internal-app .terminal,.internal-app .run-directory,.internal-app .strategy-templates { background:var(--surface); color:var(--ink); }
 .internal-app .terminal :is(.market-watch,.term-pane,.term-tabs,.desk-picker,.market-panel,.market-price,.market-depth,.market-viewer) {
   background:var(--inset); border-color:var(--line); color:var(--ink);

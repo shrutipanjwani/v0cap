@@ -2,8 +2,7 @@
   width: min(1190px, 91%);
   margin-inline: auto;
 }
-.landing-guide,
-.docs-page {
+.landing-guide {
   background: #f5f5f5;
   color: #222;
 }
@@ -34,8 +33,7 @@
   letter-spacing: -.02em;
 }
 .how-intro strong { font-weight: 600; color: #242424; }
-.guide-faq h2,
-.docs-layout h1 {
+.guide-faq h2 {
   margin: 0;
   font-weight: 500;
   line-height: 1.02;
@@ -278,79 +276,16 @@
 .prompt-closing .manual-prompt {
   width: 100%;
 }
-.docs-layout {
-  display: grid;
-  grid-template-columns: 190px minmax(0, 760px);
-  gap: clamp(25px, 6vw, 85px);
-  padding-block: 58px;
-}
-.docs-layout nav {
-  align-self: start;
-  position: sticky;
-  top: 80px;
-  display: grid;
-  gap: 12px;
-}
-.docs-layout h1 {
-  font-size: clamp(40px, 5vw, 68px);
-}
-.docs-layout section {
-  padding-block: 28px;
-  border-bottom: 1px solid #ccc;
-}
-.docs-layout h2 {
-  margin: 0 0 14px;
-  font-size: 26px;
-  letter-spacing: -0.04em;
-}
-.docs-nav-group { display: grid; gap: 5px; }
-.docs-nav-group h2 { margin: 6px 0 0; color: #646464; font-size: 13px; letter-spacing: 0; }
-.docs-nav-group a { font-size: 14px; }
-.docs-nav-group a:hover { text-decoration: underline; }
-.docs-layout p,
-.docs-layout li,
-.docs-layout dd {
-  line-height: 1.6;
-}
-.docs-layout ol {
-  padding-left: 22px;
-}
-.docs-layout li + li {
-  margin-top: 8px;
-}
-.docs-layout dl {
-  margin-top: 18px;
-}
-.docs-layout dl div {
-  border-top: 1px solid #ccc;
-  padding: 12px 0;
-}
-.docs-layout dt {
-  font-weight: 650;
-}
-.docs-layout dd small {
-  display: block;
-  color: #555;
-}
-.docs-layout article a {
-  display: inline-block;
-  margin-top: 14px;
-  text-decoration: underline;
-}
 @media (max-width: 850px) {
   .footer-links {
     grid-template-columns: 1fr 1fr;
   }
 }
 @media (max-width: 620px) {
-  .how-intro,
-  .docs-layout {
+  .how-intro {
     grid-template-columns: 1fr;
   }
   .footer-links {
     gap: 24px 12px;
-  }
-  .docs-layout nav {
-    position: static;
   }
 }

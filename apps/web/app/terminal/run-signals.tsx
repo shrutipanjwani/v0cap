@@ -119,6 +119,7 @@ export default function RunSignals({
         <div>
           <strong>{chosen?.name ?? 'Private paper run'}</strong> {result?.market && ' · ' + result.market} ·
           Paper
+          {owned && <> · <a href={'/arena?'+new URLSearchParams({workspace,run,selection:selection??'0'})}>Back to workspace</a></>}
         </div>
         <DecisionSource run={run} selection={selection} />
       </header>

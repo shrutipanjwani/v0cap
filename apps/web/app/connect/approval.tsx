@@ -44,6 +44,9 @@ export default function Approval({ id }: { id: string }) {
     };
   }, [base]);
   const plan = grant?.experiment;
+  const [target,choose]=useState('');
+  const available=user?.workspaces.filter(w=>w.notionalUsd&&(w.grantExpires??0)<=Date.now())??[];
+  const existing=!plan?available.find(w=>w.id===target):undefined;
   async function approve(e: React.FormEvent) {
     e.preventDefault();
     wait(true);
@@ -52,7 +55,7 @@ export default function Approval({ id }: { id: string }) {
       const r = await requestArena<{ thesisId: string; arenaPath?:string }>(base + '/approve', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ market:plan?.market ?? market, notionalUsd:plan?.notionalUsd ?? Number(size), visibility: 'private' }),
+        body: JSON.stringify({ existingId:existing?.id,market:plan?.market ?? existing?.market ?? market, notionalUsd:plan?.notionalUsd ?? existing?.notionalUsd ?? Number(size), visibility: 'private' }),
       });
       if (r.arenaPath) window.location.assign(r.arenaPath);
       else done(r.thesisId);
@@ -72,7 +75,7 @@ export default function Approval({ id }: { id: string }) {
             <p>This paper connection has been approved.</p>
             {!user?.signedIn && <WalletAccess/>}
             {user?.signedIn && !workspace && <a href="/your-strategies">Your strategies</a>}
-            {workspace && <a href={'/terminal?view=workspace&accountThesis=' + workspace + '&market=' + market}>Open workspace</a>}
+            {workspace && <a href={'/arena?workspace=' + encodeURIComponent(workspace)}>Open workspace</a>}
           </>
         ) : (
           <>
@@ -87,6 +90,16 @@ export default function Approval({ id }: { id: string }) {
                 {plan.market==='BTC-PERP' ? <p>{btcSettings[plan.preset].parameter} · {plan.values.join(' / ')} · original first</p> : <><p>Buy above the prior 15-minute high when eight-venue dispersion is within the limit.</p>
                 <ol>{plan.limitsBps.map((limit,i)=><li key={limit}><b>{i === 0 ? 'Your original' : 'Variation '+i}</b> · {limit} bps</li>)}</ol></>}
               </section> : <>
+              {available.length>0&&<label>Paper workspace
+                <select value={target} onChange={e=>choose(e.target.value)}>
+                  <option value="">New workspace</option>
+                  {available.map(w=><option key={w.id} value={w.id}>{w.title} · {w.id.slice(0,8)}</option>)}
+                </select>
+              </label>}
+              {existing?<section className="approval-plan"><h2>{existing.title}</h2>
+                <p>{existing.market} · ${existing.notionalUsd?.toLocaleString('en-US')} paper per strategy</p>
+                <p>This agent can read existing private rules and trade history, edit drafts and start or stop paper runs in this workspace.</p>
+              </section>:<>
               <label>
                 Market{' '}
                 <select value={market} onChange={(e) => setMarket(e.target.value)}>
@@ -107,11 +120,11 @@ export default function Approval({ id }: { id: string }) {
                   onChange={(e) => setSize(e.target.value)}
                 />
               </label>
-              </>}
-              {!plan && catalogError && <p role="alert">{catalogError}</p>}
+              </>}</>}
+              {!plan && !existing && catalogError && <p role="alert">{catalogError}</p>}
               <p>Runs start private. You can publish individual results from your workspace.</p>
               {user?.signedIn && (
-                <button disabled={busy || (!plan && !markets.length)} type="submit">
+                <button disabled={busy || (!plan && (target ? !existing : !markets.length))} type="submit">
                   {busy ? 'Opening workspace…' : plan ? (grant.approved ? 'Open paper experiment' : 'Approve paper workspace') : 'Approve paper agent'}
                 </button>
               )}
