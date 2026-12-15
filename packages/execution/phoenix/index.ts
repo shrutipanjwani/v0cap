@@ -3,14 +3,14 @@ export { startPhoenixRunner } from './paper-runners.ts';
 export type { GridSpec, RunnerSpec, RunnerMarket } from './paper-runners.ts';
 export type { TaSpec, IndicatorRule } from './ta-runner.ts';
 export { priceForSize } from './price-for-size.ts';
-export { openPaperTwap } from './twap.ts';
+export { openPaperTwap, paperTwapExecution } from './twap.ts';
 export type { ExecutionFrame, PaperParent } from './twap.ts';
 export { buildPhoenixStrategyGraph, labGateReadings } from './strategy-graph.ts';
-export { entryDepthPercent, phoenixMetric } from './metrics.ts';
+export { medianVenuePremium, contractPriceDispersion, entryDepthPercent, phoenixMetric } from './metrics.ts';
 export * from './displayed-fill.ts';
 export { readPublishedFunding, reconcilePhoenixFundingPoint } from './funding.ts';
 export { bidDepthSharePct, midpointReturnBps } from './directional-signals.ts';
-export { bidDepthNodeId, compilePhoenixSignalGraph, priorWindowBooks, midpointNodeId, phoenixSignalGraphVersion } from './signal-graph.ts';
+export { breakoutGraphVersion, bidDepthNodeId, compilePhoenixSignalGraph, priorWindowBooks, midpointNodeId, phoenixSignalGraphVersion } from './signal-graph.ts';
 export type { PhoenixSignalGraph, SignalNode } from './signal-graph.ts';
 export * from './maker-matching.ts';
 export * from './maker-policy.ts';
@@ -26,3 +26,5 @@ export { decideMakerOrders, recordMakerIntents, recordPaperOrderEvent } from './
 export type { MakerOrderIntent } from './maker-orders.ts';
 export { bookEvent, fillsEvent } from './maker-input.ts';
 export type { MakerTerms, MakerDecision, MakerDecisionFn } from './maker-program.ts';
+
+export {runnerPresets} from './runner-presets.ts';

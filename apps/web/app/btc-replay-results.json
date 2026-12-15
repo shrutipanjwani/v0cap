@@ -1,0 +1,25 @@
+{
+  "twap": {
+    "commitment": "24d2c4b4fb52db56d69ec733400d65b4854dfb061d55a55107984b55b34e3853",
+    "shortfallUsd": 10.267403,
+    "slices": 5
+  },
+  "grid": {
+    "runId": "9db841e52477b3567c522dadab59d47d4ab882519ade6d76ba1fb1e50380cfe0",
+    "ledgerHash": "11abcbed6af88f11e5612f8f3e25320b945adba8b1fce053e376e3560639b259",
+    "fills": 3,
+    "markedPnlBeforeFundingUsd": -0.38343
+  },
+  "ema": {
+    "runId": "fe092e0e48a4b8149ef9b54e681d7d2e9cda0b9876157945a6ca8fac41ab5c5a",
+    "ledgerHash": "d0d71de3ffbe533dd1a886a73b4c6a8074f012faca0c150bf6d7b6ac214725df",
+    "fills": 1,
+    "markedPnlBeforeFundingUsd": 0.050312
+  },
+  "rsi": {
+    "runId": "307773aa30df00cc0ff6797ba776b565735eabee9efb5d54f3d5a7953fdace5c",
+    "ledgerHash": "712a4f4b3f154ab93524114312f2e6b9b1088b69a889ccafaaa6f5876283cb52",
+    "fills": 0,
+    "markedPnlBeforeFundingUsd": 0
+  }
+}

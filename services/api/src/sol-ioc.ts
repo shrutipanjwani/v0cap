@@ -24,7 +24,19 @@ export function solIocMarketPacket(order: SolOrder, program: SolProgram, venue: 
   const price = BigInt(order.limitPriceQuoteLotsPerUnit);
   if (price <= 0n || price % tick !== 0n || (buy && price > BigInt(program.maxEntryQuoteLots) * scale))
     throw new Error('Phoenix IOC price exceeds the frozen terms.');
-  return { side: buy ? Side.Bid : Side.Ask, priceInTicks: ticks(price / tick), numBaseLots: baseLots(1n),
+  return unsignedSolIoc(order, venue);
+}
+
+export function unsignedSolIoc(order: SolOrder, venue: Pick<Venue, 'now' | 'slot' | 'symbol' | 'tickSize' | 'baseLotsDecimals'>) {
+  checkSolIocFreshness(order,venue);
+  if (venue.symbol !== 'SOL' || order.market !== 'SOL-PERP' || !['entry','exit'].includes(order.leg))
+    throw Error('Expected a SOL-PERP directional IOC.');
+  const price = BigInt(order.limitPriceQuoteLotsPerUnit);
+  const tick = BigInt(venue.tickSize) * 10n ** BigInt(venue.baseLotsDecimals);
+  const quantity = BigInt(order.requestedBaseLots);
+  if (quantity <= 0n || price <= 0n || tick <= 0n || price % tick !== 0n) throw Error('Invalid Phoenix IOC terms.');
+  const buy = order.leg === 'entry';
+  return { side: buy ? Side.Bid : Side.Ask, priceInTicks: ticks(price / tick), numBaseLots: baseLots(quantity),
     numQuoteLots: null, minBaseLotsToFill: baseLots(1n), minQuoteLotsToFill: quoteLots(0n), selfTradeBehavior: SelfTradeBehavior.Abort,
     matchLimit: null, clientOrderId: BigInt(order.clientOrderId), lastValidSlot: BigInt(order.slot) + 5n,
     orderFlags: buy ? OrderFlags.None : OrderFlags.ReduceOnly, cancelExisting: false };

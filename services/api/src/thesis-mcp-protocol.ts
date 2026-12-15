@@ -11,7 +11,16 @@ const metricProperties = {
 };
 const roundId = { type: 'string', description: 'Use this thesis’s completed forward tape for research. Omit to use the shared recording.' };
 const tools = [
-  { name:'start_paper_simulation', description:'Start the current frozen variants on live Phoenix data at the paper size approved by the owner; each run starts private. Requires a paper connection.',inputSchema:{type:'object',properties:{reviewedVersion:{type:'integer'}},required:['reviewedVersion'],additionalProperties:false} },
+  { name:'list_paper_experiments',description:'Find this workspace’s private experiment links and run IDs, newest first.',inputSchema:{type:'object',properties:{before:{type:'integer',minimum:1}},additionalProperties:false},annotations:{readOnlyHint:true}},
+  { name:'launch_btc_experiment',description:'Run the BTC catalog original and five variations privately at the approved size. Pass the runtimeSha256 from the trader’s replay. Change only slice count, grid spacing, slow EMA period or RSI entry level. Returns the Arena link.',
+    inputSchema:{type:'object',properties:{requestId:{type:'string',minLength:8,maxLength:80},preset:{enum:['twap','grid','ema','rsi']},notionalUsd:{type:'number'},runtimeSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},values:{type:'array',minItems:1,maxItems:6,uniqueItems:true,items:{type:'integer'}}},required:['requestId','preset','notionalUsd','values','runtimeSha256'],additionalProperties:false}},
+  { name:'launch_dispersion_experiment', description:'Start one private SOL 15-minute breakout experiment within the approved paper size. Put the original dispersion limit first, followed by up to five variations. Reuse the request ID on retry. Returns the private Arena link.',
+    inputSchema:{type:'object',properties:{requestId:{type:'string',minLength:8,maxLength:80},notionalUsd:{type:'number'},limitsBps:{type:'array',minItems:2,maxItems:6,uniqueItems:true,items:{type:'number'}}},required:['requestId','notionalUsd','limitsBps'],additionalProperties:false}},
+  { name:'get_experiment_ledger',description:'Read the exact run and its decision, order, fill, fee and funding ledger. Entries link to the same packet in Terminal. Follow next for earlier activity.',
+    inputSchema:{type:'object',properties:{runId:{type:'string'},before:{type:'integer',minimum:1},after:{type:'integer',minimum:0,description:'Only include closed trade contributions settled after this packet in the attribution.'}},required:['runId'],additionalProperties:false},annotations:{readOnlyHint:true}},
+  { name:'start_paper_simulation', description:'Start the current frozen variants on live Phoenix data at the paper size approved by the owner; each run starts private. Requires a paper connection.',inputSchema:{type:'object',properties:{reviewedVersion:{type:'integer'},preset:{enum:['sol-breakout-dispersion-v1','sol-cohort-v1','sol-bid-depth-basis-v1','sol-relative-premium-v1'],description:'Choose sol-breakout-dispersion-v1 for SOL breakout and its eight-venue price dispersion challenger at the approved size. Use sol-bid-depth-basis-v1 for Phoenix bid support with five CoinGecko basis-range limits and a two-minute hold. Use sol-relative-premium-v1 to compare five minimum Phoenix discounts to the CoinGecko median contract-to-index premium. Presets require an empty SOL-PERP workspace.'}},required:['reviewedVersion'],additionalProperties:false} },
+  { name: 'replay_continuous_paper', description: 'Replay the workspace’s BTC or SOL forward paper tape and verify its saved ledger. Select a single frozen strategy digest if desired. SOL breakout also supports edited minute breakout drafts.',
+    inputSchema:{type:'object',properties:{runId:{type:'string'},strategyDigest:{type:'string',pattern:'^[a-f0-9]{64}$'},useCurrentDrafts:{type:'boolean'}},required:['runId'],additionalProperties:false} },
   { name: 'get_continuous_paper', description: 'Read the locked continuous paper account, last book, fees, funding and per-strategy results for this workspace.',
     inputSchema: {type:'object',properties:{},additionalProperties:false}, annotations:{readOnlyHint:true} },
   { name: 'get_phoenix_execution_skill', description: 'Read the v0cap Phoenix execution guide before proposing or reviewing Phoenix perp strategies, paper fills, and funding evidence.',
@@ -30,6 +39,7 @@ const tools = [
       rules_json: { type: 'object', properties: {
         kind: { enum: Object.keys(labSignals) },
         threshold: { type: 'number' },
+        lookbackMs: { const: 900000, description: '15 completed minute highs, evaluated on the first book of each minute. Use breakout with threshold 0.' },
         variantId: { type: 'string', minLength: 1, maxLength: 40, pattern: '^[a-z][a-z0-9-]{0,39}$' },
         conditions: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'object',
           properties: { ...metricProperties, operator: { enum: ['gte', 'lte'] }, threshold: { type: 'number' } },
@@ -61,6 +71,21 @@ function summarize(report: LabReport) {
 
 async function call(api: ThesisApi, name: unknown, args: Record<string, unknown>) {
   switch (name) {
+    case 'list_paper_experiments':
+      if (args.before !== undefined && (!Number.isSafeInteger(args.before) || Number(args.before)<1)) throw Error('Invalid history cursor.');
+      return api('/experiments'+(args.before ? '?before='+args.before : ''));
+    case 'launch_btc_experiment':
+      return api('/experiments',{requestId:args.requestId,experiment:{market:'BTC-PERP',notionalUsd:args.notionalUsd,preset:args.preset,values:args.values,runtimeSha256:args.runtimeSha256}});
+    case 'launch_dispersion_experiment':
+      return api('/experiments',{requestId:args.requestId,experiment:{market:'SOL-PERP',notionalUsd:args.notionalUsd,limitsBps:args.limitsBps}});
+    case 'get_experiment_ledger': {
+      if (typeof args.runId !== 'string' || !/^[a-f0-9-]{36}$/.test(args.runId)) throw Error('Choose a continuous run ID.');
+      if (args.before !== undefined && (!Number.isSafeInteger(args.before) || Number(args.before)<1)) throw Error('Invalid ledger cursor.');
+      const path = '/continuous/'+args.runId;
+      if (args.after !== undefined && (!Number.isSafeInteger(args.after) || Number(args.after)<0)) throw Error('Invalid comparison cursor.');
+      const [run,ledger] = await Promise.all([api<object>(path+(args.after ? '?after='+args.after : '')),api<object>(path+'/ledger'+(args.before ? '?before='+args.before : ''))]);
+      return {...run,...ledger};
+    }
     case 'get_phoenix_execution_skill':
       return readFile(new URL(import.meta.resolve('@market-reps/execution/phoenix-skill')), 'utf8');
     case 'get_selected_evidence': return api('/selected-evidence');
@@ -81,7 +106,10 @@ async function call(api: ThesisApi, name: unknown, args: Record<string, unknown>
     }
     case 'start_frozen_sol_paper': return api('/sol-runs',args);
     case 'get_frozen_sol_runs': return api('/sol-runs');
-    case 'start_paper_simulation': return api('/continuous', {reviewedVersion:args.reviewedVersion});
+    case 'start_paper_simulation': return api('/continuous', {reviewedVersion:args.reviewedVersion,preset:args.preset});
+    case 'replay_continuous_paper':
+      if (typeof args.runId !== 'string' || !/^[a-f0-9-]{36}$/.test(args.runId)) throw Error('Choose a continuous run ID.');
+      return api('/continuous/'+args.runId+'/replay',{strategyDigest:args.strategyDigest,useCurrentDrafts:args.useCurrentDrafts});
     case 'get_continuous_paper': return api('/continuous');
     case 'get_capital_readiness': return api('/readiness');
     case 'get_thesis': {
@@ -115,7 +143,7 @@ export async function handleThesisMcp(body: unknown, api: ThesisApi) {
       const requested = params?.protocolVersion;
       return success(id, { protocolVersion: requested && thesisMcpProtocols.includes(requested) ? requested : thesisMcpProtocols[0],
         capabilities: { tools: {} }, serverInfo: { name: 'v0cap', version: '0.1.0' },
-        instructions: 'When the trader asks why an entry was skipped or refers to what they selected in Arena, call get_selected_evidence first. Cite its Arena URL and explain the recorded reason and any recorded observed values and thresholds. If conditions are unavailable, report the saved reason without inferring values or hypothetical fills. For strategy work, read get_phoenix_execution_skill, then the thesis and Phoenix catalog. Inspect coverage and propose named challengers with explicit hypotheses. The owner reviews and locks forward trials in v0cap.' });
+        instructions: 'For a dispersion comparison with a paper grant use launch_dispersion_experiment. When comparing performance use get_experiment_ledger for the specified run. Use its attribution and reference the matching entry and settlement packets. When the trader asks why an entry was skipped or refers to what they selected in Arena, call get_selected_evidence first. Cite its Arena URL and explain the recorded reason and any recorded observed values and thresholds. If conditions are unavailable, report the saved reason without inferring values or hypothetical fills. For strategy work, read get_phoenix_execution_skill, then the thesis and Phoenix catalog. Inspect coverage and propose named challengers with explicit hypotheses. The owner reviews and locks forward trials in v0cap.' });
     }
     case 'ping': return success(id, {});
     case 'tools/list': return success(id, { tools });

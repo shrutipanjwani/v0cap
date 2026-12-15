@@ -1,6 +1,6 @@
 const guide = `# v0cap.trade paper comparison
 
-For a new agent connection, read /agents.md on this origin to register your agent and request trader approval.
+For a SOL breakout comparison, read /agents.md on this origin. Carry the proposed limits and size into the first approval, or launch directly on a matching paper grant. Return the experiment’s private Arena link.
 
 Use the same origin as this file for all requests. This guide is for public market data and paper estimates.
 

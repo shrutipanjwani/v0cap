@@ -1,10 +1,11 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { getWallets } from '@wallet-standard/app';
 import type { SolanaSignMessageFeature } from '@solana/wallet-standard-features';
 import { deviceWorkspaces } from './thesis-access';
 import { requestArena } from './arena-api';
+import './wallet-access.css';
 
 const LandingPrivySignIn = dynamic(() => import('./privy-access').then(m => m.LandingPrivySignIn), {
   ssr: false, loading: () => <button type="button" disabled>Opening sign-in…</button>,
@@ -44,6 +45,7 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
     if (resumeOAuth && new URLSearchParams(location.search).has('privy_oauth_state')) void prepareLogin();
   }, [resumeOAuth]);
   const [local, setLocal] = useState<Identity['workspaces']>([]);
+  const titleId=useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState<Identity>(),
     [wallets, setWallets] = useState<readonly Wallet[]>([]),
@@ -97,7 +99,7 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
   async function xLogin() {
     setBusy(true);
     try {
-      const { url } = await post<{ url: string }>('x/start', { back: location.pathname });
+      const { url } = await post<{ url: string }>('x/start', { back: location.pathname + location.search });
       location.assign(url);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'X sign-in unavailable.');
@@ -142,11 +144,11 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
         {state?.signedIn ? 'Account' : 'Sign in'}
       </button>}
       {error && !dialog.current?.open && <span role="alert">{error}</span>}
-      <dialog ref={dialog} className="product-dialog">
+      <dialog ref={dialog} className="wallet-dialog" aria-labelledby={titleId}>
         <button className="dialog-close" onClick={() => dialog.current?.close()} aria-label="Close">
           ×
         </button>
-        <h2>{state?.signedIn ? 'Your agents & workspaces' : 'Sign in to v0cap'}</h2>
+        <h2 id={titleId}>{state?.signedIn ? 'Your agents & workspaces' : 'Sign in to v0cap'}</h2>
         {state?.signedIn ? (
           <>
             <p>
@@ -169,11 +171,11 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
                 </button>
               ))}
             {state.workspaces.some((w) => w.agentName) && (
-              <p>Revoking access disconnects the agent. You can stop a running simulation in its workspace.</p>
+              <p>Revoking access disconnects the agent. Open a simulation to stop its paper run.</p>
             )}
             {state.workspaces.map((w) => (
               <p key={w.id}>
-                <a href={'/terminal?view=workspace&accountThesis=' + w.id + '&market=' + encodeURIComponent(w.market)}>{w.title}</a>
+                <a href={'/arena?workspace=' + encodeURIComponent(w.id) + '&market=' + encodeURIComponent(w.market)}>{w.title}</a>
                 {w.agentName && (
                   <>
                     <small> · {w.host}</small>{' '}
@@ -205,16 +207,15 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
           <button onClick={() => { dialog.current?.close(); void prepareLogin(); }}>Continue with wallet or X</button>
         ) : (
           <>
-            <p>Sign in with X or verify your Solana wallet to approve a paper agent.</p>
-            <button disabled={busy || !state?.xEnabled} onClick={() => void xLogin()}>
+            <p>Choose how to sign in to your paper workspace.</p>
+            {state?.xEnabled && <button className="wallet-method" disabled={busy} onClick={() => void xLogin()}>
               Continue with X
-            </button>
-            {state && !state.xEnabled && <p>X sign-in is awaiting app configuration.</p>}
-            {wallets.map((w) => (
-              <button key={w.name} disabled={busy} onClick={() => void sign(w)}>
-                {w.name}
+            </button>}
+            <div className="wallet-methods">{wallets.map((w) => (
+              <button className="wallet-method" key={w.name} disabled={busy} onClick={() => void sign(w)}>
+                <img src={w.icon} width="21" height="21" alt=""/> {w.name}<span aria-hidden="true">↗</span>
               </button>
-            ))}
+            ))}</div>
             {!wallets.length && <p>Open this page in a browser with a Solana wallet to sign a login message.</p>}
           </>
         )}

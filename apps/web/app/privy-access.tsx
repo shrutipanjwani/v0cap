@@ -50,7 +50,7 @@ function Provider({ appId, children }: { appId: string; children: ReactNode }) {
       appId={appId}
       config={{
         loginMethods: ['wallet', 'twitter'],
-        appearance: { walletChainType: 'solana-only' },
+        appearance: { theme: 'dark', accentColor: '#B9B9BF', walletChainType: 'solana-only' },
         externalWallets: { solana: { connectors } },
         embeddedWallets: { solana: { createOnLogin: 'off' }, ethereum: { createOnLogin: 'off' } },
       }}

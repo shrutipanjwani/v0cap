@@ -19,7 +19,7 @@ type GridRung = { side: OrderSide; price: bigint };
 type JournalChange<E = OrderJournalEvent> = E extends OrderJournalEvent ? Omit<E, 'eventId' | 'orderId' | 'receivedAt'> : never;
 type Detail = { at: number; action: string; orderId?: string; reason?: string; [key: string]: unknown };
 
-export function startPhoenixRunner(inputRules: RunnerMarket, inputSpec: RunnerSpec, tapeHash: string) {
+export function startPhoenixRunner(inputRules: RunnerMarket, inputSpec: RunnerSpec, tapeHash: string, observe?: (detail: Detail)=>void) {
   const rules = structuredClone(inputRules), spec = structuredClone(inputSpec);
   validatePhoenixReplayRules(rules);
   if (!isPhoenixSymbol(rules.symbol) || !/^[a-f0-9]{64}$/.test(tapeHash) ||
@@ -44,9 +44,10 @@ export function startPhoenixRunner(inputRules: RunnerMarket, inputSpec: RunnerSp
   const books = { buy: new Map<bigint,bigint>(), sell: new Map<bigint,bigint>() };
   const available = { buy: new Map<bigint,bigint>(), sell: new Map<bigint,bigint>() };
   const fresh = (at: number) => frame && at - (frame.book.transport === 'http' ? frame.book.requestedAt : frame.at) <= terms.bookMaxAgeMs;
-  function log(action: string, detail: Omit<Detail,'at'|'action'> = {}) { trace.push({ at: clock, action, ...detail }); }
+  let logged = 0;
+  function log(action: string, detail: Omit<Detail,'at'|'action'> = {}) { const entry = {at:clock,action,...detail}; logged++; if (observe) observe(entry); else trace.push(entry); }
   function record(order: Order, change: JournalChange) {
-    journal.append([{ ...change, eventId: order.id + '/' + trace.length, orderId: order.id, receivedAt: clock } as OrderJournalEvent]);
+    journal.append([{ ...change, eventId: order.id + '/' + logged, orderId: order.id, receivedAt: clock } as OrderJournalEvent]);
     log(change.kind, { orderId: order.id, ...change });
   }
   function post(side: OrderSide, price: bigint, lots: bigint, rung?: number) {

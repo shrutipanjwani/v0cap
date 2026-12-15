@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { btcSettings, dispersionVariants, type BtcExperiment, type DispersionExperiment } from '@market-reps/arena-contract';
 import type { AgentCredit, ArenaMarket, DevnetReleaseTerms, FundedRound, PaperRunLedger, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import { matchesFundedRound } from './funded-round.ts';
 import { matchesPaperRun, matchesRunFunding } from './paper-run-ledger.ts';
@@ -42,7 +43,11 @@ export function openTheses(directory: string) {
   db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; ' +
     'CREATE TABLE IF NOT EXISTS theses (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL) STRICT;');
   db.exec('CREATE TABLE IF NOT EXISTS pairings(id TEXT PRIMARY KEY,hash TEXT NOT NULL,name TEXT NOT NULL,host TEXT NOT NULL,expires INTEGER NOT NULL,thesis TEXT); CREATE TABLE IF NOT EXISTS trader_aliases(owner TEXT PRIMARY KEY,label TEXT NOT NULL UNIQUE)');
+  if (!db.prepare('PRAGMA table_info(pairings)').all().some(column => column.name === 'experiment')) {
+    db.exec('ALTER TABLE pairings ADD COLUMN experiment TEXT');
+  }
   db.exec('CREATE TABLE IF NOT EXISTS published_runs(thesis TEXT NOT NULL, run TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY(thesis,run)) STRICT');
+  db.exec('CREATE TABLE IF NOT EXISTS strategy_templates(thesis TEXT NOT NULL, variant TEXT NOT NULL, owner TEXT NOT NULL, run TEXT NOT NULL, reference TEXT NOT NULL, label TEXT NOT NULL, bps REAL NOT NULL, PRIMARY KEY(thesis,variant)) STRICT');
   const read = db.prepare('SELECT revision, payload FROM theses WHERE id = ?');
   const insert = db.prepare('INSERT INTO theses VALUES (?, 0, ?) ON CONFLICT(id) DO NOTHING');
   const write = db.prepare('UPDATE theses SET revision = revision + 1, payload = ? WHERE id = ? AND revision = ?');
@@ -240,15 +245,15 @@ export function openTheses(directory: string) {
       record.reviewedRoundId = roundId;
       save(record);
     },
-    requestAgent(name: string, host: string) {
+    requestAgent(name: string, host: string, experiment?: DispersionExperiment|BtcExperiment) {
       const id=randomUUID(), token=credential(), expiresAt=Date.now()+600000;
       db.prepare('DELETE FROM pairings WHERE expires<=?').run(Date.now());
       if (Number(db.prepare('SELECT count(*) AS n FROM pairings WHERE thesis IS NULL').get()?.n) >= 2048) throw Object.assign(new Error('Too many pending connections.'), {statusCode:429});
-      db.prepare('INSERT INTO pairings VALUES(?,?,?,?,?,NULL)').run(id,digest(token),name,host,expiresAt);
+      db.prepare('INSERT INTO pairings(id,hash,name,host,expires,experiment) VALUES(?,?,?,?,?,?)').run(id,digest(token),name,host,expiresAt,experiment ? JSON.stringify(experiment) : null);
       return {id,token,expiresAt};
     },
     pairing(id:string) {
-      return db.prepare('SELECT name,host,expires,thesis FROM pairings WHERE id=? AND expires>?').get(id,Date.now());
+      return db.prepare('SELECT name,host,expires,thesis,experiment FROM pairings WHERE id=? AND expires>?').get(id,Date.now());
     },
     connectionStatus(id:string, token:string) {
       return db.prepare('SELECT thesis FROM pairings WHERE id=? AND hash=? AND expires>?').get(id,digest(token),Date.now());
@@ -262,7 +267,9 @@ export function openTheses(directory: string) {
         db.prepare('INSERT INTO trader_aliases VALUES(?,?) ON CONFLICT(owner) DO NOTHING').run(owner,'Trader '+randomBytes(5).toString('hex'));
         const trader=String(db.prepare('SELECT label FROM trader_aliases WHERE owner=?').get(owner)!.label);
         const credit={id,name:String(row.name),host:String(row.host),trader};
-        const {thesis}=this.create(credit.name+' · '+market,size,[],market,visibility,account.owner);
+        const experiment: DispersionExperiment | BtcExperiment | null = row.experiment ? JSON.parse(String(row.experiment)) : null;
+        const variants = experiment?.market==='SOL-PERP' ? dispersionVariants(experiment.limitsBps).map(v => ({...v, agent:credit})) : [];
+        const {thesis}=this.create(experiment?.market==='BTC-PERP' ? btcSettings[experiment.preset].name : experiment ? 'SOL breakout · dispersion limits' : credit.name+' · '+market,size,variants,market,visibility,account.owner);
         const record=get(thesis.id)!;
         record.connection=credit;
         record.agent={hash:String(row.hash),expiresAt:Date.now()+7*86400000,paper:true};
@@ -271,6 +278,14 @@ export function openTheses(directory: string) {
         db.exec('COMMIT');
         return thesis.id;
       } catch(error) { db.exec('ROLLBACK'); throw error; }
+    },
+    sharedTemplates: () => db.prepare(`SELECT s.thesis,s.variant AS id,s.run,s.reference,s.label,s.bps AS limitBps
+      FROM strategy_templates s JOIN theses t ON t.id=s.thesis WHERE s.owner=json_extract(t.payload,'$.walletOwner')
+      ORDER BY s.rowid DESC`).all() as {thesis:string;id:string;run:string;reference:string;label:string;limitBps:number}[],
+    setTemplate(thesis:string, owner:string, template:{id:string;run:string;reference:string;label:string;limitBps:number}, shared:boolean) {
+      if (shared) db.prepare('INSERT INTO strategy_templates VALUES(?,?,?,?,?,?,?) ON CONFLICT(thesis,variant) DO NOTHING')
+        .run(thesis,template.id,owner,template.run,template.reference,template.label,template.limitBps);
+      else db.prepare('DELETE FROM strategy_templates WHERE thesis=? AND variant=? AND owner=?').run(thesis,template.id,owner);
     },
     publications: () => db.prepare(`SELECT p.thesis,p.run,t.revision FROM published_runs p JOIN theses t ON t.id=p.thesis
       WHERE p.owner=json_extract(t.payload,'$.walletOwner') ORDER BY p.thesis,p.run`).all() as {thesis:string;run:string;revision:number}[],

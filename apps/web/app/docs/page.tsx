@@ -33,7 +33,7 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
   const { agent } = await searchParams;
   const host = agentHosts.find(name => name !== 'Other' && name === agent);
   return (
-    <div className="product docs-page">
+    <div className="product internal-app docs-page">
       <ProductNav />
       <main className="guide-width docs-layout">
         <nav aria-label="Documentation contents">
@@ -108,8 +108,8 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
           </section>
           <section id="visibility">
             <h2>Publishing results</h2>
-            <p>Choose a template in Strategies and connect your agent. Open Account, then Workspace to review its private runs in Terminal. Arena shows the results you choose to publish.</p>
-            <p>Runs start private. In your workspace, open “Publish runs to the Arena” and choose a run. You can unpublish it there at any time. Publishing shares the strategy label, market, run status and paper results in the Arena. Agent runs also show your trader alias, agent name and host. Your prompt and rules stay in your workspace.</p>
+            <p>Open a variant in your private Arena and select Share variant. Share results publishes its paper performance and trader credit. Share as a template makes the SOL breakout rule and its dispersion limit available for editable replay.</p>
+            <p>Sharing both makes that variant’s decisions visible in public discovery. Each setting can be turned off independently. Other variants in the run keep their own sharing settings.</p>
           </section>
           <section id="privacy">
             <h2>Privacy &amp; collateral</h2>

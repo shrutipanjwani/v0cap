@@ -32,6 +32,34 @@ export function entryDepthPercent(spec: { notionalUsd: number; capBps: number },
   return Number(notional) / Number(target) * 100;
 }
 
+function freshVenuePrices(context: CrossVenuePerpContext | undefined, at: number, freshness: number) {
+  if (context?.status !== 'available' || !Number.isSafeInteger(context.receivedAt) ||
+      context.receivedAt > at || at - context.receivedAt > freshness) return null;
+  const venues = context.venues.filter(v => v.exchange && v.price !== null && Number.isFinite(v.price) && v.price > 0 &&
+    Number.isSafeInteger(v.lastTradeAt) && v.lastTradeAt <= context.receivedAt && at - v.lastTradeAt <= freshness);
+  if (venues.length !== 8 || new Set(venues.map(v => v.exchange)).size !== 8) return null;
+  return venues.map(v => v.price!).sort((a, b) => a - b);
+}
+
+export function contractPriceDispersion(context: CrossVenuePerpContext | undefined, at: number) {
+  const prices=freshVenuePrices(context,at,15*60_000);
+  if (!prices) return null;
+  return (prices[7] - prices[0]) / ((prices[3] + prices[4]) / 2) * 10_000;
+}
+
+export function medianVenuePremium(context: CrossVenuePerpContext | undefined, at: number) {
+  if (context?.status !== 'available' || context.receivedAt > at || at - context.receivedAt > 900_000) return;
+  const premiums = new Map<string, number>();
+  for (const {exchange, price, indexPrice, lastTradeAt} of context.venues) {
+    if (exchange && price && price > 0 && indexPrice && indexPrice > 0 && Number.isFinite(price / indexPrice) &&
+        lastTradeAt <= context.receivedAt && at - lastTradeAt <= 900_000)
+      premiums.set(exchange, (price / indexPrice - 1) * 10_000);
+  }
+  const values = [...premiums.values()].sort((a, b) => a - b);
+  if (values.length < 3) return;
+  return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
+}
+
 function crossVenueBasis(context: CrossVenuePerpContext | undefined, at: number) {
   const maxAgeMs = 900_000;
   if (context?.status !== 'available' || context.receivedAt > at || at - context.receivedAt > maxAgeMs) return;
@@ -62,6 +90,19 @@ export function phoenixMetric(book: BookSnapshot, query: LabMetricQuery, inputs:
   const bid = book.bids[0]?.[0];
   const ask = book.asks[0]?.[0];
   switch (query.metric) {
+    case 'relative_perp_premium_bps': {
+      const global = medianVenuePremium(inputs.context, inputs.at);
+      const local = inputs.basis?.();
+      if (global === undefined || !local) return;
+      return global - (local.mark / local.index - 1) * 10_000;
+    }
+    case 'phoenix_discount_to_venue_median_bps': {
+      const prices=freshVenuePrices(inputs.context,inputs.at,60_000);
+      if (!prices || !bid || !ask || bid>=ask) return;
+      const median=(prices[3]+prices[4])/2;
+      return (median-(bid+ask)/2)/median*10_000;
+    }
+    case 'cross_venue_price_dispersion_bps': return contractPriceDispersion(inputs.context, inputs.at) ?? undefined;
     case crossVenueBasisMetric: return crossVenueBasis(inputs.context, inputs.at);
     case 'realized_volatility_bps': return realizedVolatility(book, query.lookbackMs ?? 20_000, inputs.prior);
     case 'mark_to_index_basis_bps': {

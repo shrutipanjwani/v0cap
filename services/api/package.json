@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --experimental-strip-types --watch --env-file-if-exists=../../.env src/server.ts",
-    "build": "tsc && cd ../.. && node_modules/.bin/bun build packages/execution/phoenix/sol-program.ts --target=node --format=esm --outfile=services/api/dist/sol-program.mjs && node_modules/.bin/bun build packages/execution/phoenix/maker-program.ts --target=node --format=esm --outfile=services/api/dist/maker-program.mjs",
+    "build": "tsc && cd ../.. && node_modules/.bin/bun build packages/execution/phoenix/sol-program.ts --target=node --format=esm --outfile=services/api/dist/sol-program.mjs && node_modules/.bin/bun build packages/execution/phoenix/maker-program.ts --target=node --format=esm --outfile=services/api/dist/maker-program.mjs && node_modules/.bin/bun build services/api/src/directional-shadow.ts --target=node --format=cjs --outfile=services/api/dist/directional-runtime.cjs && node_modules/.bin/bun build services/api/src/btc-account.ts --target=node --format=cjs --outfile=services/api/dist/btc-runtime.cjs",
     "start": "node --env-file-if-exists=../../.env dist/server.js",
     "typecheck": "tsc --noEmit",
     "capture": "node --experimental-strip-types --env-file-if-exists=../../.env src/capture.ts",

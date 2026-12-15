@@ -5,6 +5,15 @@ description: Author and review deterministic Phoenix perpetual strategies in v0c
 
 # Phoenix execution in v0cap
 
+## Start a private breakout experiment
+
+For a SOL 15-minute breakout with eight-venue dispersion limits, read `/agents.md` on the trader's v0cap origin (the hosted origin is `https://v0cap.trade`).
+Send the actual market, paper size and limits with the first approval request.
+Put the original limit first and keep the grant token in the agent's secret storage.
+With a matching grant, use `launch_dispersion_experiment` and return its Arena link.
+Use `list_paper_experiments` to recover a previous run and `get_experiment_ledger` to explain its closed trades, fees, funding and first disagreement.
+Link the entry and settlement packets for any attributed result.
+
 ## Select a market
 
 Read `GET /api/phoenix/markets` for the canonical market ID, paper recording limits, shared replay availability and CoinGecko mapping.

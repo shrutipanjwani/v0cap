@@ -1,65 +1,10 @@
-import { useId, useState } from 'react';
+import ExperimentComparison from './experiment-comparison';
+import { useState } from 'react';
 import Link from 'next/link';
 import type { ArenaSimulation } from '@market-reps/arena-contract';
 import { activeRun, paperUsd } from './simulation-landscape';
 
-const traceColors = ['#d4d4d4', '#999999', '#b7b7b7', '#808080', '#a6a6a6', '#c5c5c5'];
-
-function PerformancePlot({ runs, highlighted, colors }: {
-  runs: ArenaSimulation[];
-  highlighted: string;
-  colors: Map<string, string>;
-}) {
-  const fillId = useId();
-  const series = runs.filter(run => run.curve.length);
-  if (!series.length) return <p className="run-plot-empty">Waiting for the first P&amp;L sample.</p>;
-  let low = 0;
-  let high = 0;
-  for (const run of series) {
-    for (const value of run.curve) {
-      low = Math.min(low, value);
-      high = Math.max(high, value);
-    }
-  }
-  const y = (v: number) => high === low ? 78 : 8 + (high - v) / (high - low) * 140;
-  const subject = runs.length === 1 ? runs[0].label : `${series.length} strategies`;
-  const traces = series.map(run => {
-    const last = run.curve.length - 1;
-    const x = (i: number) => 3 + i / Math.max(1, last) * 994;
-    const path = run.curve.map((v, i) => (i ? 'L' : 'M') + x(i) + ',' + y(v)).join(' ');
-    return { run, path, endX: x(last), endY: y(run.curve[last]) };
-  });
-  const focus = traces.find(trace => trace.run.id === highlighted) ?? traces[0];
-  return (
-    <>
-      <div className="run-history" role="img" aria-label={subject + ': realized paper P&L in USD, from each run’s first to latest sample'}>
-        <div className="run-scale" aria-hidden="true">
-          <span>{paperUsd.format(high)}</span>
-          {low !== high && <span>{paperUsd.format(low)}</span>}
-        </div>
-        <svg viewBox="0 0 1000 156" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id={fillId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="156">
-              <stop stopColor="#ddd" stopOpacity=".13" />
-              <stop offset="1" stopColor="#ddd" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          {[8, 43, 78, 113, 148].map(tick => <path key={tick} className="run-gridline" d={'M0,' + tick + ' H1000'} />)}
-          <path fill={'url(#' + fillId + ')'} d={focus.path + ' V156 H3 Z'} />
-          {[...traces.filter(trace => trace !== focus), focus].map(trace => (
-            <g key={trace.run.id} className={trace === focus ? 'run-primary-trace' : undefined}
-               style={{ color: trace === focus ? '#e4e4e4' : colors.get(trace.run.id) }}>
-              <path className="run-trace" d={trace.path}><title>{trace.run.label} · {trace.run.market}</title></path>
-              <circle cx={trace.endX} cy={trace.endY} r={trace === focus ? 3.5 : 2} />
-            </g>
-          ))}
-        </svg>
-        <div className="run-axis"><span>First sample</span><span>Latest sample</span></div>
-      </div>
-      {series.length < runs.length && <p className="run-sample-note">{runs.length - series.length} awaiting a first sample</p>}
-    </>
-  );
-}
+import PerformancePlot, { traceColors } from './performance-plot';
 
 type Props = {
   discover?: boolean;
@@ -127,6 +72,7 @@ export default function SimulationDirectory({ published, status, runningOnly, se
         {status === 'unavailable' && <p className="runs-notice" role="status">Public feed disconnected.{published.length > 0 && ' Showing the last received results.'}</p>}
         {rows.length > 0 ? (
           <>
+            <ExperimentComparison selected={selected} rows={rows.flatMap(r=>r.experiment?[{id:r.id,label:r.label,experiment:r.experiment}]:[])} />
             <div className="run-preview">
               <div className="run-preview-head">
                 <div><span>Realized paper P&amp;L</span><strong>{run ? (run.pnl === null ? 'Unscored' : paperUsd.format(run.pnl)) : `${rows.length} ${rows.length === 1 ? 'simulation' : 'simulations'}`}</strong></div>
@@ -156,7 +102,7 @@ export default function SimulationDirectory({ published, status, runningOnly, se
                       <td>{r.agent ? <>{r.agent.trader}<small>{r.agent.name} · {r.agent.host}</small></> : 'Unattributed'}</td>
                       <td>{ranks.has(r.id) ? '#' + ranks.get(r.id) : 'Pending'}</td>
                       <td><span className="run-status" data-live={status === 'ready' && activeRun(r)}>{status === 'unavailable' ? 'Last seen: ' : ''}{r.status}</span></td>
-                      <td>{r.trades}</td>
+                      <td>{r.experiment?.cash ? 'No trades (0/' + (r.experiment.windows ?? 0) + ' windows)' : r.trades}</td>
                       <td>{r.pnl !== null && r.trades > 0 ? paperUsd.format(r.pnl / r.trades) : 'N/A'}</td>
                       <td>{r.drawdown === null ? <span title="No realized drawdown reported">N/A</span> : paperUsd.format(r.drawdown)}</td>
                       <td>{r.pnl === null ? 'Unscored' : paperUsd.format(r.pnl)}</td>

@@ -1,7 +1,7 @@
 import { labMetrics } from '../../arena-contract/lab-metrics.ts';
 import { labVariantRef, type LabDraft } from '../../arena-contract/strategy-lab.ts';
 import type { SignalReading } from '../../arena-contract/recorded-round.ts';
-import { bidDepthNodeId, midpointNodeId, phoenixSignalGraphVersion, type PhoenixSignalGraph, type SignalNode } from './signal-graph.ts';
+import { breakoutGraphVersion, bidDepthNodeId, midpointNodeId, phoenixSignalGraphVersion, type PhoenixSignalGraph, type SignalNode } from './signal-graph.ts';
 
 function baseGates(draft: LabDraft) {
   const gate = (node: SignalNode, name: string, unit: SignalReading['unit'], threshold: number,
@@ -9,7 +9,7 @@ function baseGates(draft: LabDraft) {
   const momentum = (threshold: number) => gate({ id: midpointNodeId(4_000), op: 'midpoint-return-bps', lookbackMs: 4_000 }, '4s midpoint return', 'bps', threshold);
   switch (draft.kind) {
     case 'momentum': return [momentum(draft.threshold)];
-    case 'breakout': return [gate({ id: 'breakout-bps', op: 'change-bps', value: 'mid-now', reference: 'prior-high' }, 'Change above 8s high', 'bps', draft.threshold)];
+    case 'breakout': return draft.lookbackMs ? [] : [gate({ id: 'breakout-bps', op: 'change-bps', value: 'mid-now', reference: 'prior-high' }, 'Change above 8s high', 'bps', draft.threshold)];
     case 'rebound': return [
       gate({ id: 'pullback-bps', op: 'change-bps', value: 'mid-1s', reference: 'mid-5s' }, '4s pullback', 'bps', -draft.threshold, 'lte'),
       gate({ id: 'rebound-bps', op: 'change-bps', value: 'mid-now', reference: 'mid-1s' }, '1s rebound', 'bps', 0.5)];
@@ -46,12 +46,16 @@ export function buildPhoenixStrategyGraph(drafts: readonly LabDraft[]): PhoenixS
     if (!nodes.some(current => current.id === node.id)) nodes.push(node);
   }
   const outputs = drafts.map((draft, index) => {
-    const base = `rule-${index}-${draft.kind}`;
-    if (draft.kind === 'rebound' || draft.kind === 'breakout') add({ id: 'mid-now', op: 'midpoint-lots', agoMs: 0 });
-    if (draft.kind === 'breakout') add({ id: 'prior-high', op: 'prior-midpoint-high-8s' });
+    let base = `rule-${index}-${draft.kind}`;
+    if (draft.kind === 'rebound' || (draft.kind === 'breakout' && !draft.lookbackMs)) add({ id: 'mid-now', op: 'midpoint-lots', agoMs: 0 });
+    if (draft.kind === 'breakout' && !draft.lookbackMs) add({ id: 'prior-high', op: 'prior-midpoint-high-8s' });
     if (draft.kind === 'rebound') {
       add({ id: 'mid-1s', op: 'midpoint-lots', agoMs: 1000 });
       add({ id: 'mid-5s', op: 'midpoint-lots', agoMs: 5000 });
+    }
+    if (draft.lookbackMs === 900_000) {
+      base = 'breakout-15m';
+      add({id:base, op:'prior-high-breakout-15m'});
     }
     const gates = baseGates(draft);
     const inputs = gates.map(({ node, threshold, operator }, i) => {
@@ -77,5 +81,5 @@ export function buildPhoenixStrategyGraph(drafts: readonly LabDraft[]): PhoenixS
     if (conditions.length) nodes.push({ id: entry, op: 'all', inputs: [base, ...conditions] });
     return { reference: labVariantRef(draft), base, conditions, entry };
   });
-  return { version: composite ? 'v0cap-phoenix-signal-graph-v3' : extended ? 'v0cap-phoenix-signal-graph-v2' : phoenixSignalGraphVersion, nodes, outputs };
+  return { version: drafts.some(d => d.lookbackMs) ? breakoutGraphVersion : composite ? 'v0cap-phoenix-signal-graph-v3' : extended ? 'v0cap-phoenix-signal-graph-v2' : phoenixSignalGraphVersion, nodes, outputs };
 }

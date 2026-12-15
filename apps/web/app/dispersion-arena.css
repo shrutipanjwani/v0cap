@@ -1,0 +1,98 @@
+.product.experiment-page {
+  min-height:100svh;
+  color-scheme:dark;
+  color:#ededee;
+  background:#181819;
+  font-family:-apple-system,BlinkMacSystemFont,'DM Sans Variable',sans-serif;
+}
+.experiment-shell {
+  max-width:1040px;
+  margin:auto;
+  padding:clamp(24px,4vw,56px) clamp(16px,3.6vw,48px) 80px;
+  font-variant-numeric:tabular-nums;
+}
+.exp-heading,.exp-card-head,.exp-contract,.exp-controls,.exp-tools,.exp-tools form {
+  display:flex;
+  align-items:center;
+  gap:12px;
+}
+.exp-heading,.exp-card-head,.exp-controls { justify-content:space-between; }
+.exp-heading { flex-wrap:wrap; margin-bottom:22px; }
+.exp-heading h1 { margin:5px 0 0; font-size:clamp(23px,3vw,34px); font-weight:540; line-height:1.13; letter-spacing:-.048em; }
+.exp-heading p,.experiment-shell small,.exp-controls > span { font-size:12px; color:#aaaab0; }
+.exp-heading p { margin:0; }
+.exp-state { padding:6px 10px; border:1px solid #38383a; border-radius:var(--radius-control); background:#232324; color:#c2c2c6; font-size:12px; }
+.exp-card,.exp-proof {
+  min-width:0;
+  padding:5px;
+  border:1px solid #38383a;
+  border-radius:var(--radius-card);
+  background:#242425;
+  box-shadow:inset 0 1px #ffffff06,0 3px 12px #0002;
+}
+.exp-card-head { padding:14px 15px 17px; }
+.exp-contract { gap:9px; }
+.exp-contract-icon { display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:var(--radius-control); border:1px solid #49494c; background:#353538; }
+.exp-contract-icon img { filter:grayscale(1) brightness(1.4); }
+.exp-card-head h2 { font-size:15px; font-weight:550; margin:0 0 2px; letter-spacing:-.025em; }
+.exp-card-head h2 span { color:#a0a0a4; }
+.exp-amount { text-align:right; }
+.exp-amount strong { display:block; font-size:18px; font-weight:560; letter-spacing:-.035em; }
+.switching-figure { display:inline-grid; position:relative; overflow:hidden; vertical-align:bottom; }
+.switching-figure > :first-child { position:absolute; inset:0; opacity:0; white-space:nowrap; pointer-events:none; }
+.exp-inset { padding:7px 13px 2px; border-radius:var(--radius-inset); background:#1c1c1d; border:1px solid #323234; box-shadow:inset 0 1px 3px #0003; }
+.exp-controls { flex-wrap:wrap; gap:6px; padding:4px 1px; }
+.exp-tabs { display:inline-flex; flex-wrap:wrap; gap:1px; padding:3px; border-radius:var(--radius-inset); background:#29292b; }
+.experiment-shell button { font:inherit; color:inherit; cursor:pointer; }
+.exp-tabs button { padding:5px 8px; border:0; border-radius:var(--radius-control); background:transparent; color:#aaaab0; font-size:11px; font-weight:500; }
+.exp-tabs button[aria-pressed=true] { color:#fafafa; background:#424245; box-shadow:inset 0 1px #ffffff18,0 1px 3px #0006; }
+.exp-tabs button:hover { color:white; }
+.exp-trace { margin:10px 0 0; }
+.exp-plot { position:relative; width:100%; border-radius:var(--radius-control); cursor:crosshair; touch-action:pan-y; }
+.exp-plot canvas { display:block; width:100%; height:100%; }
+.exp-trace figcaption { display:flex; justify-content:space-between; padding:4px 12px 8px 10px; color:#9d9da2; font-size:10px; }
+.exp-crosshair { position:absolute; inset-block:0; border-left:1px dashed #c5c5cd; pointer-events:none; }
+.exp-hover { position:absolute; top:6px; width:min(238px,calc(100% - 6px)); box-sizing:border-box; padding:9px 12px; border:1px solid #545459; border-radius:var(--radius-inset); background:#28282bf5; color:#efeff0; box-shadow:0 5px 20px #0005; font-size:12px; line-height:1.4; pointer-events:none; }
+.exp-hover time { color:#c4c4c9; font-size:11px; }
+.exp-hover div { display:grid; margin-top:6px; }
+.exp-hover b { font-weight:560; }
+.exp-hover div span,.exp-hover small { color:#c8c8cc; }
+.exp-hover small { display:block; margin-top:5px; }
+.exp-empty-chart { display:grid; place-items:center; min-height:230px; color:#a7a7ab; font-size:13px; }
+.exp-positions { margin:18px 0 12px; }
+.exp-positions > div { overflow-x:auto; border:1px solid #39393b; border-radius:var(--radius-inset); }
+.exp-positions table { width:100%; border-collapse:collapse; text-align:left; font-size:13px; }
+.exp-positions td,.exp-positions th { padding:11px 14px; border-bottom:1px solid #323234; }
+.exp-positions :is(td,th):not(:first-child) { text-align:right; white-space:nowrap; }
+.exp-positions thead th { color:#ababaf; background:#202021; font-size:11px; font-weight:450; }
+.exp-positions tbody tr:last-child > * { border:0; }
+.exp-positions tr[data-selected=true] { background:#29292b; }
+.exp-positions th button { display:inline-flex; align-items:center; gap:6px; padding:3px 0; border:0; background:transparent; font-weight:550; white-space:nowrap; }
+.exp-positions th i { display:inline-block; width:7px; height:7px; border-radius:100%; }
+.exp-positions th small { font-size:10px; font-weight:450; }
+.exp-positions td:nth-child(2) { font-weight:550; }
+.exp-tools,.exp-tools form { flex-wrap:wrap; }
+.exp-tools { margin:14px 0; }
+.exp-tools form { gap:8px; font-size:12px; }
+.exp-tools button { padding:7px 10px; border:1px solid #464649; border-radius:var(--radius-control); background:#333335; color:#ededee; font-size:12px; }
+.exp-tools input { width:56px; padding:6px; border:1px solid #49494d; border-radius:var(--radius-control); background:#19191a; color:white; }
+.experiment-shell :is(button,a,input,.exp-plot):focus-visible { outline:2px solid #c9c9ce; outline-offset:2px; }
+.exp-inspector > a { display:inline-block; margin-bottom:16px; color:#e6e6e9; text-decoration:underline; text-underline-offset:3px; font-size:12px; }
+.exp-proof { padding:18px; }
+.exp-proof h2 { margin:4px 0; font-size:18px; font-weight:550; }
+.exp-proof p,.exp-readings span { color:#bebec3; font-size:13px; line-height:1.5; }
+.exp-readings { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:4px; }
+.exp-readings > div { display:grid; align-content:start; gap:6px; padding:11px 10px; border-radius:var(--radius-control); background:#1c1c1d; }
+.arena-demo-link { max-width:1240px; margin:20px auto; padding:0 24px; font-size:14px; }
+@media(max-width:550px) {
+  .experiment-shell { padding-inline:12px; }
+  .exp-heading { gap:8px; margin-bottom:15px; }
+  .exp-state { font-size:11px; }
+  .exp-card-head { padding:10px 7px 12px; }
+  .exp-inset { padding:5px; }
+  .exp-controls { flex-direction:column; align-items:flex-start; }
+  .exp-tabs button { padding:5px; }
+  .exp-positions :is(td,th) { padding:9px 7px; }
+  .exp-positions table { font-size:12px; }
+  .exp-positions th button { flex-wrap:wrap; }
+}

@@ -1,0 +1,12 @@
+.run-history { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 5px 12px; margin-top: 20px; }
+.run-history svg { width: 100%; height: clamp(96px, 12vw, 156px); overflow: visible; }
+.run-history circle { fill: currentColor; }
+.run-scale { display: flex; flex-direction: column; justify-content: space-between; padding-block: 4px; font-variant-numeric: tabular-nums; }
+.run-scale:has(:only-child) { justify-content: center; }
+.run-gridline, .run-trace { vector-effect: non-scaling-stroke; fill: none; }
+.run-gridline { stroke: #303030; }
+.run-trace { stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+.run-primary-trace .run-trace { stroke-width: 2; }
+.run-sample-note { margin: 10px 0 0; color: #b1b1b1; font-size: 12px; }
+.run-axis { grid-column: 2; display: flex; justify-content: space-between; }
+.run-axis, .run-scale { color: #aaa; font-size: 12px; }

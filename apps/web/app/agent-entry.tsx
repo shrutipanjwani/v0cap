@@ -12,12 +12,12 @@ const logos = [
   ['Grok', 'grok'],
 ];
 
-export default function AgentEntry({ label }: { label: string }) {
+export default function AgentEntry({ label, initialIdea = '' }: { label: string; initialIdea?: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const promptText = useRef<HTMLParagraphElement>(null);
   const [origin, setOrigin] = useState('');
   const [host, setHost] = useState('');
-  const [idea, setIdea] = useState('');
+  const [idea, setIdea] = useState(initialIdea);
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
   const prompt = agentPrompt(origin, idea, host);
 

@@ -90,7 +90,7 @@ async function capture(run: Run, lock: DirectionalShadowLock, folder: string, re
     ? lock.signalGraph.nodes.flatMap(node => node.op === 'recorded-metric' ? [node.metric] : []) : []);
   const flow = metrics.has('taker_buy_share_pct') || metrics.has('taker_volume_usd');
   const suffix = resumed ? '-resume-' + run.saved : '';
-  if (metrics.has('cross_venue_basis_range_bps') && !run.packets().some(packet => packet.event.kind === 'cross-venue-context')) {
+  if ((metrics.has('cross_venue_basis_range_bps') || metrics.has('relative_perp_premium_bps')) && !run.packets().some(packet => packet.event.kind === 'cross-venue-context')) {
     const path = process.env.V0CAP_SHARED_PERP_CONTEXT;
     if (path) {
       const context = JSON.parse(await readFile(path, 'utf8')) as CrossVenuePerpContext & { market?: string };
@@ -100,7 +100,7 @@ async function capture(run: Run, lock: DirectionalShadowLock, folder: string, re
       record({ kind: 'cross-venue-context', market: rules.symbol + '-PERP', context });
     }
   }
-  const basis = metrics.has('mark_to_index_basis_bps') && capturePhoenixBasis(join(folder, 'basis' + suffix + '.ndjson'),
+  const basis = (metrics.has('mark_to_index_basis_bps') || metrics.has('relative_perp_premium_bps')) && capturePhoenixBasis(join(folder, 'basis' + suffix + '.ndjson'),
     Math.max(1, lock.throughAt - Date.now()), stop.signal, rules.symbol, frame => {
       if (frame.receivedAt <= lock.throughAt) record({ kind: 'perp-basis', frame }, frame.receivedAt);
     }).catch(error => { failure = error; stop.abort(); });

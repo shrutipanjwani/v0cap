@@ -5,7 +5,7 @@ import '../../simulation-home.css';
 export default async function Connect({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   return (
-    <div className="product simulation-home">
+    <div className="product internal-app connect-surface">
       <ProductNav />
       <Approval id={id} />
     </div>

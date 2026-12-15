@@ -1,13 +1,13 @@
 'use client';
 import { useEffect, useState } from 'react';
-import type { ArenaInstrument } from '@market-reps/arena-contract';
+import { btcSettings, type BtcExperiment, type ArenaInstrument, type DispersionExperiment } from '@market-reps/arena-contract';
 import WalletAccess from '../wallet-access';
 import type { Identity } from '../wallet-access';
 import { requestArena } from '../arena-api';
 
 export default function Approval({ id }: { id: string }) {
   const base = '/api/agent-connections/' + encodeURIComponent(id);
-  const [grant, setGrant] = useState<{ name: string; host: string; approved: boolean }>();
+  const [grant, setGrant] = useState<{ name: string; host: string; approved: boolean; experiment?: DispersionExperiment|BtcExperiment }>();
   const [markets, setMarkets] = useState<string[]>([]);
   const [user, setUser] = useState<Identity>(),
     [market, setMarket] = useState('SOL-PERP'),
@@ -15,14 +15,18 @@ export default function Approval({ id }: { id: string }) {
   const [error, fail] = useState(''),
     [workspace, done] = useState(''),
     [busy, wait] = useState(false);
+  const [catalogError,setCatalogError]=useState('');
   useEffect(() => {
     const abort = new AbortController();
-    const load = () =>
-      requestArena<Identity>('/api/identity', { signal: abort.signal })
-        .then(setUser)
-        .catch(() => {
-          if (!abort.signal.aborted) fail('Account service unavailable.');
-        });
+    const load = async () => {
+      try {
+        const [identity,connection] = await Promise.all([
+          requestArena<Identity>('/api/identity',{signal:abort.signal}),
+          requestArena<NonNullable<typeof grant>>(base,{signal:abort.signal}),
+        ]);
+        if (!abort.signal.aborted) {setUser(identity);setGrant(connection);}
+      } catch(e) {if (!abort.signal.aborted) fail(e instanceof Error ? e.message : 'Connection unavailable.');}
+    };
     void load();
     void requestArena<{ markets: ArenaInstrument[] }>('/api/phoenix/markets', { signal: abort.signal })
       .then((catalog) => {
@@ -31,12 +35,7 @@ export default function Approval({ id }: { id: string }) {
         setMarket(options.includes('SOL-PERP') ? 'SOL-PERP' : (options[0] ?? ''));
       })
       .catch(() => {
-        if (!abort.signal.aborted) fail('Could not load Phoenix markets.');
-      });
-    void requestArena<NonNullable<typeof grant>>(base, { signal: abort.signal })
-      .then(setGrant)
-      .catch((e) => {
-        if (!abort.signal.aborted) fail(e.message);
+        if (!abort.signal.aborted) setCatalogError('Could not load Phoenix markets. Refresh to retry.');
       });
     window.addEventListener('v0cap-identity', load);
     return () => {
@@ -44,17 +43,19 @@ export default function Approval({ id }: { id: string }) {
       window.removeEventListener('v0cap-identity', load);
     };
   }, [base]);
+  const plan = grant?.experiment;
   async function approve(e: React.FormEvent) {
     e.preventDefault();
     wait(true);
     fail('');
     try {
-      const r = await requestArena<{ thesisId: string }>(base + '/approve', {
+      const r = await requestArena<{ thesisId: string; arenaPath?:string }>(base + '/approve', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ market, notionalUsd: Number(size), visibility: 'private' }),
+        body: JSON.stringify({ market:plan?.market ?? market, notionalUsd:plan?.notionalUsd ?? Number(size), visibility: 'private' }),
       });
-      done(r.thesisId);
+      if (r.arenaPath) window.location.assign(r.arenaPath);
+      else done(r.thesisId);
     } catch (e) {
       fail(e instanceof Error ? e.message : 'Approval failed.');
     } finally {
@@ -66,9 +67,10 @@ export default function Approval({ id }: { id: string }) {
       <p className="eyeline">Agent connection</p>
       <h1>{grant?.name ?? 'Connect an agent'}</h1>
       {grant &&
-        (workspace || grant.approved ? (
+        (workspace || (grant.approved && !plan) ? (
           <>
-            <p>Approved. Return to your agent to submit a strategy.</p>
+            <p>This paper connection has been approved.</p>
+            {!user?.signedIn && <WalletAccess/>}
             {workspace && <a href={'/terminal?view=workspace&accountThesis=' + workspace + '&market=' + market}>Open workspace</a>}
           </>
         ) : (
@@ -78,6 +80,12 @@ export default function Approval({ id }: { id: string }) {
                 {grant.host} is requesting permission to write strategy rules and run paper simulations for seven days.
                 You can revoke access from your account.
               </p>
+              {plan ? <section className="approval-plan">
+                <h2>{plan.market==='BTC-PERP'?btcSettings[plan.preset].name:'SOL breakout comparison'}</h2>
+                <p>Phoenix {plan.market} · ${plan.notionalUsd.toLocaleString('en-US')} paper per strategy</p>
+                {plan.market==='BTC-PERP' ? <p>{btcSettings[plan.preset].parameter} · {plan.values.join(' / ')} · original first</p> : <><p>Buy above the prior 15-minute high when eight-venue dispersion is within the limit.</p>
+                <ol>{plan.limitsBps.map((limit,i)=><li key={limit}><b>{i === 0 ? 'Your original' : 'Variation '+i}</b> · {limit} bps</li>)}</ol></>}
+              </section> : <>
               <label>
                 Market{' '}
                 <select value={market} onChange={(e) => setMarket(e.target.value)}>
@@ -98,10 +106,12 @@ export default function Approval({ id }: { id: string }) {
                   onChange={(e) => setSize(e.target.value)}
                 />
               </label>
+              </>}
+              {!plan && catalogError && <p role="alert">{catalogError}</p>}
               <p>Runs start private. You can publish individual results from your workspace.</p>
               {user?.signedIn && (
-                <button disabled={busy || !markets.length} type="submit">
-                  {busy ? 'Approving…' : 'Approve paper agent'}
+                <button disabled={busy || (!plan && !markets.length)} type="submit">
+                  {busy ? 'Opening workspace…' : plan ? (grant.approved ? 'Open paper experiment' : 'Approve paper workspace') : 'Approve paper agent'}
                 </button>
               )}
             </form>

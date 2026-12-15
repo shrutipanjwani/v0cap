@@ -7,7 +7,7 @@
   margin: auto;
   padding: clamp(20px, 3vw, 28px);
   border: 1px solid #353535;
-  border-radius: 20px;
+  border-radius: var(--radius-card);
   background: #202020;
   color: #f4f4f4;
   text-align: left;
@@ -36,7 +36,7 @@
 .agent-prompt-sheet {
   margin-block: 20px;
   padding: clamp(16px, 2.5vw, 22px);
-  border-radius: 14px;
+  border-radius: var(--radius-inset);
   background: #eee;
   color: #171717;
 }
@@ -52,10 +52,10 @@
 .agent-prompt-custom summary { width: fit-content; cursor: pointer; }
 .agent-prompt-custom label { display: grid; gap: 4px; margin-top: 10px; }
 .agent-prompt-custom :is(textarea, select) {
-  width: 100%; padding: 8px; border: 1px solid #aaa; border-radius: 4px; background: white; color: #171717; font: inherit;
+  width: 100%; padding: 8px; border: 1px solid #aaa; border-radius: var(--radius-control); background: white; color: #171717; font: inherit;
 }
 .agent-prompt-sheet > button {
-  border: 0; border-radius: 4px; padding: 10px 16px; background: #171717; color: white;
+  border: 0; border-radius: var(--radius-control); padding: 10px 16px; background: #171717; color: white;
   font: 600 13px var(--font-sans); cursor: pointer;
 }
 .agent-prompt-sheet > small { display: block; margin-top: 8px; }

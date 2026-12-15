@@ -1,3 +1,6 @@
+import { Suspense } from 'react';
+import { publicArenaSnapshot } from './public-arena-snapshot';
+import type { ArenaSimulation } from '@market-reps/arena-contract';
 import RecordedRoundHero from './recorded-round-hero';
 import { HowItWorks, LandingGuide, LandingFooter } from './landing-guide';
 import './landing-guide.css';
@@ -31,18 +34,27 @@ const frames = round.comparisons.flatMap(({ book, sides }) => {
   ];
 });
 
+export const viewport = { themeColor:'#f7f3e9', colorScheme:'light' };
+
 export default function Home() {
   return (
     <div className="product simulation-home landing-page">
       <ProductNav />
       <LegacyAnchor />
-      <SimulationHome recorded={<RecordedRoundHero round={round as RecordedRound} />} recordedMarket={round.instrument.symbol} guide={<LandingGuide />}>
-        <HowItWorks />
-        <StrategyTemplates />
-        <TerminalShowcase frames={frames} market={round.instrument.symbol} />
-      </SimulationHome>
+      <Suspense fallback={<HomeArena />}><PublishedHomeArena /></Suspense>
       <LandingFooter />
       <PromptCopy mode="dock" />
     </div>
   );
+}
+
+function HomeArena({initial}:{initial?:ArenaSimulation[]}) {
+  return (<SimulationHome initial={initial} recorded={<RecordedRoundHero round={round as RecordedRound} />} recordedMarket={round.instrument.symbol} guide={<LandingGuide />}>
+        <HowItWorks />
+        <StrategyTemplates />
+        <TerminalShowcase frames={frames} market={round.instrument.symbol} />
+      </SimulationHome>);
+}
+async function PublishedHomeArena() {
+  return <HomeArena initial={await publicArenaSnapshot()} />;
 }

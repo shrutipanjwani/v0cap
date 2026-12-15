@@ -32,17 +32,18 @@ export function parseMetricQueries(input: unknown): LabMetricQuery[] {
 }
 
 export function parseLabDraft(input: unknown): LabDraft {
-  const { kind, threshold, variantId, conditions } = fields(input, ['kind', 'threshold', 'variantId', 'conditions']);
+  const { kind, threshold, lookbackMs, variantId, conditions } = fields(input, ['kind', 'threshold', 'lookbackMs', 'variantId', 'conditions']);
   if (typeof kind !== 'string' || !Object.hasOwn(labSignals, kind)) throw new Error('Choose a supported base rule.');
   const base = kind as LabKind;
   const range = labSignals[base];
-  if (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold < range.min || threshold > range.max) {
+  if (lookbackMs !== undefined && (kind !== 'breakout' || lookbackMs !== 900_000 || threshold !== 0)) throw Error('Use a zero breakout threshold with the 15-minute lookback.');
+  if (typeof threshold !== 'number' || !Number.isFinite(threshold) || (lookbackMs === undefined && threshold < range.min) || threshold > range.max) {
     throw new Error(`The ${range.name} threshold must be between ${range.min} and ${range.max}.`);
   }
   if (variantId !== undefined && (typeof variantId !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/.test(variantId))) {
     throw new Error('Use a lowercase variantId starting with a letter, up to 40 letters, digits or hyphens.');
   }
-  const draft: LabDraft = { kind: base, threshold, ...(typeof variantId === 'string' && { variantId }) };
+  const draft: LabDraft = { kind: base, threshold, ...(lookbackMs === 900_000 && {lookbackMs}), ...(typeof variantId === 'string' && { variantId }) };
   if (conditions === undefined) return draft;
   if (!draft.variantId || !Array.isArray(conditions) || !conditions.length || conditions.length > 4) {
     throw new Error('A composed rule requires a variantId and one to four conditions.');
@@ -65,6 +66,8 @@ export function parseLabDraft(input: unknown): LabDraft {
     bounds.set(key, { ...previous, [operator]: value });
     return { ...query, operator, threshold: Object.is(value, -0) ? 0 : value };
   });
+  if (draft.lookbackMs && normalized.some(rule => rule.metric !== 'cross_venue_price_dispersion_bps'))
+    throw Error('Minute breakout drafts accept eight-venue price dispersion conditions.');
   normalized.sort((left, right) => {
     const a = JSON.stringify(left);
     const b = JSON.stringify(right);

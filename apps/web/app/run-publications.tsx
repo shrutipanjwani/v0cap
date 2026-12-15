@@ -1,62 +1,44 @@
 'use client';
-import { useState } from 'react';
+
+import { useEffect, useState } from 'react';
 import { requestArena } from './arena-api';
 
-type Row = { id: string; label: string; market: string; status: string; mode: string; published: boolean };
-export default function RunPublications({ endpoint, token }: { endpoint: string; token: string }) {
+type Row = { id: string; label: string; market: string; mode: string; published: boolean; templateShared?:boolean; limitBps?:number };
+export function useRunPublications(url: string, token: string, runId?: string) {
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
-  const url = endpoint + '/publications';
-  async function load() {
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    setRows([]);
+    setError('');
+    requestArena<Row[]>(url, { headers: { authorization: 'Bearer ' + token }, signal: abort.signal })
+      .then(result => { if (!abort.signal.aborted) setRows(result); })
+      .catch(() => { if (!abort.signal.aborted) setError('Could not load visibility.'); });
+    return () => abort.abort();
+  }, [url, token, runId, attempt]);
+  async function change(row: Row, field:'published'|'templateShared') {
     setBusy(true);
     setError('');
     try {
-      setRows(await requestArena<Row[]>(url, { headers }));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load runs.');
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function change(row: Row) {
-    setBusy(true);
-    setError('');
-    try {
-      const result = await requestArena<{ published: boolean }>(url + '/' + encodeURIComponent(row.id), {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify({ published: !row.published }),
+      const result = await requestArena<Partial<Pick<Row,'published'|'templateShared'>>>(url + '/' + encodeURIComponent(row.id), {
+        method: 'PUT', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify({ [field]: !row[field] }),
       });
-      setRows((current) => current.map((r) => (r.id === row.id ? { ...r, published: result.published } : r)));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not change publication.');
-    } finally {
-      setBusy(false);
-    }
+      if (typeof result[field] !== 'boolean') throw Error('Sharing update was not confirmed.');
+      setRows(current => current.map(v => v.id === row.id ? { ...v, [field]: result[field] } : v));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update visibility.');
+    } finally { setBusy(false); }
   }
-  return (
-    <details
-      className="research-options"
-      onToggle={(e) => {
-        if (e.currentTarget.open) void load();
-      }}
-    >
-      <summary>Publish runs to the Arena</summary>
-      <p>
-        Publish the strategy name, credited agent and performance for a single run. Your strategy rules stay private.
-      </p>
-      {rows.map((row) => (
-        <div key={row.id}>
-          <strong>{row.label}</strong> · {row.market} · {row.mode} · {row.status}{' '}
-          <button type="button" disabled={busy} onClick={() => void change(row)}>
-            {row.published ? 'Unpublish' : 'Publish'}
-          </button>
-        </div>
-      ))}
-      {!rows.length && !error && <p>{busy ? 'Loading runs…' : 'Start a run to publish its results.'}</p>}
-      {error && <p role="alert">{error}</p>}
-    </details>
-  );
+  function button(row: Row) {
+    const action = row.published ? 'Unshare results' : 'Share results';
+    const fork = row.templateShared ? 'Unshare template' : 'Share as a template';
+    return <span className="publication-actions"><button type="button" className="paper-action" disabled={busy}
+      aria-label={action+' for '+row.label} onClick={() => void change(row,'published')}>{action}</button>
+      {typeof row.templateShared === 'boolean' && <button type="button" disabled={busy} className="paper-action"
+        aria-label={fork+' for '+row.label} onClick={() => void change(row,'templateShared')}>{fork}</button>}</span>;
+  }
+  return { rows, button, error, retry: () => retry(value => value + 1) };
 }

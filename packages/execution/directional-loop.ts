@@ -8,7 +8,7 @@ export type DirectionalProposal = { leg: DirectionalLeg; decisionAt: number; arr
 export type DirectionalTerms = { requestedBaseLots: string; limitPriceQuoteLotsPerUnit: string };
 export type DirectionalIntent = Omit<DirectionalProposal, 'reduceBaseLots'> & { orderId: number; terms?: DirectionalTerms };
 
-export type DirectionalEvent = { kind: 'market'; windowAt: number } | { kind: 'retry-exit' } | { kind: 'timer'; action: 'exit' | 'arrival' } |
+export type DirectionalEvent = { kind: 'market'; windowAt: number } | { kind: 'retry-exit' | 'discard-pending' } | { kind: 'timer'; action: 'exit' | 'arrival' } |
   { kind: 'account'; orderId: number; filledBaseLots: string } | { kind: 'funding'; effectiveAt: number; rateQuoteLotsPerBaseLot: string };
 
 type Transition = { kind: 'intent' | 'arrival'; intent: DirectionalIntent } | { kind: 'skip'; reason: 'entry-cutoff' | 'position' | 'order-pending' | 'window-limit' } |
@@ -21,7 +21,7 @@ type DirectionalCheckpoint = {
   position: bigint;
 };
 
-export function startDirectionalLoop(startedAt: number, policy: { holdMs: number; latencyMs: number; entryCutoffAt?: number; deferredSettlement?: boolean },
+export function startDirectionalLoop(startedAt: number, policy: { holdMs: number; latencyMs: number; entryCutoffAt?: number; deferredSettlement?: boolean; bookWindow?: boolean },
   price: (proposal: DirectionalProposal) => DirectionalTerms | undefined, externalJournal?: OrderJournal, saved?: DirectionalCheckpoint) {
   if (saved && externalJournal) throw new Error('Paper checkpoints require an isolated journal.');
   const journal = externalJournal ?? createOrderJournal(saved?.position);
@@ -53,6 +53,11 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
       return { kind: 'intent', intent: pending };
     }
     switch (event.kind) {
+      case 'discard-pending':
+        if (!policy.bookWindow || !pending || awaitingAccount) throw Error('Cannot discard this order.');
+        if (pending.terms) journal.append([{kind:'rejected', eventId:pending.orderId+':gap', orderId:String(pending.orderId), receivedAt:at}]);
+        pending = undefined;
+        return {kind:'skip',reason:'order-pending'};
       case 'retry-exit':
         if (!canRetryExit(at)) throw new Error('No residual exit is eligible for retry.');
         return submit('exit');
@@ -70,7 +75,7 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
           exitDueAt = Infinity;
           return submit('exit');
         }
-        if (!pending || awaitingAccount || at !== pending.arrivalAt) throw new Error('Unexpected directional order arrival.');
+        if (!pending || awaitingAccount || (policy.bookWindow ? at < pending.arrivalAt : at !== pending.arrivalAt)) throw new Error('Unexpected directional order arrival.');
         awaitingAccount = true;
         return { kind: 'arrival', intent: pending };
       case 'account': {
@@ -80,7 +85,7 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
         if (filled > BigInt(pending.terms?.requestedBaseLots ?? '0') || (pending.leg === 'exit' && filled > position)) {
           throw new Error('Paper account fill exceeded the directional order or position.');
         }
-        if (filled > 0n && fundingTimes.has(at)) throw new Error('A simulated fill and a Phoenix funding event share a timestamp. Settlement ordering is ambiguous.');
+        if (!policy.bookWindow && filled > 0n && fundingTimes.has(at)) throw new Error('A simulated fill and a Phoenix funding event share a timestamp. Settlement ordering is ambiguous.');
         const intent = pending;
         if (intent.terms) {
           const orderId = String(intent.orderId);
@@ -96,7 +101,7 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
           if (intent.leg === 'entry') exitDueAt = at + policy.holdMs;
           inventory.push({ at, position: after });
         }
-        if (policy.deferredSettlement && intent.leg === 'exit' && after > 0n) exitDueAt = at + policy.holdMs;
+        if (policy.deferredSettlement && !policy.bookWindow && intent.leg === 'exit' && after > 0n) exitDueAt = at + policy.holdMs;
         pending = undefined;
         awaitingAccount = false;
         return { kind: 'account', intent, before: position, after };
@@ -105,7 +110,7 @@ export function startDirectionalLoop(startedAt: number, policy: { holdMs: number
         const effectiveAt = event.effectiveAt;
         if (!Number.isSafeInteger(effectiveAt) || effectiveAt <= 0 || effectiveAt > at || fundingTimes.has(effectiveAt) ||
             !/^-?\d{1,25}$/.test(event.rateQuoteLotsPerBaseLot)) throw new Error('Invalid or duplicated directional funding event.');
-        if (inventory.some(row => row.at === effectiveAt)) throw new Error('A simulated fill and a Phoenix funding event share a timestamp. Settlement ordering is ambiguous.');
+        if (!policy.bookWindow && inventory.some(row => row.at === effectiveAt)) throw new Error('A simulated fill and a Phoenix funding event share a timestamp. Settlement ordering is ambiguous.');
         fundingTimes.add(effectiveAt);
         let index = inventory.length - 1;
         while (index >= 0 && inventory[index].at >= effectiveAt) index--;

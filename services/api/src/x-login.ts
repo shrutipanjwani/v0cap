@@ -33,7 +33,9 @@ export function registerXLogin(
     if (!origin) return reply.code(403).send({ error: 'Open sign-in on v0cap.' });
     if (!client || !secret) return reply.code(503).send({ error: 'X sign-in is awaiting app configuration.' });
     const back = request.body?.back;
-    const returnTo = typeof back === 'string' && /^\/connect\/[a-f0-9-]{36}$/.test(back) ? back : '/';
+    const dest = typeof back === 'string' && back.length <= 1024 ? URL.parse(back,origin) : null;
+    const returnTo = dest?.origin === origin && (['/arena','/terminal','/strategies'].includes(dest.pathname) ||
+      /^\/connect\/[a-f0-9-]{36}$/.test(dest.pathname)) ? dest.pathname+dest.search : '/';
     const state = random(),
       browser = random(),
       verifier = random();

@@ -3,7 +3,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestArena } from './arena-api';
 
-type Variant = {
+import type { ArenaExperiment } from '@market-reps/arena-contract';
+import PaperHistory from './paper-history';
+import { useRunPublications } from './run-publications';
+import WorkspaceComparison from './workspace-comparison';
+export type PaperVariant = {
+  curve: number[];
+  closed: number;
+  closedNetUsd: number;
+  id?:string;
+  experiment?:ArenaExperiment;
   name: string;
   reference: string;
   fills: number;
@@ -21,139 +30,50 @@ type Run = {
   error: string | null;
   lockedAt: number;
   commitment: string;
+  attribution?: unknown[];
   summary: {
     lastAt: number;
     lastBookAt: number | null;
     bookAvailable: boolean;
     gaps: number;
     missingFunding: number;
-    variants: Variant[];
+    variants: PaperVariant[];
   } | null;
 };
-type Visit = { id: string; fills: number; skips: number };
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
-const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 });
-
-type LedgerPage = {
-  next: number | null;
-  entries: {
-    sequence: number;
-    at: number;
-    changes: {
-      decisions: { reference: string; action: string }[];
-      accounts: { reference: string; leg: string; filledBaseLots: string; reason?: string; feeQuoteLots: string }[];
-      funding: { reference: string; paymentQuoteLots: string }[];
-      intents: { reference: string; orderId: number; leg: string }[];
-    };
-  }[];
-};
-function PaperHistory({ url, token, variants }: { url: string; token: string; variants: Variant[] }) {
-  const [open, setOpen] = useState(false),
-    [before, setBefore] = useState<number>(),
-    [page, setPage] = useState<LedgerPage>(),
-    [error, setError] = useState('');
-  useEffect(() => {
-    if (!open) return;
-    const stop = new AbortController();
-    setPage(undefined);
-    setError('');
-    requestArena<LedgerPage>(url + (before ? '?before=' + before : ''), {
-      headers: { Authorization: 'Bearer ' + token },
-      signal: stop.signal,
-    })
-      .then((data) => {
-        if (!stop.signal.aborted) setPage(data);
-      })
-      .catch(() => {
-        if (!stop.signal.aborted) setError('Could not load the paper ledger.');
-      });
-    return () => stop.abort();
-  }, [url, token, open, before]);
-  const label = (ref: string) => variants.find((v) => v.reference === ref)?.name ?? ref;
-  return (
-    <details
-      onToggle={(e) => {
-        setOpen(e.currentTarget.open);
-        if (!e.currentTarget.open) setBefore(undefined);
-      }}
-    >
-      <summary>Inspect decision and fill ledger</summary>
-      {error && <p role="alert">{error}</p>}
-      {open && !page && !error && <p>Loading ledger…</p>}
-      {page && (
-        <>
-          {!page.entries.length && <p>Waiting for the first decision.</p>}
-          <ol>
-            {page.entries.map(({ sequence, at, changes }) => (
-              <li key={sequence}>
-                <time dateTime={new Date(at).toISOString()}>{new Date(at).toLocaleTimeString()}</time>
-                {changes.decisions.map((d) => (
-                  <div key={'decision' + d.reference}>
-                    {label(d.reference)} · {d.action.replaceAll('-', ' ')}
-                  </div>
-                ))}
-                {changes.intents.map((i) => (
-                  <div key={'intent' + i.reference + i.orderId}>
-                    {label(i.reference)} · {i.leg} order #{i.orderId}
-                  </div>
-                ))}
-                {changes.accounts.map((f, i) => (
-                  <div key={'fill' + i}>
-                    {label(f.reference)} · {f.leg} · {f.filledBaseLots} lots filled ·{' '}
-                    {money.format(Number(f.feeQuoteLots) / 1e6)} fee {f.reason && '· ' + f.reason.replaceAll('-', ' ')}
-                  </div>
-                ))}
-                {changes.funding.map((f) => (
-                  <div key={'funding' + f.reference}>
-                    {label(f.reference)} · {money.format(Number(f.paymentQuoteLots) / 1e6)} funding
-                  </div>
-                ))}
-              </li>
-            ))}
-          </ol>
-          {page.next && (
-            <button className="button" onClick={() => setBefore(page.next!)}>
-              Earlier events
-            </button>
-          )}
-          {before && (
-            <button className="button" onClick={() => setBefore(undefined)}>
-              Latest events
-            </button>
-          )}
-        </>
-      )}
-    </details>
-  );
-}
-
 export default function ContinuousPaper({
-  url,
+  endpoint, workspaceId, onPaperWorkspace,
   token,
   version,
   rules,
-  size,
+  size, market,
 }: {
-  url: string;
+  endpoint: string; workspaceId: string; onPaperWorkspace: (id: string | undefined) => void;
   token: string;
   version: number;
   rules: string[];
-  size: number;
+  size: number; market:string;
 }) {
   const [run, setRun] = useState<Run | null>(null);
   const [loaded, setLoaded] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const previous = useRef<Visit | null>(null);
-  const key = 'v0cap-paper-visit:' + url;
+  const [history,setHistory] = useState<{experiments:{id:string;startedAt:number;arenaPath:string;status:string}[];next:number|null}>();
+  const [cursor,setCursor] = useState<number>();
+  const url = endpoint + '/continuous';
+  useEffect(()=>{
+    const abort=new AbortController();
+    requestArena<NonNullable<typeof history>>(endpoint+'/experiments'+(cursor?'?before='+cursor:''),{signal:abort.signal,headers:{Authorization:'Bearer '+token}})
+      .then(result=>{if (!abort.signal.aborted) setHistory(result);}).catch(()=>{if (!abort.signal.aborted) setHistory(undefined);});
+    return ()=>abort.abort();
+  },[endpoint,token,run?.id,cursor]);
+  const publications = useRunPublications(endpoint + '/publications', token, run?.id);
+  const hasRun = !!run;
+  useEffect(() => { if (hasRun) onPaperWorkspace(workspaceId); }, [hasRun, workspaceId, onPaperWorkspace]);
   const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
   const operation = useRef(0);
   useEffect(() => {
     let alive = true;
     const stop = new AbortController();
-    try {
-      previous.current = JSON.parse(localStorage.getItem(key) ?? 'null');
-    } catch {}
     async function read() {
       const sequence = ++operation.current;
       try {
@@ -179,24 +99,16 @@ export default function ContinuousPaper({
       stop.abort();
       clearInterval(polling);
     };
-  }, [url, token, key]);
-  const summary = run?.summary,
-    fills = summary?.variants.reduce((sum, row) => sum + row.fills, 0) ?? 0,
-    skips = summary?.variants.reduce((sum, row) => sum + row.skips, 0) ?? 0;
-  useEffect(() => {
-    if (run && summary)
-      try {
-        localStorage.setItem(key, JSON.stringify({ id: run.id, fills, skips }));
-      } catch {}
-  }, [key, run, summary, fills, skips]);
-  async function act(stop: boolean) {
+  }, [url, token]);
+  const summary = run?.summary;
+  async function act(stop: boolean, preset?:string) {
     setBusy(true);
     setError('');
     try {
       const data = await requestArena<{ run: Run }>(url + (stop ? '/stop' : ''), {
         method: 'POST',
         headers,
-        body: JSON.stringify(stop ? { runId: run?.id } : { reviewedVersion: version }),
+        body: JSON.stringify(stop ? { runId: run?.id } : { reviewedVersion: version,preset }),
       });
       operation.current++;
       setRun(data.run);
@@ -207,95 +119,42 @@ export default function ContinuousPaper({
       setBusy(false);
     }
   }
-  const running = run?.status === 'running',
-    prior = previous.current;
-  const fresh = summary?.bookAvailable && summary.lastBookAt && Date.now() - summary.lastBookAt <= 1000;
+  const running = run?.status === 'running';
+  const fresh = !!summary?.bookAvailable && summary.lastBookAt !== null && Date.now() - summary.lastBookAt <= 1000;
+  if (!loaded && !error) return <p role="status">Loading paper runs…</p>;
+  const publicationRows = new Map(summary?.variants.map(v => {
+    const matches = publications.rows.filter(row => v.id ? row.id === v.id :
+      row.mode === 'Continuous' && row.label === v.name && row.market === run?.market);
+    return [v.reference, matches.length === 1 ? matches[0] : undefined];
+  }));
+  const experiment = run && Array.isArray(run.attribution);
+  const otherRuns = experiment ? publications.rows : publications.rows.filter(row => !Array.from(publicationRows.values()).some(v => v?.id === row.id));
+  const stopButton = running && <button className="paper-action" type="button" disabled={busy} onClick={() => void act(true)}>
+    {busy ? 'Stopping…' : 'Stop paper run'}
+  </button>;
   return (
-    <section className="thesis-progress" aria-label="Continuous paper trading">
-      <h3>Continuous paper trading</h3>
-      {run && (
-        <p>
-          <strong>
-            {running
-              ? fresh
-                ? 'Receiving Phoenix books'
-                : 'Waiting for a fresh book'
-              : run.status === 'stopped'
-                ? 'Stopped'
-                : 'Recording interrupted'}
-          </strong>{' '}
-          · {run.market} · locked {new Date(run.lockedAt).toLocaleString()} ·{' '}
-          <code title={run.commitment}>{run.commitment.slice(0, 12)}</code>
-        </p>
-      )}
-      {summary && (
-        <>
-          <div style={{ overflowX: 'auto' }}>
-            <table>
-              <thead>
-                <tr>
-                  {['Frozen strategy', 'Filled orders', 'Open size', 'Fees', 'Funding received', 'Net P&L'].map((s) => (
-                    <th key={s} scope="col">
-                      {s}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {summary.variants.map((row) => (
-                  <tr key={row.reference}>
-                    <th scope="row">{row.name}</th>
-                    <td>{row.fills}</td>
-                    <td>
-                      {number.format(row.position)} {run!.market.replace(/-PERP$/, '')}
-                    </td>
-                    <td>{money.format(row.feesUsd)}</td>
-                    <td>{summary.missingFunding ? 'Pending' : money.format(row.fundingUsd)}</td>
-                    <td>
-                      {row.netUsd === null || (running && row.position !== 0 && !fresh)
-                        ? 'Awaiting evidence'
-                        : !row.fills
-                          ? 'No fills'
-                          : money.format(row.netUsd)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p>
-            {summary.lastBookAt
-              ? 'Last book ' + new Date(summary.lastBookAt).toLocaleTimeString()
-              : 'Waiting for first Phoenix book'}{' '}
-            · {skips} rule checks skipped
-            {summary.missingFunding > 0 && ' · ' + summary.missingFunding + ' funding settlements pending'}
-          </p>
-          {run && (
-            <PaperHistory key={run.id} url={url + '/' + run.id + '/ledger'} token={token} variants={summary.variants} />
-          )}
-          {prior?.id === run?.id && prior && (
-            <p>
-              Since your previous visit · {fills - prior.fills} new fills · {skips - prior.skips} additional skipped
-              checks
-            </p>
-          )}
-        </>
-      )}
-      {!running && (
-        <p>
-          Freeze {rules.length === 1 ? rules[0] : rules.length + ' strategy variants'} at {money.format(size)} per
-          entry. The server trades paper on fresh Phoenix books until you stop it.
-        </p>
-      )}
-      {running && <p>Stopping freezes the paper ledger, including any remaining position.</p>}
-      <button
-        className="button"
-        type="button"
-        disabled={busy || !loaded || (!running && !rules.length)}
-        onClick={() => void act(running)}
-      >
-        {busy ? 'Updating…' : running ? 'Stop paper run' : run ? 'Start new paper run' : 'Start continuous paper'}
-      </button>
+    <section className="paper-session" aria-label="Continuous paper trading">
+      {!!history?.experiments.length && <details className="paper-other-runs"><summary>Private experiment history</summary>
+        {history.experiments.map(e=><p key={e.id}><a href={e.arenaPath}>SOL breakout · {new Date(e.startedAt).toLocaleString()} · {e.status} ↗</a></p>)}
+        {history.next && <button onClick={()=>setCursor(history.next!)}>Earlier experiments</button>}{cursor && <button onClick={()=>setCursor(undefined)}>Latest experiments</button>}</details>}
+      {experiment ? <a className="paper-action" href={'/arena?' + new URLSearchParams({workspace:workspaceId, run:run.id})}>Open experiment</a> : run && summary ? <WorkspaceComparison
+        variants={summary.variants} market={run.market} status={run.status} lockedAt={run.lockedAt}
+        lastBookAt={summary.lastBookAt} missingFunding={summary.missingFunding} fresh={fresh} stopButton={stopButton}
+        publicationAction={v => { const row = publicationRows.get(v.reference); return row && publications.button(row); }}>
+          <PaperHistory key={run.id} runId={run.id} url={url + '/' + run.id + '/ledger'} token={token}
+            variants={summary.variants} running={running} />
+        </WorkspaceComparison>
+        : <h3>Continuous paper trading</h3>}
+      {running && !summary && !experiment && stopButton}
+      {!running && rules.length > 0 && <button className="paper-action" type="button" disabled={busy || !loaded} onClick={() => void act(false)}>
+        {busy ? 'Starting…' : run ? 'Start new paper run' : 'Start continuous paper'}
+      </button>}
+      {otherRuns.length > 0 && <details className="paper-other-runs"><summary>Other runs</summary>
+        {otherRuns.map(row => <div key={row.id}>{row.label} · {row.mode} {publications.button(row)}</div>)}
+      </details>}
+      {publications.error && <p role="alert">{publications.error} <button type="button" onClick={publications.retry}>Retry</button></p>}
+      {!running && loaded && market==='SOL-PERP' && size===200000 && rules.length===0 &&
+        <button className="button" type="button" disabled={busy} onClick={()=>void act(false,'sol-cohort-v1')}>Run SOL control experiments</button>}
       {(error || run?.error) && <p role="alert">{error || run?.error}</p>}
     </section>
   );

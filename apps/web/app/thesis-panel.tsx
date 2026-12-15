@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { isArenaMarket, marketBase, decisionsDiverge, describeLabRule, labMetrics, labRulePayload, labSignals, labVariantRef, remainingLabExposure, starterLabKinds, summarizeLabExecution } from '@market-reps/arena-contract';
 import type { ArenaInstrument, ArenaMarket, LabReport, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
-import RunPublications from './run-publications';
 import CapitalReadinessPanel from './capital-readiness';
 import ExecutionComparison from './execution-comparison';
 import ForwardRoundSummary from './forward-round-summary';
@@ -19,6 +18,7 @@ import StrategyLabChart, { labSeriesColor } from './strategy-lab-chart';
 import './research-start.css';
 import { requestArena } from './arena-api';
 import { connectionKey, rememberWorkspace } from './thesis-access';
+import WalletAccess, { type Identity } from './wallet-access';
 
 type Connection = { id: string; token: string; seen: number };
 type PinnedSkip = { evidence: SelectedSkip; url: string; expiresAt: number };
@@ -249,6 +249,7 @@ export default function ThesisPanel() {
   const [market, setMarket] = useState<ArenaMarket>('SOL-PERP');
   const [catalog, setCatalog] = useState<{ markets: ArenaInstrument[]; stale: boolean }>();
   const [workspaceError, setWorkspaceError] = useState('');
+  const [accountGate, setAccountGate] = useState<'signin' | 'unavailable'>();
   const [catalogError, setCatalogError] = useState('');
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -271,6 +272,7 @@ export default function ThesisPanel() {
   const [view, setView] = useState<'results' | 'rules' | 'capital'>();
   const [duration, setDuration] = useState(180);
   const [agent, setAgent] = useState<{ token: string; expiresAt: number }>();
+  const [paperWorkspace, setPaperWorkspace] = useState<string>();
   const [agentFirst, setAgentFirst] = useState(false);
   const [agentClient, setAgentClient] = useState<'claude' | 'codex'>('claude');
   const [pinnedSkip, setPinnedSkip] = useState<PinnedSkip>();
@@ -333,21 +335,32 @@ export default function ThesisPanel() {
     const { id, token } = connection;
     const controller = new AbortController();
     const { signal } = controller;
-    request<PinnedSkip>(endpoint(id) + '/selected-evidence', token, undefined, signal)
-      .then(value => { if (!signal.aborted) setPinnedSkip(current => current ?? value); })
-      .catch(() => {});
     setWorkspaceError('');
+    setAccountGate(undefined);
+    const identityChanged = () => {
+      controller.abort();
+      setThesis(undefined);
+      setRounds(undefined);
+      setPinnedSkip(undefined);
+      setLinkedSkip(undefined);
+      setAttempt(value => value + 1);
+    };
+    if (token === 'wallet-session') window.addEventListener('v0cap-identity', identityChanged);
     let version = 0;
     let retry: ReturnType<typeof setTimeout>;
     async function follow() {
       try {
         const current = await request<Thesis>(endpoint(id), token, undefined, signal);
         if (signal.aborted) return;
+        if (!version) {
+          void request<PinnedSkip>(endpoint(id) + '/selected-evidence', token, undefined, signal)
+            .then(value => { if (!signal.aborted) setPinnedSkip(value); }).catch(() => {});
+        }
         setWorkspaceError('');
         version = current.version;
         setThesis(value => !value || current.version >= value.version ? current : value);
         const response = await fetch(endpoint(id) + '/events', { headers: { Authorization: 'Bearer ' + token }, signal });
-        if (!response.ok) throw new Error('Unable to open the thesis update stream.');
+        if (!response.ok) throw Object.assign(new Error('Unable to open the thesis update stream.'), { status: response.status });
         setLive(true);
         await readEvents(response, async announced => {
           if (announced <= version) return;
@@ -356,6 +369,18 @@ export default function ThesisPanel() {
           setThesis(value => !value || next.version >= value.version ? next : value);
         });
       } catch (cause) {
+        if (!signal.aborted && token === 'wallet-session' && cause instanceof Error && 'status' in cause && cause.status === 401) {
+          setThesis(undefined);
+          setRounds(undefined);
+          setLive(false);
+          try {
+            const identity = await requestArena<Identity>('/api/identity', { signal });
+            if (!signal.aborted) setAccountGate(identity.signedIn ? 'unavailable' : 'signin');
+          } catch {
+            if (!signal.aborted) setWorkspaceError('Could not check your account. Try again.');
+          }
+          return;
+        }
         if (!signal.aborted && !version) setWorkspaceError(cause instanceof Error ? cause.message : 'Thesis unavailable.');
       }
       if (!signal.aborted) {
@@ -364,7 +389,11 @@ export default function ThesisPanel() {
       }
     }
     void follow();
-    return () => { controller.abort(); clearTimeout(retry); };
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+      window.removeEventListener('v0cap-identity', identityChanged);
+    };
   }, [connection, attempt]);
 
   const thesisVersion = thesis?.version;
@@ -473,6 +502,11 @@ export default function ThesisPanel() {
     JSON.stringify(reference.variants.map(({ draft }) => [labVariantRef(draft), labRulePayload(draft, thesis?.market)])) !==
     JSON.stringify(thesis?.variants.map(({ draft }) => [labVariantRef(draft), labRulePayload(draft, thesis?.market)]));
 
+  if (accountGate) return <section className="workspace-access" aria-labelledby="workspace-access-title">
+    <h1 id="workspace-access-title">{accountGate === 'signin' ? 'Sign in to open this workspace' : 'Workspace unavailable for this account'}</h1>
+    <p>{accountGate === 'signin' ? 'Use the wallet or X account you connected to v0cap.' : 'Open Account to see the workspaces you can access.'}</p>
+    <WalletAccess />
+  </section>;
   if (!connection || !thesis) return <section className="research-start" id="saved-thesis" aria-label="Strategy research">
     {error && <p role="alert" className="research-error">{error}</p>}
     {linkedSkipStatus && <p role="status">{linkedSkipStatus}</p>}
@@ -517,7 +551,6 @@ export default function ThesisPanel() {
         <div className="thesis-market-switch"><MarketPicker instruments={instruments} market={market} changeMarket={changeMarket} disabled={!!busy} />
           <span role="status">{campaignActive ? 'Campaign active' : live ? 'Paper workspace' : 'Connecting…'}</span></div>
       </header>
-      <RunPublications key={connection.id} endpoint={thesisEndpoint} token={connection.token} />
       {hasResults && <nav className="workspace-views" aria-label="Thesis views">
         <button type="button" aria-pressed={activeView === 'results'} onClick={() => setView('results')}>Results</button>
         <button type="button" aria-pressed={activeView === 'rules'} onClick={() => setView('rules')}>Strategy rules</button>
@@ -543,8 +576,8 @@ export default function ThesisPanel() {
             })}>Clear agent context</button>
           </div>
         </aside>}
-        {(activeView === 'rules' || activeView === 'results') && <ContinuousPaper key={thesis.id} url={thesisEndpoint+'/continuous'} token={connection.token}
-          version={thesis.version} rules={thesis.variants.map(v=>v.name)} size={thesis.notionalUsd} />}
+        {(activeView === 'rules' || activeView === 'results') && <ContinuousPaper key={thesis.id} endpoint={thesisEndpoint} workspaceId={thesis.id} onPaperWorkspace={setPaperWorkspace} token={connection.token}
+          version={thesis.version} rules={thesis.variants.map(v=>v.name)} size={thesis.notionalUsd} market={thesis.market ?? 'SOL-PERP'} />}
         {activeView === 'results' && (trial || round || roundError) && <section className="thesis-progress private-rounds" aria-labelledby="private-rounds-title">
           <div className="capital-header">
             <div><h3 id="private-rounds-title">Forward paper round</h3>
@@ -621,7 +654,7 @@ export default function ThesisPanel() {
             : <p>No new activity.</p>}
           {unseen.length > 6 && <details><summary>{unseen.length - 6} earlier updates</summary><ul>{[...unseen].reverse().slice(6).map(update => <li key={update.version}>{update.message}</li>)}</ul></details>}
         </details>}
-        {activeView === 'rules' && <>
+        {activeView === 'rules' && paperWorkspace !== thesis.id && connection.token !== 'wallet-session' && <details className="workspace-rule-tools"><summary>Strategy rules and agent connection</summary>
         <div className="lab-detail">
           <h3>{thesis.variants.length ? 'Strategy rules' : 'Draft rules with your agent'} {thesis.variants.length > 0 && <span className="thesis-number">{thesis.variants.length}/5</span>}</h3>
           <button type="button" className="review-link" disabled={!!busy} onClick={() => void act('Connecting…', async () => {
@@ -711,7 +744,7 @@ export default function ThesisPanel() {
 
           }} />
         </details>
-        </>}
+        </details>}
       </>
     </section>
   );

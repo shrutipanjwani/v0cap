@@ -6,11 +6,7 @@ import { startPhoenixRunner, type MakerEvent, type PaperPacket, type RunnerMarke
 import { readVerifiedPaperRound } from '@market-reps/execution/phoenix';
 
 type Tape = { rules: RunnerMarket; archiveHash: string; events: MakerEvent[] };
-export const runnerPresets = {
-  grid: {kind:'grid', levelsPerSide:3, spacingTicks:2, lots:10, maxInventoryLots:30},
-  ema: {kind:'ta', barMs:1000, lots:10, capBps:8, rule:{indicator:'ema-cross',fast:3,slow:7}},
-  rsi: {kind:'ta', barMs:1000, lots:10, capBps:8, rule:{indicator:'rsi-cross',period:5,enterAbove:30,exitAbove:70}},
-} as const satisfies Record<string,RunnerSpec>;
+export { runnerPresets } from '@market-reps/execution/phoenix';
 
 export async function runnerTape(folder?: string): Promise<Tape> {
   if (!folder) return JSON.parse(gunzipSync(await readFile(new URL('../fixtures/btc-paper-runners.json.gz',import.meta.url))).toString());

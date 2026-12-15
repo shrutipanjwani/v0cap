@@ -3,9 +3,9 @@ import { requestArena } from './arena-api';
 import { useEffect, useState } from 'react';
 import type { ArenaSimulation } from '@market-reps/arena-contract';
 
-export function usePublicSimulations() {
-  const [published, setPublished] = useState<ArenaSimulation[]>([]);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+export function usePublicSimulations(initial?: ArenaSimulation[]) {
+  const [published, setPublished] = useState<ArenaSimulation[]>(initial ?? []);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>(initial ? 'ready' : 'loading');
   useEffect(() => {
     const controller = new AbortController();
     const stream = new EventSource('/api/arena/live');
@@ -25,7 +25,7 @@ export function usePublicSimulations() {
         });
         if (!controller.signal.aborted && !receivedStream) accept(rows);
       } catch {
-        if (!controller.signal.aborted && !receivedStream) { setPublished([]); setStatus('unavailable'); }
+        if (!controller.signal.aborted && !receivedStream) { setStatus('unavailable'); }
       } finally { pending = false; }
     }
     stream.onmessage = event => {

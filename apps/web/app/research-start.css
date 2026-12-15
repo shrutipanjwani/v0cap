@@ -1,5 +1,5 @@
 
-.visibility-choice{display:flex;align-items:center;gap:9px;margin:12px 0;font-size:13px}.visibility-choice select{padding:5px;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:3px}
+.visibility-choice{display:flex;align-items:center;gap:9px;margin:12px 0;font-size:13px}.visibility-choice select{padding:5px;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:var(--radius-control)}
 .research-start {
   --research-panel: #faf8f1;
   --research-line: #d6d7cc;
@@ -15,31 +15,31 @@
 .research-heading h1 { font: 400 clamp(2.7rem, 5.7vw, 5.1rem)/.96 var(--display); letter-spacing: -.035em; text-wrap: balance; }
 .research-heading p { margin-top: 12px; color: var(--research-muted); font-size: 15px; line-height: 1.5; }
 .research-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); align-items: stretch; gap: 13px; }
-.research-form { min-width: 0; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid var(--research-line); border-radius: 6px; background: var(--research-panel); }
+.research-form { min-width: 0; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid var(--research-line); border-radius: var(--radius-card); background: var(--research-panel); }
 .research-composer { padding: 20px; }
 .research-field-title, .research-plan-title { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
 .research-field-title label, .research-plan-title h2 { font-size: 14px; font-weight: 700; }
 .research-field-title .thesis-field, .thesis-market-switch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .research-field-title .thesis-field select { width: auto; }
 .research-field-title > span, .research-plan-title > span { color: var(--research-muted); font: 11px/1.4 var(--mono); }
-.research-composer textarea { display: block; width: 100%; min-height: 106px; margin-top: 13px; padding: 13px 14px; resize: vertical; color: var(--research-ink); font: 470 clamp(1.13rem, 2vw, 1.55rem)/1.35 'DM Sans Variable', sans-serif; border: 1px solid var(--research-line); border-radius: 4px; background: #fffdf7; }
+.research-composer textarea { display: block; width: 100%; min-height: 106px; margin-top: 13px; padding: 13px 14px; resize: vertical; color: var(--research-ink); font: 470 clamp(1.13rem, 2vw, 1.55rem)/1.35 'DM Sans Variable', sans-serif; border: 1px solid var(--research-line); border-radius: var(--radius-control); background: #fffdf7; }
 .research-composer textarea::placeholder { color: #5e675e; }
 .research-composer textarea:focus-visible { outline: 1px solid var(--research-accent); outline-offset: 1px; }
 .research-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 15px; }
-.research-presets button { min-height: 34px; padding: 5px 9px; border: 1px solid var(--research-line); border-radius: 4px; color: var(--research-ink); background: transparent; font-size: 12px; }
+.research-presets button { min-height: 34px; padding: 5px 9px; border: 1px solid var(--research-line); border-radius: var(--radius-control); color: var(--research-ink); background: transparent; font-size: 12px; }
 .research-presets button:hover { background: #eef0e8; }
 .research-presets button[aria-pressed='true'] { border-color: #9aac9a; background: #e4ecdf; color: #263d2f; }
 .research-submit { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 14px; border-top: 1px solid var(--research-line); padding: 14px 20px; }
 .research-submit label { display: grid; gap: 5px; color: var(--research-muted); font-size: 12px; }
-.research-size { display: flex; align-items: center; gap: 4px; height: 38px; max-width: 120px; padding: 0 9px; border: 1px solid var(--research-line); border-radius: 4px; color: var(--research-ink); background: #fffdf7; font: 13px/1 var(--mono); }
+.research-size { display: flex; align-items: center; gap: 4px; height: 38px; max-width: 120px; padding: 0 9px; border: 1px solid var(--research-line); border-radius: var(--radius-control); color: var(--research-ink); background: #fffdf7; font: 13px/1 var(--mono); }
 .research-size:focus-within { outline: 1px solid var(--research-accent); }
 .research-size input { min-width: 0; width: 100%; border: 0; color: inherit; background: transparent; padding: 0; font: inherit; }
 .research-size input:focus-visible { outline: 0; }
-.research-primary { display: inline-flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 40px; padding: 0 12px; border: 1px solid #263f31; border-radius: 4px; background: #293e33; color: #faf9f4; font-size: 13px; font-weight: 670; }
+.research-primary { display: inline-flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 40px; padding: 0 12px; border: 1px solid #263f31; border-radius: var(--radius-control); background: #293e33; color: #faf9f4; font-size: 13px; font-weight: 670; }
 .research-primary:hover:not(:disabled) { background: #3c5948; }
 .research-primary:active:not(:disabled) { background: #1f3529; }
 .research-primary:disabled { opacity: .65; cursor: default; }
-.research-plan { display: flex; min-width: 0; flex-direction: column; border: 1px solid #d1d7cb; border-radius: 6px; background: #e9ede4; }
+.research-plan { display: flex; min-width: 0; flex-direction: column; border: 1px solid #d1d7cb; border-radius: var(--radius-card); background: #e9ede4; }
 .research-plan-title { padding: 15px 16px; border-bottom: 1px solid #d1d7cb; }
 .research-rules { list-style: none; margin: 0; padding: 0 16px; }
 .research-rules li { padding: 13px 0; }
@@ -57,8 +57,8 @@
   .research-composer, .research-submit { padding: 13px; }
 }
 
-.market-trigger, .market-title button { padding: 6px 10px; border: 1px solid #aab4a6; color: #23312a; background: #faf8f1; border-radius: 4px; }
-.market-dialog { margin: auto; width: min(440px, 92vw); padding: 16px; border: 1px solid #aab4a6; border-radius: 6px; background: #faf8f1; color: #23312a; }
+.market-trigger, .market-title button { padding: 6px 10px; border: 1px solid #aab4a6; color: #23312a; background: #faf8f1; border-radius: var(--radius-control); }
+.market-dialog { margin: auto; width: min(440px, 92vw); padding: 16px; border: 1px solid #aab4a6; border-radius: var(--radius-card); background: #faf8f1; color: #23312a; }
 .market-dialog::backdrop { background: rgb(15 22 18 / .45); }
 .market-title, .market-results button { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .market-dialog input { width: 100%; margin: 12px 0 8px; padding: 10px; }

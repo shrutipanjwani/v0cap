@@ -1,3 +1,4 @@
+export type { ArenaTemplate, ArenaDecision } from './discovery.ts';
 export type { ExecutionReplayReport, MissingReplayBook, ReplayMarketRules, ReplayOrder, ReplayPolicy, ReplaySetup } from './execution-replay.ts';
 export { describeLabRule, labRulePayload, labSignals, labVariantRef, remainingLabExposure, starterLabKinds, summarizeLabExecution } from './strategy-lab.ts';
 export { crossVenueBasisMetric, labMetricCatalogVersion, labMetrics } from './lab-metrics.ts';
@@ -15,7 +16,15 @@ export type { CrossVenuePerpContext, ForwardTrialReport, ForwardTrialSummary, Pe
 
 export type AgentCredit = { id: string; name: string; host: string; trader: string };
 export const agentHosts = ['Claude', 'ChatGPT', 'Grok', 'Muse', 'Hermes', 'Codex', 'Other'] as const;
-export type ArenaSimulation = { agent?: AgentCredit; observedAt?: number; id: string; label: string; market: string; mode: 'Replay' | 'Forward' | 'Continuous'; cohort: string;
+export type ArenaExperiment = {role:'Control'|'Variant'|'Benchmark'|'Independent';controlId:string|null; allocation:number;startedAt:number;
+  markedAt:number|null;netUsd:number|null;windows?:number;tradedWindows?:number;cash:boolean};
+export type ArenaSolMarket = {
+  pollIntervalMs:number; relativePremiumBps:number|null;
+  book:{at:number;mid:number;bid:number;ask:number;bidSharePct:number|null}|null;
+  context:{at:number;venues:{exchange:string;price:number|null;indexPrice?:number|null;fundingRate:number|null;openInterestUsd:number|null;basis:number|null;lastTradeAt:number}[]}|null;
+  lastAttemptAt:number|null; contextAvailable:boolean; history:{at:number;mid:number}[];
+};
+export type ArenaSimulation = { equity?:{at:number;netUsd:number|null}[]; fills?:number; feesUsd?:number; position?:number; paperSizeUsd?:number; startedAt?:number; pair?:{experiment_id:string;hypothesis_title:string}; experiment?: ArenaExperiment; agent?: AgentCredit; observedAt?: number; id: string; label: string; market: string; mode: 'Replay' | 'Forward' | 'Continuous'; cohort: string;
   status: string; curve: number[]; pnl: number | null; trades: number; drawdown: number | null; funding: boolean; eligible: boolean };
 export type MarketBar = { time: number; close: number };
 export type BookLevel = [price: number, quantity: number];
@@ -78,3 +87,7 @@ export type ComparisonResult = Decision & { evidenceId: string; evaluator: 'sol-
 
 export { isArenaMarket, marketBase } from './strategy-lab.ts';
 export type { ArenaInstrument, ArenaMarket } from './strategy-lab.ts';
+
+export * from './dispersion-experiment.ts';
+export { libraryStrategies, officialStrategies, type OfficialStrategy, type CatalogScore } from './official-strategies.ts';
+export { btcSettings, parseBtcExperiment, type BtcPreset, type BtcExperiment } from './btc-experiment.ts';

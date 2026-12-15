@@ -8,9 +8,11 @@ import { capturePerpContext } from './perp-context.ts';
 import { capturePhoenixBasis } from './phoenix-basis.ts';
 import type { MarketFeed } from './continuous-paper.ts';
 
+export const perpContextIntervalMs = 15 * 60_000;
+
 export function phoenixContinuousFeed(reserveCredit: () => boolean): MarketFeed {
   const contextDue = new Map<string, number>();
-  return async (market, rules, external, publish, needsContext, nextFunding) => {
+  return async (market, rules, external, publish, needsContext, nextFunding, lastContextAt) => {
     const segmentMs = 300_000;
     const folder = await mkdtemp(join(tmpdir(), 'v0cap-phoenix-segment-'));
     const controller = new AbortController();
@@ -44,6 +46,7 @@ export function phoenixContinuousFeed(reserveCredit: () => boolean): MarketFeed 
                   {
                     kind: 'funding',
                     effectiveAt: point.at,
+                    hourlyRatePercent: point.hourlyRatePercent,
                     rateQuoteLotsPerBaseLot: String(point.fundingQuoteLotsPerBaseLot),
                   },
                   Date.now(),
@@ -54,11 +57,11 @@ export function phoenixContinuousFeed(reserveCredit: () => boolean): MarketFeed 
               publish({ kind: 'funding-gap', reason: 'Awaiting verified Phoenix settlement.' }, Date.now());
           }
         }
-        if (needsContext() && now >= (contextDue.get(market) ?? 0) && !signal.aborted) {
+        if (needsContext() && now >= Math.max(contextDue.get(market) ?? 0, (lastContextAt?.() ?? 0) + perpContextIntervalMs) && !signal.aborted) {
           const key = process.env.COINGECKO_ANALYST_API_KEY || process.env.COINGECKO_PRO_API_KEY;
           const coin =
             crossVenueCoin(rules) ?? (market === 'SOL-PERP' ? 'solana' : market === 'BTC-PERP' ? 'bitcoin' : null);
-          contextDue.set(market, now + 900_000);
+          contextDue.set(market, now + perpContextIntervalMs);
           const context = await capturePerpContext(
             signal,
             key && coin && reserveCredit() ? key : undefined,

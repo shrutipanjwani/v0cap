@@ -7,17 +7,24 @@ import { midpoint } from './displayed-fill.ts';
 import { bidDepthSharePct, midpointReturnBps } from './directional-signals.ts';
 import type { BookSnapshot } from './market.ts';
 
+export const breakoutGraphVersion = 'v0cap-phoenix-breakout-graph-v1';
 export const phoenixSignalGraphVersion = 'v0cap-phoenix-signal-graph-v1';
 export const midpointNodeId = (lookbackMs: number) => `mid-return-${lookbackMs}ms`;
 export const bidDepthNodeId = 'bid-depth-5-levels';
 
+export type BreakoutWindow = {
+  at: number;
+  bars: readonly { at: number; high: number }[];
+};
+
 export type SignalNode = { id: string } & (
+  { op: 'prior-high-breakout-15m' } |
   { op: 'midpoint-return-bps'; lookbackMs: number } | { op: 'bid-depth-share-pct'; levels: 5 } |
   { op: 'midpoint-lots'; agoMs: number } | { op: 'prior-midpoint-high-8s' } |
   { op: 'change-bps'; value: string; reference: string } | { op: 'spread-from-bid-bps' } |
   { op: 'base-flow-buy-share-20s' } | { op: 'price-for-size-usd'; side: 'buy' | 'sell'; baseLots: string; tickSize: number; baseLotsDecimals: number } |
   ({ op: 'recorded-metric' } & LabMetricQuery) | { op: 'threshold'; input: string; operator: 'gte' | 'lte'; threshold: number } | { op: 'all'; inputs: string[] });
-export type PhoenixSignalGraph = { version: typeof phoenixSignalGraphVersion | 'v0cap-phoenix-signal-graph-v2' | 'v0cap-phoenix-signal-graph-v3' | 'v0cap-phoenix-signal-graph-v4'; nodes: SignalNode[];
+export type PhoenixSignalGraph = { version: typeof phoenixSignalGraphVersion | 'v0cap-phoenix-signal-graph-v2' | 'v0cap-phoenix-signal-graph-v3' | 'v0cap-phoenix-signal-graph-v4' | typeof breakoutGraphVersion; nodes: SignalNode[];
   outputs: { reference: string; base: string; conditions: string[]; entry: string }[] };
 type Value = number | boolean | null;
 
@@ -42,12 +49,15 @@ function midLots(book: BookSnapshot | undefined) {
 }
 
 export function compilePhoenixSignalGraph(graph: PhoenixSignalGraph) {
-  if ((graph.version !== phoenixSignalGraphVersion && graph.version !== 'v0cap-phoenix-signal-graph-v2' && graph.version !== 'v0cap-phoenix-signal-graph-v3' && graph.version !== 'v0cap-phoenix-signal-graph-v4') || !graph.nodes.length || !graph.outputs.length) throw new Error('Unsupported Phoenix signal graph.');
+  if ((graph.version !== phoenixSignalGraphVersion && graph.version !== 'v0cap-phoenix-signal-graph-v2' && graph.version !== 'v0cap-phoenix-signal-graph-v3' && graph.version !== 'v0cap-phoenix-signal-graph-v4' && graph.version !== breakoutGraphVersion) || !graph.nodes.length || !graph.outputs.length) throw new Error('Unsupported Phoenix signal graph.');
   const nodes = new Map<string, SignalNode>();
-  const boolean = (id: string) => ['threshold', 'all'].includes(nodes.get(id)?.op ?? '');
+  const boolean = (id: string) => ['threshold', 'all', 'prior-high-breakout-15m'].includes(nodes.get(id)?.op ?? '');
   for (const node of graph.nodes) {
     if (!node.id || nodes.has(node.id)) throw new Error('Signal graph node IDs must be unique.');
     switch (node.op) {
+      case 'prior-high-breakout-15m':
+        if (graph.version !== breakoutGraphVersion) throw new Error('Unsupported breakout graph version.');
+        break;
       case 'midpoint-return-bps':
         if (!Number.isSafeInteger(node.lookbackMs) || node.lookbackMs < 1_000 || node.lookbackMs > 300_000) throw new Error('Invalid midpoint lookback.');
         break;
@@ -89,10 +99,19 @@ export function compilePhoenixSignalGraph(graph: PhoenixSignalGraph) {
   }
   const frozen: PhoenixSignalGraph = JSON.parse(document(graph));
   return { hash: sha256(document(frozen)), evaluate(book: BookSnapshot, referenceAt: (lookbackMs: number) => BookSnapshot | undefined,
-    observe?: (query: LabMetricQuery) => number | undefined, priorWindow?: (lookbackMs: number) => Iterable<BookSnapshot>) {
+    observe?: (query: LabMetricQuery) => number | undefined, priorWindow?: (lookbackMs: number) => Iterable<BookSnapshot>, window?: BreakoutWindow) {
     const values: Record<string, Value> = Object.create(null);
     for (const node of frozen.nodes) {
       switch (node.op) {
+        case 'prior-high-breakout-15m': {
+          const bars = window?.bars.slice(-15);
+          const mid = midLots(book);
+          const start = window && Math.floor(window.at / 60_000) * 60_000 - 15 * 60_000;
+          values[node.id] = mid !== null && bars?.length === 15 &&
+            bars.every((bar, i) => bar.at === start! + i * 60_000 && Number.isFinite(bar.high) && bar.high > 0)
+            ? mid / 1e6 > Math.max(...bars.map(bar => bar.high)) : null;
+          break;
+        }
         case 'price-for-size-usd': values[node.id] = priceForSize(book, node.side, BigInt(node.baseLots), node)?.vwapUsd ?? null; break;
         case 'midpoint-return-bps': values[node.id] = midpointReturnBps(book, referenceAt(node.lookbackMs)) ?? null; break;
         case 'bid-depth-share-pct': values[node.id] = bidDepthSharePct(book) ?? null; break;

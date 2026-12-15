@@ -22,7 +22,7 @@ export function listArenaSimulations(store: ReturnType<typeof openTheses>, ids: 
             replay.variants.find((v) => labVariantRef(v.draft) === labVariantRef(s.draft))?.name ??
             'Variant ' + (i + 1),
           market,
-          mode: 'Replay',
+          mode: 'Replay', startedAt:report.startedAt,
           cohort: digest('replay', report.tapeId, report.commitment),
           status: 'Recorded',
           curve: s.cumulativeUsd,
@@ -54,7 +54,7 @@ export function listArenaSimulations(store: ReturnType<typeof openTheses>, ids: 
           label: v.name,
           agent:v.agent,
           market,
-          mode: 'Forward',
+          mode: 'Forward', startedAt:trial.lockedAt, paperSizeUsd:trial.execution?.notionalUsd,
           cohort: digest('forward', trial.commitment, ledger?.accountedThrough),
           status:
             trial.status === 'recording'
@@ -104,6 +104,9 @@ export function publicSimulationSnapshot(
       key = nextKey;
       refreshAt = Date.now() + 15000;
     }
-    return [...active, ...history];
+    const rows=[...active,...history];
+    const publicIds=new Set(rows.map(row=>row.id));
+    return rows.map(row=>row.experiment?.controlId && !publicIds.has(row.experiment.controlId)
+      ? {...row,experiment:{...row.experiment,controlId:null}} : row);
   };
 }

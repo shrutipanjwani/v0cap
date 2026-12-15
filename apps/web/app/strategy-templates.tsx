@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import PromptCopy from './prompt-copy';
-import ReplayTemplates from './replay-templates';
 import './strategy-templates.css';
 
 const templates = [
@@ -42,31 +41,29 @@ const templates = [
   },
 ];
 
-export function StrategyTemplates({ library = false }: { library?: boolean }) {
-  const Heading = library ? 'h1' : 'h2';
-  const CardHeading = library ? 'h2' : 'h3';
+export function StrategyTemplates() {
+  const Heading = 'h2';
+  const CardHeading = 'h3';
   return (
     <section id="prompts" className="strategy-templates" aria-labelledby="templates-heading">
       <div className="template-content">
         <header className="template-intro">
           <Heading id="templates-heading">
-            {library ? 'Strategy library' : 'Your prompt is the strategy.'}
+            Your prompt is the strategy.
           </Heading>
-          <p>{library
-            ? 'Copy a prompt into your agent to simulate its rules on Phoenix.'
-            : 'Give your agent a simple rule or a wild idea to test in private. If it holds up on paper, you decide whether to put real money behind it.'}</p>
+          <p>Give your agent a simple rule or a wild idea to test in private. If it holds up on paper, you decide whether to put real money behind it.</p>
         </header>
-        <div className={library ? 'template-grid' : 'template-grid template-preview'}>
+        <div className="template-grid template-preview">
           {templates.map(({ market, title, summary, rule }) => (
             <article key={title}>
               <span className="template-market">{market}</span>
               <CardHeading>{title}</CardHeading>
-              <p>{library ? rule : summary}</p>
+              <p>{summary}</p>
               <PromptCopy idea={`Run a paper simulation on ${market}. ${rule}`} />
             </article>
           ))}
         </div>
-        {library ? <ReplayTemplates /> : <Link className="template-browse" href="/strategies">Browse strategy library</Link>}
+        <Link className="template-browse" href="/strategies">Browse strategy library</Link>
       </div>
     </section>
   );

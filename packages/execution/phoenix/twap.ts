@@ -24,6 +24,72 @@ function encode(map: Map<bigint, bigint>): Levels {
 }
 function decode(levels: Levels) { return new Map(levels.map(([p, q]) => [BigInt(p), BigInt(q)])); }
 
+// Both the recorded scheduler and the live paper consumer advance this cursor.
+export function paperTwapExecution(terms:PaperParent,frames:readonly ExecutionFrame[]) {
+  const {start,deadline,slices,latencyMs,bookMaxAgeMs,side}=terms;
+  const quantity=BigInt(terms.quantityLots),cap=BigInt(terms.capQuoteLots),scale=10n**BigInt(terms.baseLotsDecimals);
+  const tick=BigInt(terms.tickSize)*scale;
+  function execute(index: number, cursor: Cursor) {
+    let published = decode(cursor.published);
+    let available = decode(cursor.available);
+    let frame = cursor.frame;
+    function advance(at: number) {
+      while (frame + 1 < frames.length && frames[frame + 1].at <= at) {
+        const { book } = frames[++frame];
+        const levels = side === 'buy' ? book?.asks : book?.bids;
+        const valid = book?.asks.length && book.bids.length && book.bids[0][0] < book.asks[0][0];
+        const current = valid && levels ? visibleDepth(levels, cap, tick, side, terms) : new Map<bigint,bigint>();
+        available = refreshDisplayedDepth(published, current, available);
+        published = current;
+      }
+      const row = frames[frame];
+      const age = row ? at - row.at : null;
+      const book = row?.book;
+      return { age, book: age !== null && age <= bookMaxAgeMs && book?.asks.length && book.bids.length &&
+        book.bids[0][0] < book.asks[0][0] ? book : null };
+    }
+    const decisionAt = start + Math.floor((deadline - start) * index / slices);
+    const arrivalAt = decisionAt + latencyMs;
+    const count = BigInt(slices);
+    const requested = quantity / count + (BigInt(index) < quantity % count ? 1n : 0n);
+    const decision = advance(decisionAt);
+    const indicated = priceForSize(decision.book ?? undefined, side, requested, terms, cap);
+    const arrival = advance(arrivalAt);
+    const before = new Map(available);
+    const fill = decision.book && arrival.book ? fillDisplayedDepth(available, requested, scale, BigInt(feeRateToMicro(terms.takerFee))) :
+      { filled: 0n, turnover: 0n, fee: 0n };
+    const result: Slice = { index, decisionAt, arrivalAt, requestedLots: String(requested), filledLots: String(fill.filled),
+      turnoverAtoms: String(fill.turnover), feeAtoms: String(fill.fee), decisionAgeMs: decision.age, arrivalAgeMs: arrival.age,
+      slot: arrival.book?.slot ?? null, signalPriceUsd: indicated?.vwapUsd ?? null, coveredAtDecision: indicated?.coveredLots ?? null,
+      reason: !decision.book ? 'No fresh decision book' : !arrival.book ? 'No fresh arrival book' : fill.filled === requested ? 'Filled' :
+        fill.filled ? 'Partial at price cap' : 'No available depth inside cap',
+      levels: arrival.book ? [...before].map(([p,q]) => ({ price: Number(p) / 1e6, displayedLots: String(published.get(p) ?? 0n),
+        availableLots: String(q), usedLots: String(q - available.get(p)!) })) : [] };
+    return {result,cursor:{frame,available:encode(available),published:encode(published)}};
+  }
+  function benchmark(at: number) {
+    const row = frames.filter(frame => frame.at <= at).at(-1);
+    const book = row?.book;
+    return row && book?.asks.length && book.bids.length && book.bids[0][0] < book.asks[0][0] && at - row.at <= bookMaxAgeMs ? midpoint(book) ?? null : null;
+  }
+  function report(runId:string,ledger:Slice[]) {
+    const filled = ledger.reduce((sum,row) => sum + BigInt(row.filledLots), 0n);
+    const turnover = ledger.reduce((sum,row) => sum + BigInt(row.turnoverAtoms), 0n);
+    const fees = ledger.reduce((sum,row) => sum + BigInt(row.feeAtoms), 0n);
+    const remaining = quantity - filled;
+    const first = benchmark(start);
+    const last = benchmark(deadline);
+    const complete = ledger.length === slices;
+    const shortfall = complete && first !== null && (remaining === 0n || last !== null) ?
+      (side === 'buy' ? 1 : -1) * Number(turnover * scale + remaining * (last ?? 0n) - quantity * first) / Number(scale) / 1e6 + Number(fees) / 1e6 : null;
+    return { runId, complete, terms, ledger, ledgerHash: sha256(document(ledger)), filledLots: String(filled), remainingLots: String(remaining),
+      vwapUsd: filled ? Number(turnover * scale) / Number(filled) / 1e6 : null, feesUsd: Number(fees) / 1e6,
+      startMidUsd: first === null ? null : Number(first) / 1e6, deadlineMidUsd: complete && last !== null ? Number(last) / 1e6 : null,
+      shortfallUsd: shortfall };
+  }
+  return {execute,report};
+}
+
 export function openPaperTwap(path: string, parent: PaperParent, input: readonly ExecutionFrame[], throughAt: number) {
   const terms = structuredClone(parent);
   const frames = structuredClone(input);
@@ -53,76 +119,18 @@ export function openPaperTwap(path: string, parent: PaperParent, input: readonly
     const latest = db.prepare('SELECT idx,cursor FROM paper_slices WHERE run=? ORDER BY idx DESC LIMIT 1');
     const read = db.prepare('SELECT result FROM paper_slices WHERE run=? ORDER BY idx');
     const insert = db.prepare('INSERT INTO paper_slices VALUES(?,?,?,?)');
-    function execute(index: number, cursor: Cursor) {
-      let published = decode(cursor.published);
-      let available = decode(cursor.available);
-      let frame = cursor.frame;
-      function advance(at: number) {
-        while (frame + 1 < frames.length && frames[frame + 1].at <= at) {
-          const { book } = frames[++frame];
-          const levels = side === 'buy' ? book?.asks : book?.bids;
-          const valid = book?.asks.length && book.bids.length && book.bids[0][0] < book.asks[0][0];
-          const current = valid && levels ? visibleDepth(levels, cap, tick, side, terms) : new Map<bigint,bigint>();
-          available = refreshDisplayedDepth(published, current, available);
-          published = current;
-        }
-        const row = frames[frame];
-        const age = row ? at - row.at : null;
-        const book = row?.book;
-        return { age, book: age !== null && age <= bookMaxAgeMs && book?.asks.length && book.bids.length &&
-          book.bids[0][0] < book.asks[0][0] ? book : null };
-      }
-      const decisionAt = start + Math.floor((deadline - start) * index / slices);
-      const arrivalAt = decisionAt + latencyMs;
-      const count = BigInt(slices);
-      const requested = quantity / count + (BigInt(index) < quantity % count ? 1n : 0n);
-      const decision = advance(decisionAt);
-      const indicated = priceForSize(decision.book ?? undefined, side, requested, terms, cap);
-      const arrival = advance(arrivalAt);
-      const before = new Map(available);
-      const fill = decision.book && arrival.book ? fillDisplayedDepth(available, requested, scale, BigInt(feeRateToMicro(terms.takerFee))) :
-        { filled: 0n, turnover: 0n, fee: 0n };
-      const result: Slice = { index, decisionAt, arrivalAt, requestedLots: String(requested), filledLots: String(fill.filled),
-        turnoverAtoms: String(fill.turnover), feeAtoms: String(fill.fee), decisionAgeMs: decision.age, arrivalAgeMs: arrival.age,
-        slot: arrival.book?.slot ?? null, signalPriceUsd: indicated?.vwapUsd ?? null, coveredAtDecision: indicated?.coveredLots ?? null,
-        reason: !decision.book ? 'No fresh decision book' : !arrival.book ? 'No fresh arrival book' : fill.filled === requested ? 'Filled' :
-          fill.filled ? 'Partial at price cap' : 'No available depth inside cap',
-        levels: arrival.book ? [...before].map(([p,q]) => ({ price: Number(p) / 1e6, displayedLots: String(published.get(p) ?? 0n),
-          availableLots: String(q), usedLots: String(q - available.get(p)!) })) : [] };
-      insert.run(runId, index, document(result), document({ frame, available: encode(available), published: encode(published) }));
-      return result;
-    }
+    const scheduler=paperTwapExecution(terms,frames);
     function next() {
       db.exec('BEGIN IMMEDIATE');
       try {
         const row = latest.get(runId);
         const index = row ? Number(row.idx) + 1 : 0;
-        const result = index < slices ? execute(index, row ? JSON.parse(String(row.cursor)) : { frame: -1, published: [], available: [] }) : null;
+        const step = index < slices ? scheduler.execute(index,row ? JSON.parse(String(row.cursor)) : {frame:-1,published:[],available:[]}) : null;
+        if(step)insert.run(runId,index,document(step.result),document(step.cursor));
         db.exec('COMMIT');
-        return result;
+        return step?.result??null;
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     }
-    function benchmark(at: number) {
-      const row = frames.filter(frame => frame.at <= at).at(-1);
-      const book = row?.book;
-      return row && book?.asks.length && book.bids.length && book.bids[0][0] < book.asks[0][0] && at - row.at <= bookMaxAgeMs ? midpoint(book) ?? null : null;
-    }
-    function report() {
-      const ledger = read.all(runId).map(row => JSON.parse(String(row.result)) as Slice);
-      const filled = ledger.reduce((sum,row) => sum + BigInt(row.filledLots), 0n);
-      const turnover = ledger.reduce((sum,row) => sum + BigInt(row.turnoverAtoms), 0n);
-      const fees = ledger.reduce((sum,row) => sum + BigInt(row.feeAtoms), 0n);
-      const remaining = quantity - filled;
-      const first = benchmark(start);
-      const last = benchmark(deadline);
-      const complete = ledger.length === slices;
-      const shortfall = complete && first !== null && (remaining === 0n || last !== null) ?
-        (side === 'buy' ? 1 : -1) * Number(turnover * scale + remaining * (last ?? 0n) - quantity * first) / Number(scale) / 1e6 + Number(fees) / 1e6 : null;
-      return { runId, complete, terms, ledger, ledgerHash: sha256(document(ledger)), filledLots: String(filled), remainingLots: String(remaining),
-        vwapUsd: filled ? Number(turnover * scale) / Number(filled) / 1e6 : null, feesUsd: Number(fees) / 1e6,
-        startMidUsd: first === null ? null : Number(first) / 1e6, deadlineMidUsd: complete && last !== null ? Number(last) / 1e6 : null,
-        shortfallUsd: shortfall };
-    }
-    return { runId, next, report, close: () => db.close() };
+    return { runId, next, report:()=>scheduler.report(runId,read.all(runId).map(row=>JSON.parse(String(row.result)) as Slice)), close: () => db.close() };
   } catch (error) { db.close(); throw error; }
 }

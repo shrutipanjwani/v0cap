@@ -1,10 +1,17 @@
+import {solBasisPreset,solBasisVariants,solBasisHoldMs,relativeBasisPreset,relativeBasisVariants} from './sol-basis-experiment.ts';
+import {solMarketDisplay} from './sol-market-display.ts';
+import {parseBtcExperiment,type BtcExperiment} from '@market-reps/arena-contract';
+import { replayCatalogRule } from './catalog-replays.ts';
+import { officialStrategies, libraryStrategies,  type CatalogScore } from '@market-reps/arena-contract';
+import { sharedDecisions } from './discovery-decisions.ts';
+import { dispersionReplay } from './dispersion-replay.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { access as fileAccess, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAddress } from '@solana/kit';
 import { fetchPhoenixMarketRules } from '@market-reps/execution/phoenix/tape';
-import { agentHosts, isArenaMarket, crossVenueBasisMetric, describeLabRule, labMetricCatalogVersion, labMetrics, labRulePayload, labSignals, labVariantRef, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
+import { dispersionDemo, dispersionVariants, type DispersionExperiment, agentHosts, isArenaMarket, crossVenueBasisMetric, describeLabRule, labMetricCatalogVersion, labMetrics, labRulePayload, labSignals, labVariantRef, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
 import type { ArenaMarket, DevnetReleaseReview, DevnetReleaseTerms, DevnetSettlementReceipt, LabDraft, LabMetricQuery, PaperCampaignLock, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { evaluateCapitalReadiness, hasVerifiedForwardLock, isVerifiedPrivateRound } from './capital-readiness.ts';
@@ -32,7 +39,9 @@ import { document as promotionMessage } from '@market-reps/execution';
 import { openSolArena } from './sol-arena.ts';
 import type { PromotionTerms } from './sol-arena.ts';
 import { captureSolSession } from './sol-paper.ts';
-import { openContinuousPaper } from './continuous-paper.ts';
+import { freezeVariants } from './frozen-variants.ts';
+import { breakoutPairPreset } from './sol-cohort-signals.ts';
+import { openContinuousPaper, type MarketFeed } from './continuous-paper.ts';
 import { phoenixContinuousFeed } from './continuous-feed.ts';
 import { registerPublicSimulationFeed } from './public-simulation-feed.ts';
 import { listArenaSimulations, publicSimulationSnapshot } from './simulation-board.ts';
@@ -60,18 +69,11 @@ function skipLink(origin: string, id: string, market?: ArenaMarket) {
   return new URL('/workspace?skip=' + id + (market && market !== 'SOL-PERP' ? '&market=' + encodeURIComponent(market) : '') + '#saved-thesis', origin).href;
 }
 
-function freezeVariants(variants: Thesis['variants'], market: ArenaMarket): ThesisTrial['variants'] {
-  return variants.map(({ name, draft, hypothesis, agent }) => {
-    const rulePayload = JSON.stringify(labRulePayload(draft, market));
-    return { name, draft, ...(agent && {agent}), ...(hypothesis && { hypothesis }), rulePayload, ruleFingerprint: createHash('sha256').update(rulePayload).digest('hex') };
-  });
-}
-
 const usesCoinGecko = (variants: Thesis['variants']) => variants.some(variant =>
-  variant.draft.conditions?.some(rule => rule.metric === crossVenueBasisMetric));
+  variant.draft.conditions?.some(rule => rule.metric === crossVenueBasisMetric || rule.metric === 'cross_venue_price_dispersion_bps' || rule.metric === 'relative_perp_premium_bps' || rule.metric === 'phoenix_discount_to_venue_median_bps'));
 
 export async function registerTheses(app: FastifyInstance, evidence: ReturnType<typeof openEvidenceStore>,
-  readWalletSettlement = verifiedDevnetSettlement, captureFrozen = captureSolSession) {
+  readWalletSettlement = verifiedDevnetSettlement, captureFrozen = captureSolSession, feed?: MarketFeed) {
   const directory = process.env.V0CAP_THESIS_DIR || fileURLToPath(new URL('../../../.market-reps/theses', import.meta.url));
   const recorded = process.env.MARKET_REPS_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/sol-perp-live-01', import.meta.url));
   const recordedBtc = process.env.MARKET_REPS_BTC_LAB_TAPE || fileURLToPath(new URL('../../../.market-reps/strategy/btc-perp-live-01', import.meta.url));
@@ -102,6 +104,28 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   });
   const store = openTheses(directory);
   const identity = workspaceIdentity(app,directory,store);
+  const replayRoutes = new Set(['/api/arena/btc-replay','/api/arena/dispersion-replay','/api/arena/catalog/:strategy/replay',
+    '/api/paper/strategy-run','/api/paper/compare-execution','/api/lab/lock','/api/lab/replay','/api/execution-replay']);
+  app.addHook('preHandler', async (request,reply) => {
+    if (!replayRoutes.has(request.routeOptions.url ?? '')) return;
+    reply.header('Cache-Control','private, no-store');
+    if (!identity.account(request)) return reply.code(401).send({error:'Sign in to run a paper replay.'});
+  });
+  const catalogScores:Record<string,CatalogScore> = JSON.parse(await readFile(new URL('../fixtures/catalog-results.json',import.meta.url),'utf8'));
+  app.get('/api/arena/catalog', async () => libraryStrategies.map(s=>({...s,score:catalogScores[s.id]})));
+  app.post<{Params:{strategy:string};Body:{threshold?:number;control?:boolean;holdout?:boolean}}>('/api/arena/catalog/:strategy/replay',async(request,reply)=>{
+    const rule=officialStrategies.find(s=>s.id===request.params.strategy);
+    if (!rule) return reply.code(404).send({error:'Unknown catalog strategy.'});
+    const threshold=request.body?.threshold ?? rule.draft.threshold;
+    if (!Number.isFinite(threshold) || threshold<labSignals[rule.draft.kind].min || threshold>labSignals[rule.draft.kind].max)
+      return reply.code(400).send({error:'Threshold is outside the supported range.'});
+    const holdout=request.body?.holdout===true;
+    const score=holdout?catalogScores[rule.id].holdout:catalogScores[rule.id];
+    if (!score) return reply.code(404).send({error:'No holdout recording for this strategy.'});
+    const result=await replayCatalogRule(rule,threshold,request.body?.control===true,holdout);
+    if(result.tapeId!==score.tapeId) return reply.code(409).send({error:'The catalog tape has changed.'});
+    return result;
+  });
   const invitations = process.env.V0CAP_INVITED_OWNERS;
   if (invitations !== undefined) {
     const invited = new Set(invitations.split(',').map(key => key.trim()).filter(Boolean));
@@ -114,17 +138,78 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
         return reply.code(403).send({error:'Sign in with an invited staging account.'});
     });
   }
-  app.post<{Body:{name?:string;host?:string}}>('/api/agent-connections', async (request,reply) => {
+  function parseExperiment(input: DispersionExperiment | BtcExperiment) {
+    if(input?.market==='BTC-PERP')return parseBtcExperiment(input,maxReplayNotionalUsd);
+    if (!input || input.market !== 'SOL-PERP' || !Number.isFinite(input.notionalUsd) ||
+        input.notionalUsd < 0.01 || input.notionalUsd > maxReplayNotionalUsd || !Array.isArray(input.limitsBps) ||
+        input.limitsBps.length < 2 || input.limitsBps.length > 6 || new Set(input.limitsBps).size !== input.limitsBps.length)
+      throw Object.assign(Error('Choose SOL-PERP, a valid paper size and two to six distinct dispersion limits, original first.'), {statusCode:400});
+    try { dispersionVariants(input.limitsBps).forEach(v => parseLabDraft(v.draft)); }
+    catch { throw Object.assign(Error('Invalid dispersion threshold.'), {statusCode:400}); }
+    return {market:input.market, notionalUsd:input.notionalUsd, limitsBps:input.limitsBps};
+  }
+
+  let defaultReplay: ReturnType<typeof dispersionReplay> | undefined;
+  app.get<{Querystring:{limits?:string}}>('/api/arena/dispersion-replay',async(request,reply)=>{
+    const limitsBps = request.query.limits === undefined ? dispersionDemo.limitsBps : request.query.limits.split(',').map(v => v.trim() ? Number(v) : NaN);
+    const plan = parseExperiment({...dispersionDemo,limitsBps}) as DispersionExperiment;
+    if (JSON.stringify(limitsBps) === JSON.stringify(dispersionDemo.limitsBps)) return defaultReplay ??= dispersionReplay(plan,defaults);
+    return reply.send(dispersionReplay(plan,defaults));
+  });
+
+  app.post<{Body:BtcExperiment}>('/api/arena/btc-replay',async(request)=>{
+    return continuous.btcReplay(parseBtcExperiment(request.body,maxReplayNotionalUsd));
+  });
+
+  async function launchExperiment(thesisId: string, key: string, plan: DispersionExperiment|BtcExperiment, recheck: () => boolean) {
+    const record = store.get(thesisId)!;
+    if (record.thesis.market !== plan.market || record.thesis.notionalUsd !== plan.notionalUsd)
+      throw Object.assign(Error('This experiment needs a grant for its market and paper size.'), {statusCode:409});
+    if(plan.market==='BTC-PERP'){
+      const {plan:frozen,digests}=continuous.freezeBtc(plan);
+      function receipt(runId:string){
+        const run=continuous.latest(thesisId,runId)!;
+        if(JSON.stringify(run.strategyDigests)!==JSON.stringify(digests))
+          throw Object.assign(Error('This request ID belongs to a different experiment.'),{statusCode:409});
+        return {thesisId,runId,status:run.status,strategyDigests:digests,arenaPath:'/arena?workspace='+thesisId+'&run='+runId};
+      }
+      const previous=continuous.requested(thesisId,key);
+      if(previous)return receipt(previous);
+      const blocked=await recordingBlocker(plan.market,[]);
+      if(blocked)throw Object.assign(Error(blocked),{statusCode:409});
+      const marketRules=await fetchPhoenixMarketRules('BTC').catch(()=>undefined);
+      if(!marketRules)throw Object.assign(Error('Fresh BTC market rules are unavailable.'),{statusCode:503});
+      if(!recheck())throw Object.assign(Error('Paper approval expired. Reconnect your agent.'),{statusCode:403});
+      return receipt(continuous.start(thesisId,{...defaults,market:plan.market,marketRules,notionalUsd:plan.notionalUsd,bookMaxAgeMs:1000},[],false,record.connection,key,frozen));
+    }
+    const variants = freezeVariants(dispersionVariants(plan.limitsBps).map(v => ({...v,agent:record.connection})), plan.market);
+    function receipt(runId: string) {
+      const run = continuous.latest(thesisId,runId)!;
+      if (JSON.stringify(run.strategies?.map(v=>v.draft)) !== JSON.stringify(variants.map(v=>v.draft)))
+        throw Object.assign(Error('This request ID belongs to a different experiment.'), {statusCode:409});
+      return {thesisId, runId, status:run.status, arenaPath:'/arena?workspace='+thesisId+'&run='+runId};
+    }
+    const prior = continuous.requested(thesisId,key);
+    if (prior) return receipt(prior);
+    const blocked = await recordingBlocker(plan.market,variants);
+    if (blocked) throw Object.assign(Error(blocked),{statusCode:409});
+    const marketRules = await fetchPhoenixMarketRules('SOL').catch(()=>undefined);
+    if (!marketRules) throw Object.assign(Error('Fresh Phoenix market rules are unavailable.'),{statusCode:503});
+    if (!recheck()) throw Object.assign(Error('Paper approval expired. Reconnect your agent.'),{statusCode:403});
+    const id = continuous.start(thesisId,{...defaults,market:plan.market,marketRules,notionalUsd:plan.notionalUsd,bookMaxAgeMs:1000},variants,false,record.connection,key);
+    return receipt(id);
+  }
+  app.post<{Body:{name?:string;host?:string;experiment?:DispersionExperiment|BtcExperiment}}>('/api/agent-connections', async (request,reply) => {
     const {name,host}=request.body ?? {};
     if (typeof name !== 'string' || !name.trim() || name.trim().length>48 || typeof host !== 'string' || !agentHosts.some(h=>h===host))
       return reply.code(400).send({error:'Provide an agent name and a supported host.'});
-    const grant=store.requestAgent(name.trim(),host);
+    const grant=store.requestAgent(name.trim(),host,request.body.experiment === undefined ? undefined : parseExperiment(request.body.experiment));
     return reply.header('Cache-Control','no-store').code(201).send({...grant,approvalPath:'/connect/'+grant.id});
   });
   app.get<{Params:Params}>('/api/agent-connections/:id', async (request,reply) => {
     const row=store.pairing(request.params.id);
     if (!row) return reply.code(404).send({error:'Connection expired. Request a new approval link.'});
-    return reply.header('Cache-Control','no-store').send({name:row.name,host:row.host,approved:!!row.thesis});
+    return reply.header('Cache-Control','no-store').send({name:row.name,host:row.host,approved:!!row.thesis,experiment:row.experiment && (!row.thesis || identity.account(request)?.keys.includes(store.get(String(row.thesis))?.walletOwner ?? '')) ? JSON.parse(String(row.experiment)) : null});
   });
   app.post<{Params:Params;Body:{market?:string;notionalUsd?:number;visibility?:string}}>('/api/agent-connections/:id/approve', async(request,reply)=>{
     const user=identity.account(request);
@@ -132,16 +217,32 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const {market,notionalUsd:size,visibility}=request.body ?? {};
     if (!isArenaMarket(market) || typeof size!=='number' || !Number.isFinite(size) || size<0.01 || size>maxReplayNotionalUsd ||
       (visibility!=='public' && visibility!=='private')) return reply.code(400).send({error:'Choose a market, visibility and valid paper size.'});
-    const listing=await catalog().catch(()=>undefined);
-    if (!listing?.markets.some(m=>m.market===market && !m.paperBlocker)) return reply.code(409).send({error:'Market unavailable for paper simulation.'});
-    return {thesisId:store.approvePairing(request.params.id,user,market,size,'private')};
+    const pending = store.pairing(request.params.id);
+    if (!pending) return reply.code(404).send({error:'Approval link expired.'});
+    const plan: DispersionExperiment | BtcExperiment | null = pending.experiment ? JSON.parse(String(pending.experiment)) : null;
+    if (plan && (plan.market !== market || plan.notionalUsd !== size)) return reply.code(409).send({error:'Paper scope differs from the proposed experiment.'});
+    if (pending.thesis && !user.keys.includes(store.get(String(pending.thesis))?.walletOwner ?? ''))
+      return reply.code(403).send({error:'This connection belongs to another account.'});
+    if (!pending.thesis) {
+      const listing=await catalog().catch(()=>undefined);
+      if (!listing?.markets.some(m=>m.market===market && !m.paperBlocker)) return reply.code(409).send({error:'Market unavailable for paper simulation.'});
+    }
+    const previous = store.pairing(request.params.id)?.thesis;
+    const thesisId = previous ? String(previous) : store.approvePairing(request.params.id,user,market,size,'private');
+    const ownsGrant = () => {
+      const record = store.get(thesisId);
+      return !!record?.agent?.paper && record.agent.expiresAt > Date.now() && user.keys.includes(record.walletOwner ?? '');
+    };
+    if (!ownsGrant()) return reply.code(403).send({error:'Paper approval is unavailable.'});
+    return plan ? launchExperiment(thesisId,request.params.id,plan,ownsGrant) : {thesisId};
   });
   app.get<{Params:Params}>('/api/agent-connections/:id/status',async(request,reply)=>{
     const token=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization ?? '')?.[1];
     const row=token && store.connectionStatus(request.params.id,token);
     if (!row) return reply.code(401).send({error:'Invalid or expired connection.'});
     if (row.thesis && !store.authenticate(String(row.thesis),request.headers.authorization)) return reply.code(401).send({error:'Connection revoked.'});
-    return reply.header('Cache-Control','no-store').send(row.thesis ? {status:'approved',workspace:'/api/theses/'+row.thesis,mcp:'/api/theses/'+row.thesis+'/mcp'} : {status:'pending'});
+    const runId = row.thesis && continuous.requested(String(row.thesis),request.params.id);
+    return reply.header('Cache-Control','no-store').send(row.thesis ? {status:'approved',...(runId && {runId,arenaPath:'/arena?workspace='+row.thesis+'&run='+runId,runStatus:continuous.latest(String(row.thesis),String(runId))?.status}),workspace:'/api/theses/'+row.thesis,mcp:'/api/theses/'+row.thesis+'/mcp'} : {status:'pending'});
   });
   const captures = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const streams = new Set<() => void>();
@@ -155,6 +256,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (!listing || listing.stale) return 'A fresh Phoenix market catalog is required to start recording.';
     const instrument = listing.markets.find(row => row.market === market);
     if (!instrument) return 'This market is no longer listed on Phoenix.';
+    if (variants.some(v=>v.draft.lookbackMs) && (market !== 'SOL-PERP' || variants.some(v=>!v.draft.lookbackMs))) return 'Use SOL-PERP and the same minute window for every variation.';
     if (instrument.paperBlocker) return instrument.paperBlocker;
     if (usesCoinGecko(variants) && !instrument.coinGeckoId) return 'This rule needs a CoinGecko derivatives mapping for the selected instrument.';
   }
@@ -218,10 +320,17 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     return access;
   }
 
-  const continuous = openContinuousPaper(directory, phoenixContinuousFeed(() => {
+  const publicSol=solMarketDisplay();
+  const upstream = feed ?? phoenixContinuousFeed(() => {
     const limit = Number(process.env.MARKET_REPS_DAILY_LIVE_CAPTURES || 120);
     return Number.isSafeInteger(limit) && limit > 0 && !evidence.reserveLiveCapture(Date.now(),15_000,limit);
-  }), message => app.log.warn(message));
+  });
+  const continuous = openContinuousPaper(directory, (market,rules,stop,publish,context,funding,lastContextAt)=>
+    upstream(market,rules,stop,(event,at)=>{
+      if(market==='SOL-PERP')publicSol.observe(event,at);
+      publish(event,at);
+    },context,funding,lastContextAt), message => app.log.warn(message));
+  app.get('/api/arena/sol-market',async(_request,reply)=>reply.header('Cache-Control','no-store').send(publicSol.snapshot()));
 
   const solArena = openSolArena(directory);
   solArena.interrupt();
@@ -276,17 +385,22 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
         return {approved: true};
       } catch (error) { return reply.code(409).send({error: String(error)}); }
     });
-  const runResults = (id:string, phase:'active'|'finished') => [...continuous.publicResults(id,phase), ...solArena.results(id,phase)];
+  const runResults = (id:string, phase:'active'|'finished', publicLabels=false) => [...continuous.publicResults(id,phase,publicLabels), ...solArena.results(id,phase)];
   const ownerRuns = (id:string) => listArenaSimulations(store,[id],() => [...runResults(id,'active'), ...runResults(id,'finished')]);
   const publicationPath = root + '/:id/publications';
   app.get<{Params:Params}>(publicationPath,async(request,reply) => {
     const access = authorize(request,reply,true);
     if (!access) return;
     const published = new Set(store.publications().filter(row => row.thesis === request.params.id).map(row => row.run));
-    return reply.header('Cache-Control','private, no-store').send(ownerRuns(request.params.id).map(({id,label,market,status,mode}) =>
-      ({id,label,market,status,mode,published:published.has(id)})));
+    const shared = new Set(store.sharedTemplates().filter(t => t.thesis === request.params.id).map(t => t.id));
+    const templates = new Map(continuous.replayTemplates(request.params.id).map(t => [t.id,t]));
+    return reply.header('Cache-Control','private, no-store').send(ownerRuns(request.params.id).map(({id,label,market,status,mode}) => {
+      const template = templates.get(id);
+      return {id,label,market,status,mode,published:published.has(id),
+        ...(template && {templateShared:shared.has(id),limitBps:template.limitBps})};
+    }));
   });
-  app.put<{Params:Params & {run:string};Body:{published:boolean}}>(publicationPath+'/:run',async(request,reply) => {
+  app.put<{Params:Params & {run:string};Body:{published?:boolean; templateShared?:boolean}}>(publicationPath+'/:run',async(request,reply) => {
     if (!identity.originOf(request)) return reply.code(403).send({error:'Use the workspace to publish.'});
     const access = authorize(request,reply,true);
     if (!access) return;
@@ -294,19 +408,80 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (!user || (access.record.walletOwner && !user.keys.includes(access.record.walletOwner)))
       return reply.code(403).send({error:'Sign in with the owning account to publish a run.'});
     const {id, run} = request.params;
-    if (typeof request.body?.published !== 'boolean') return reply.code(400).send({error:'Choose the publication state.'});
+    const {published,templateShared} = request.body ?? {};
+    if (!((typeof published === 'boolean' && templateShared === undefined) || (typeof templateShared === 'boolean' && published === undefined)))
+      return reply.code(400).send({error:'Choose one sharing setting.'});
+    const template = templateShared !== undefined && continuous.replayTemplates(id).find(t => t.id === run);
+    if (templateShared !== undefined && !template) return reply.code(400).send({error:'This strategy has no editable public replay.'});
     if (!ownerRuns(id).some(row => row.id === run)) return reply.code(404).send({error:'Unknown run in this workspace.'});
     if (!access.record.walletOwner) {
       access.record.walletOwner=user.owner;
       store.update(access.record,'Linked this workspace to its signed-in owner.');
     }
-    store.setPublication(id,run,access.record.walletOwner,request.body.published);
-    return {id:run,published:request.body.published};
+    if (template && templateShared !== undefined) {
+      store.setTemplate(id,access.record.walletOwner,template,templateShared);
+      return {id:run,templateShared};
+    }
+    store.setPublication(id,run,access.record.walletOwner,published!);
+    return {id:run,published};
   });
-  const snapshot = publicSimulationSnapshot(store,runResults);
+  const snapshot = publicSimulationSnapshot(store,(id,phase) => runResults(id,phase,true));
+  app.get('/api/arena/templates', async (_request,reply) => reply.header('Cache-Control','no-store').send(
+    store.sharedTemplates().map(({id,label,limitBps}) => ({id,label,limitBps,market:'SOL-PERP'}))));
+  app.get<{Querystring:{simulation?:string;sequence?:string}}>('/api/arena/decisions', async (request,reply) => {
+    reply.header('Cache-Control','no-store');
+    const {simulation,sequence} = request.query;
+    if (sequence !== undefined && (!simulation || !Number.isSafeInteger(Number(sequence)+1) || Number(sequence)<1))
+      return reply.code(400).send({error:'Invalid decision window.'});
+    return sharedDecisions(store,continuous,simulation,sequence === undefined ? undefined : Number(sequence));
+  });
   registerPublicSimulationFeed(app, snapshot);
   app.get('/api/arena/simulations', async (_request,reply) => reply.header('Cache-Control','no-store').send(snapshot()));
 
+  app.get<{Params:{experiment:string};Querystring:{before?:string}}>('/api/arena/experiments/:experiment/windows',async(request,reply)=>{
+    reply.header('Cache-Control','no-store');
+    const id=request.params.experiment;
+    const visible=snapshot().filter(row=>row.pair?.experiment_id===id);
+    if (visible.length!==2) return reply.code(404).send({error:'Published comparison unavailable.'});
+    const publication=store.publications().find(p=>p.run===visible[0].id);
+    const before=Number(request.query.before ?? Number.MAX_SAFE_INTEGER);
+    if (!Number.isSafeInteger(before) || before<1) return reply.code(400).send({error:'Invalid window cursor.'});
+    const page=publication && continuous.ledger(publication.thesis,id,before);
+    if (!page) return reply.code(404).send({error:'Published comparison unavailable.'});
+    return {experiment_id:id,hypothesis_title:visible[0].pair!.hypothesis_title,next:page.next,
+      windows:page.entries.flatMap(entry=>(entry.changes.windows ?? []).map((w: import('./sol-cohort-paper.ts').PairWindow)=>({
+        experiment_id:w.experiment_id,cohort_start_slot:w.cohort_start_slot,coingecko_snapshot_id:w.coingecko_snapshot_id,
+        window_at:w.window_at,decision_at:w.decision_at,divergence_at:w.actions[0]!==w.actions[1]?w.decision_at:null,
+        phoenix_l2:{slot:w.book.slot,received_at:w.received_at,bids:w.book.bids,asks:w.book.asks},
+        coingecko_snapshot_age_ms:w.snapshot_age_ms,coingecko_eight_venues_fresh:w.snapshot_usable,
+        control:w.actions[0],challenger:w.actions[1],
+      })))};
+  });
+  app.get<{Params:Params;Querystring:{before?:string}}>(root+'/:id/experiments',async(request,reply)=>{
+    if (!authorize(request,reply)) return;
+    const before=Number(request.query.before ?? Number.MAX_SAFE_INTEGER);
+    if (!Number.isSafeInteger(before) || before<1) return reply.code(400).send({error:'Invalid experiment cursor.'});
+    const rows=continuous.experiments(request.params.id,before);
+    return {experiments:rows.slice(0,20).map(r=>({...r,arenaPath:'/arena?workspace='+request.params.id+'&run='+r.id})),next:rows.length>20?rows[19].cursor:null};
+  });
+  app.post<{Params:Params;Body:{requestId:string;experiment:DispersionExperiment|BtcExperiment}}>(root+'/:id/experiments',async(request,reply)=>{
+    const access = authorize(request,reply);
+    if (!access) return;
+    if (!access.record.agent?.paper) return reply.code(403).send({error:'Approve a paper workspace first.'});
+    if (typeof request.body?.requestId !== 'string' || !/^[a-zA-Z0-9_-]{8,80}$/.test(request.body.requestId)) return reply.code(400).send({error:'Provide a stable experiment request ID.'});
+    const plan = parseExperiment(request.body?.experiment);
+    return launchExperiment(request.params.id,request.body.requestId,plan,() => {
+      const record = store.authenticate(request.params.id,request.headers.authorization)?.record;
+      return access.role === 'owner' || !!record?.agent?.paper;
+    });
+  });
+  app.get<{Params:Params & {run:string};Querystring:{after?:string}}>(root+'/:id/continuous/:run',async(request,reply)=>{
+    if (!authorize(request,reply)) return;
+    const after = Number(request.query.after ?? 0);
+    if (!Number.isSafeInteger(after) || after<0) return reply.code(400).send({error:'Invalid comparison cursor.'});
+    const run = continuous.latest(request.params.id,request.params.run,after);
+    return run ? reply.header('Cache-Control','no-store').send({run}) : reply.code(404).send({error:'Paper run not found.'});
+  });
   app.get<{Params:Params}>(root+'/:id/continuous', async (request,reply) => {
     const access = authorize(request,reply);
     if (!access) return;
@@ -318,20 +493,27 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (!Number.isSafeInteger(before) || before<1) return reply.code(400).send({error:'Invalid ledger cursor.'});
     const ledger=continuous.ledger(request.params.id,request.params.run,before);
     if (!ledger) return reply.code(404).send({error:'Paper run not found.'});
-    return reply.header('Cache-Control','no-store').send(ledger);
+    return reply.header('Cache-Control','no-store').send({...ledger,entries:ledger.entries.map(e=>({...e,terminalPath:'/terminal?workspace='+request.params.id+'&run='+request.params.run+'&sequence='+e.sequence}))});
   });
-  app.post<{Params:Params;Body:{reviewedVersion?:number}}>(root+'/:id/continuous', async (request,reply) => {
+  app.post<{Params:Params;Body:{reviewedVersion?:number;preset?:string}}>(root+'/:id/continuous', async (request,reply) => {
     const access = authorize(request,reply);
     if (!access) return;
     if (access.role==='agent' && !access.record.agent?.paper) return reply.code(403).send({error:'Ask the owner to approve a paper connection.'});
     const {thesis} = access.record;
     const market = thesis.market ?? 'SOL-PERP';
     if (request.body?.reviewedVersion !== thesis.version) return reply.code(409).send({error:'Review the current rules before starting.'});
-    const active = continuous.latest(thesis.id);
-    if (active?.status === 'running') return {run:active};
-    if (!thesis.variants.length) return reply.code(400).send({error:'Add at least one strategy rule first.'});
-    const variants = freezeVariants(thesis.variants,market);
-    const blocked = await recordingBlocker(market,variants);
+    const active = continuous.activeStandard(thesis.id);
+    if (active) return {run:continuous.latest(thesis.id,active)};
+    const relative=request.body?.preset===relativeBasisPreset;
+    const basis=relative || request.body?.preset===solBasisPreset;
+    if(basis && (market!=='SOL-PERP'||thesis.variants.length))return reply.code(409).send({error:'Start this experiment in an empty SOL-PERP workspace.'});
+    const pair=request.body?.preset===breakoutPairPreset;
+    const showcase=pair || request.body?.preset==='sol-cohort-v1';
+    if(request.body?.preset!==undefined && !basis && !showcase) return reply.code(400).send({error:'Unknown experiment preset.'});
+    if(showcase && (market!=='SOL-PERP' || (!pair && thesis.notionalUsd!==200000) || thesis.variants.length)) return reply.code(409).send({error:pair?'Start the pair in an empty SOL-PERP workspace.':'Start the showcase in an empty SOL-PERP workspace with $200,000 paper size.'});
+    if (!basis && !showcase && !thesis.variants.length) return reply.code(400).send({error:'Add at least one strategy rule first.'});
+    const variants = freezeVariants(relative?relativeBasisVariants():basis?solBasisVariants():thesis.variants,market);
+    const blocked = showcase ? null : await recordingBlocker(market,variants);
     if (blocked) return reply.code(409).send({error:blocked});
     const marketRules = await fetchPhoenixMarketRules(marketBase(market)).catch(()=>undefined);
     if (!marketRules) return reply.code(503).send({error:'Fresh Phoenix market rules are unavailable.'});
@@ -339,16 +521,36 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const current=authorize(request,reply);
     if (!current) return;
     if (current.role==='agent' && !current.record.agent?.paper) return reply.code(403).send({error:'Paper permission required.'});
-    continuous.start(thesis.id,{...defaults,market,marketRules,notionalUsd:thesis.notionalUsd,bookMaxAgeMs:1000},variants);
-    return reply.code(202).send({run:continuous.latest(thesis.id)});
+    if (showcase && !pair && !Number.isFinite((marketRules as typeof marketRules & {makerFee?:number}).makerFee))
+      return reply.code(503).send({error:'Phoenix maker fee is unavailable.'});
+    const started = continuous.start(thesis.id,{...defaults,...(basis && {holdMs:solBasisHoldMs}),market,marketRules,notionalUsd:thesis.notionalUsd,bookMaxAgeMs:1000},variants,pair ? breakoutPairPreset : showcase,current.record.connection);
+    return reply.code(202).send({run:continuous.latest(thesis.id,started)});
+  });
+  app.post<{Params:Params & {run:string};Body:{strategyDigest?:string;useCurrentDrafts?:boolean}}>(root+'/:id/continuous/:run/replay',async(request,reply)=>{
+    const access = authorize(request,reply);
+    if (!access) return;
+    const {thesis} = access.record;
+    const {strategyDigest,useCurrentDrafts} = request.body ?? {};
+    if ((strategyDigest !== undefined && (typeof strategyDigest !== 'string' || !/^[a-f0-9]{64}$/.test(strategyDigest))) ||
+        (useCurrentDrafts !== undefined && typeof useCurrentDrafts !== 'boolean') || (strategyDigest && useCurrentDrafts))
+      return reply.code(400).send({error:'Choose a strategy digest or the current drafts.'});
+    try {
+      const replay = await continuous.replay(thesis.id,request.params.run,{strategyDigest,
+        ...(useCurrentDrafts && {drafts:freezeVariants(thesis.variants,thesis.market ?? 'SOL-PERP')})});
+      if (!replay) return reply.code(404).send({error:'Paper run not found.'});
+      return reply.header('Cache-Control','no-store').send(replay);
+    } catch (error) { return reply.code(409).send({error:error instanceof Error ? error.message : 'Paper replay failed.'}); }
   });
   app.post<{Params:Params;Body:{runId?:string}}>(root+'/:id/continuous/stop',async(request,reply)=>{
     if (!authorize(request,reply,true)) return;
     if (!request.body?.runId || !continuous.stop(request.params.id,request.body.runId)) return reply.code(404).send({error:'Paper run not found.'});
-    return {run:continuous.latest(request.params.id)};
+    return {run:continuous.latest(request.params.id,request.body.runId)};
   });
 
-  app.addHook('onReady', async () => { continuous.restore(); funding.start(); campaigns.start(); });
+  app.addHook('onReady', async () => { continuous.restore();
+    const context=continuous.lastContext('SOL-PERP');
+    if(context)publicSol.observe({kind:'cross-venue-context',market:'SOL-PERP',context},context.receivedAt);
+    funding.start(); campaigns.start(); });
   app.addHook('onClose', async () => { await funding.close(); store.close(); });
   app.addHook('preClose', async () => {
     campaigns.close();
@@ -358,7 +560,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     await Promise.allSettled([...captures.values()].map(capture => capture.done));
   });
 
-  app.post<{ Body: { title?: unknown; notionalUsd?: unknown; starterId?: unknown; market?: unknown; visibility?: unknown } }>(root, async (request, reply) => {
+  app.post<{ Body: { title?: unknown; notionalUsd?: unknown; starterId?: unknown; catalogId?:unknown; threshold?:unknown; market?: unknown; visibility?: unknown } }>(root, async (request, reply) => {
     const title = typeof request.body?.title === 'string' ? request.body.title.trim() : '';
     const size = request.body?.notionalUsd;
     if (!title || title.length > 120 || typeof size !== 'number' || !Number.isFinite(size) || size < 0.01 || size > maxReplayNotionalUsd) {
@@ -369,6 +571,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const listing = await catalog().catch(() => undefined);
     if (!listing) return reply.code(503).send({ error: 'Phoenix market catalog is temporarily unavailable.' });
     const instrument = listing.markets.find(row => row.market === market);
+    if (!instrument && listing.stale) return reply.code(503).send({error:'Waiting for the current Phoenix market list. Retry shortly.'});
     if (!instrument) return reply.code(400).send({ error: 'This instrument is absent from the Phoenix catalog.' });
     if (instrument.paperBlocker && !instrument.sharedReplay) return reply.code(409).send({ error: instrument.paperBlocker });
     const selected = marketResearchStarters(market).find(starter => starter.id === request.body?.starterId);
@@ -379,7 +582,19 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if(visibility!=='private' && visibility!=='public') return reply.code(400).send({error:'Choose public or private.'});
     const wallet=identity.account(request)?.owner;
     if (visibility==='public' && !wallet) return reply.code(401).send({error:'Sign in to publish a simulation.'});
-    const created=store.create(title,size,selected?.variants,market,'private',wallet);
+    let variants = selected?.variants;
+    if (request.body.catalogId !== undefined) {
+      if (!wallet || !identity.originOf(request)) return reply.code(401).send({error:'Sign in to run a library strategy.'});
+      const strategy=officialStrategies.find(s=>s.id===request.body.catalogId && s.market===market);
+      if (!strategy || selected) return reply.code(400).send({error:'Choose a valid library strategy for this market.'});
+      const threshold=request.body.threshold ?? strategy.draft.threshold;
+      const bounds=labSignals[strategy.draft.kind];
+      if (typeof threshold!=='number' || !Number.isFinite(threshold) || threshold<bounds.min || threshold>bounds.max)
+        return reply.code(400).send({error:'Invalid signal threshold.'});
+      variants=[{name:strategy.name,draft:{...strategy.draft,threshold}}];
+      if (strategy.control) variants.push({name:'Control',draft:{...strategy.control,variantId:'library-control'}});
+    }
+    const created=store.create(title,size,variants,market,'private',wallet);
     return reply.code(201).send(wallet?{thesis:created.thesis,token:'wallet-session'}:created);
   });
 
@@ -874,6 +1089,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (!access) return;
     const { variants, notionalUsd } = access.record.thesis;
     if (variants.length < 2) return reply.code(409).send({ error: 'Propose at least two variants.' });
+    if (variants.some(v=>v.draft.lookbackMs)) return reply.code(409).send({error:'Replay minute breakouts using the continuous run ID and its ordered Phoenix tape.'});
     const spec = { ...defaults, notionalUsd };
     const lockedAt = Date.now();
     const tape = await researchTape(access.record.thesis, request.body?.roundId);
@@ -926,6 +1142,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       return reply.code(400).send({ error: 'includeCoinGecko must be a boolean.' });
     }
     const market = thesis.market ?? 'SOL-PERP';
+    if (sourceVariants.some(v=>v.draft.lookbackMs)) return reply.code(409).send({error:'Use a continuous paper run for 15-minute breakout rules.'});
     const blocked = await recordingBlocker(market, sourceVariants);
     if (blocked) return reply.code(409).send({ error: blocked });
     const needsCoinGecko = usesCoinGecko(sourceVariants);
@@ -933,7 +1150,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       return reply.code(400).send({ error: 'The cross-venue basis rule requires a shared CoinGecko snapshot.' });
     }
     const includeCoinGecko = request.body?.includeCoinGecko ?? (needsCoinGecko || market === 'SOL-PERP' && !sourceVariants.some(variant =>
-      variant.draft.conditions?.some(rule => rule.metric === 'realized_volatility_bps' || rule.metric === 'mark_to_index_basis_bps')));
+      variant.draft.conditions?.some(rule => rule.metric === 'realized_volatility_bps' || rule.metric === 'mark_to_index_basis_bps' || rule.metric === 'relative_perp_premium_bps')));
     if (prior && (prior.execution?.market ?? 'SOL-PERP') !== market) {
       return reply.code(409).send({ error: 'The previously reviewed lock belongs to a different market.' });
     }
@@ -977,6 +1194,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
         new Set(variants.map(variant => labVariantRef(variant.draft))).size !== 2) {
       return reply.code(400).send({ error: 'Review exactly two distinct strategy rules for this campaign.' });
     }
+    if (variants.some(v=>v.draft.lookbackMs)) return reply.code(409).send({error:'Use a continuous paper run for 15-minute breakout rules.'});
     const blocked = await recordingBlocker(market, variants);
     if (blocked) return reply.code(409).send({ error: blocked });
     let execution = prior?.execution;

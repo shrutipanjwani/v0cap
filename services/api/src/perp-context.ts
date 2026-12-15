@@ -28,7 +28,7 @@ export async function capturePerpContext(signal: AbortSignal, key: string | unde
       if (!exchange || openInterestUsd === null || openInterestUsd <= 0 || (latest.get(ticker.exchange_id)?.openInterestUsd ?? 0) >= openInterestUsd) continue;
       const price = numeric(ticker.price);
       latest.set(ticker.exchange_id, { exchange, price: price !== null && price > 0 ? price : null,
-        fundingRate: numeric(ticker.funding_rate), basis: numeric(ticker.basis), openInterestUsd, lastTradeAt: seconds * 1_000 });
+        indexPrice: numeric(ticker.index), fundingRate: numeric(ticker.funding_rate), basis: numeric(ticker.basis), openInterestUsd, lastTradeAt: seconds * 1_000 });
     }
     const venues = [...latest.values()].sort((a, b) => (b.openInterestUsd ?? 0) - (a.openInterestUsd ?? 0)).slice(0, 8);
     if (!venues.length) return missing();

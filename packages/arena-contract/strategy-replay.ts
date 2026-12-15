@@ -58,7 +58,7 @@ export type PerpFlowEvidence = {
 };
 
 export type CrossVenuePerpContext = { status: 'available'; source: 'CoinGecko'; receivedAt: number; venues: {
-  exchange: string; price: number | null; fundingRate: number | null; basis: number | null; openInterestUsd: number | null; lastTradeAt: number;
+  exchange: string; price: number | null; indexPrice?: number | null; fundingRate: number | null; basis: number | null; openInterestUsd: number | null; lastTradeAt: number;
 }[] } | { status: 'unavailable'; source: 'CoinGecko'; receivedAt: number };
 
 export type StrategyFill = { decisionAt: number; arrivalAt: number; slot: number; bookAgeMs: number; requestedSol: number; filledSol: number; notionalUsd: number; feeUsd: number; limitUsd: number };

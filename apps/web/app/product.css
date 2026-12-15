@@ -31,7 +31,7 @@
   pointer-events: none;
   background: #1e1e1e;
   border: 1px solid #373737;
-  border-radius: 20px;
+  border-radius: var(--radius-card);
   box-shadow: 0 4px 16px #0002;
   opacity: 0;
 }
@@ -79,7 +79,7 @@
 .product-nav-actions > .agent-entry {
   padding-inline: 14px;
   border: 1px solid #ddd;
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   background: linear-gradient(#e0e0e0, #c8c8c8);
   color: #1a1a1a;
 }
@@ -148,7 +148,7 @@
 .product-dialog button:not(.dialog-close) {
   display: inline-flex;
   padding: 11px 17px;
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   font-weight: 600;
   font-size: 14px;
 }
@@ -165,7 +165,7 @@
 .sim-board {
   background: #14251f;
   border: 1px solid #35463e;
-  border-radius: 7px;
+  border-radius: var(--radius-card);
   color: #e3ece4;
   overflow: hidden;
 }
@@ -198,7 +198,7 @@
   color: #bdd0c4;
   border: 1px solid #58695e;
   padding: 3px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-control);
 }
 .sim-board select option {
   background: #14251f;
@@ -303,7 +303,7 @@
   max-height: 85vh;
   padding: 30px;
   border: 1px solid #aebba9;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   color: #1d382a;
   background: #f7f4eb;
 }
@@ -379,7 +379,7 @@
   background: #202d26;
   color: #dce9df;
   border: 1px solid #45584a;
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   padding: 7px 10px;
 }
 .terminal-tools form {
@@ -428,7 +428,7 @@
 }
 .term-tabs button {
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-control);
   font-family: var(--mono);
 }
 .term-tabs button[aria-pressed='true'] {
@@ -570,7 +570,7 @@
 .term-pane,.term-pane.focused { border-color:#3b4852; }
 .term-tabs { background:#1a2026; }
 .term-pane iframe { background:#101317; }
-.desk-picker { inset:0; margin:auto; padding:12px; width:min(480px,92vw); background:#15191d; border:1px solid #45515c; color:#dfebf1; border-radius:8px; }
+.desk-picker { inset:0; margin:auto; padding:12px; width:min(480px,92vw); background:#15191d; border:1px solid #45515c; color:#dfebf1; border-radius:var(--radius-card); }
 .desk-picker::backdrop { background:#050708b8; }
 .desk-picker form { display:flex; }
 .desk-picker input { width:100%; }

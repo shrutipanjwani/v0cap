@@ -10,7 +10,7 @@ export async function requestArena<T>(url: string, init: RequestInit): Promise<T
     const body = await response.json().catch(() => null);
     const message = typeof body?.error === 'string' ? body.error
       : response.status >= 500 ? 'The Arena API is unavailable. Try again shortly.' : 'Arena could not complete this request.';
-    throw Object.assign(new Error(message), { retryAt: body?.retryAt });
+    throw Object.assign(new Error(message), { status: response.status, retryAt: body?.retryAt });
   }
   if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Arena returned an unexpected response.');
   return response.json();

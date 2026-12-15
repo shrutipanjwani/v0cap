@@ -1,4 +1,5 @@
 'use client';
+import { dispersionPrompt, type ArenaSimulation } from '@market-reps/arena-contract';
 import { useState } from 'react';
 import SimulationDirectory from './simulation-directory';
 import SimulationLandscape, { activeRun } from './simulation-landscape';
@@ -6,10 +7,10 @@ import LandingMarkets from './landing-markets';
 import AgentEntry from './agent-entry';
 import { usePublicSimulations } from './use-public-simulations';
 
-export default function SimulationHome({ children, guide, recorded, recordedMarket }: {
-  children: React.ReactNode; guide: React.ReactNode; recorded: React.ReactNode; recordedMarket: string;
+export default function SimulationHome({ initial, children, guide, recorded, recordedMarket }: {
+  initial?:ArenaSimulation[]; children: React.ReactNode; guide: React.ReactNode; recorded: React.ReactNode; recordedMarket: string;
 }) {
-  const { published, status } = usePublicSimulations();
+  const { published, status } = usePublicSimulations(initial);
   const live = published.filter(activeRun);
   const displayed = live.length ? live : published;
   const [runningOnly, setRunningOnly] = useState(false);
@@ -44,6 +45,7 @@ export default function SimulationHome({ children, guide, recorded, recordedMark
           Your strategies trade virtual money against Phoenix’s live order book 24/7, with real prices, fees and funding.
           Rank the simulations and choose which strategies your agent trades with real funds.
         </p>
+        <div className="experiment-entry"><AgentEntry label="Run five variations with my agent" initialIdea={dispersionPrompt} /><a href="/arena?replay=dispersion">Try in replay ↗</a></div>
       </section>
       <div className="landing-research">
         <LandingMarkets recordedMarket={recordedMarket} />

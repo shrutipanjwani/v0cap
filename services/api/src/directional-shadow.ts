@@ -7,7 +7,7 @@ import type { CrossVenuePerpContext, ThesisTrial } from '@market-reps/arena-cont
 import { labVariantRef } from '@market-reps/arena-contract';
 import { createOrderedLoop, document, ndjson, sha256, startDirectionalLoop } from '@market-reps/execution';
 import type { DirectionalEvent, DirectionalIntent, DirectionalLeg, DirectionalProposal, OrderedCursor, OrderJournal } from '@market-reps/execution';
-import { entryDepthPercent, phoenixMetric, bidDepthNodeId, cappedPrice, compilePhoenixSignalGraph, fillDisplayedDepth, midpoint, midpointNodeId, priorWindowBooks, parseBookSnapshot, visibleDepth } from '@market-reps/execution/phoenix';
+import { breakoutGraphVersion, contractPriceDispersion, entryDepthPercent, phoenixMetric, bidDepthNodeId, cappedPrice, compilePhoenixSignalGraph, fillDisplayedDepth, midpoint, midpointNodeId, priorWindowBooks, parseBookSnapshot, visibleDepth } from '@market-reps/execution/phoenix';
 import type { PhoenixSignalGraph } from '@market-reps/execution/phoenix';
 import type { BookSnapshot } from '@market-reps/execution/phoenix/tape';
 import { hasVerifiedForwardLock } from './capital-readiness.ts';
@@ -17,13 +17,23 @@ import { buildPhoenixStrategyGraph } from '@market-reps/execution/phoenix';
 const legacyProtocol = 'v0cap-phoenix-directional-paper-v1';
 const graphProtocol = 'v0cap-phoenix-directional-paper-v2';
 export const residualExitPolicy = 'fresh-book-residual-exit-v1';
-export type DirectionalShadowInput = { kind: 'book'; book: BookSnapshot } | { kind: 'book-gap' | 'timer' | 'end' } |
+export type DirectionalShadowInput = { kind: 'book'; book: BookSnapshot; observedAt?: number } | { kind: 'book-gap' | 'timer' | 'end' } |
   { kind: 'exit-policy'; policy: typeof residualExitPolicy } |
   { kind: 'perp-flow'; frame: PhoenixLiveFillFrame } | { kind: 'perp-basis'; frame: PhoenixBasisFrame } |
   { kind: 'cross-venue-context'; market: string; context: CrossVenuePerpContext } |
-  { kind: 'funding'; effectiveAt: number; rateQuoteLotsPerBaseLot: string } | { kind: 'funding-gap'; reason: string };
-type Source = Pick<ThesisTrial, 'id' | 'lockedAt' | 'endsAt' | 'variants' | 'execution' | 'exitCoverage' | 'commitment' | 'status'>;
+  { kind: 'funding'; effectiveAt: number; rateQuoteLotsPerBaseLot: string; hourlyRatePercent?: string } | { kind: 'funding-gap'; reason: string };
+export type WindowAlignment = {
+  experiment_id: string; cohort_start_slot: number; coingecko_snapshot_id: string | null;
+  window_at: number; decision_at: number; slot: number;
+};
+export type PairWindow = WindowAlignment & {
+  book: BookSnapshot; received_at: number; snapshot_age_ms: number | null;
+  snapshot_usable: boolean; actions: ('enter' | 'exit' | 'hold')[];
+};
+type Source = { initialContext?: CrossVenuePerpContext } & Pick<ThesisTrial, 'id' | 'lockedAt' | 'endsAt' | 'variants' | 'execution' | 'exitCoverage' | 'commitment' | 'status'>;
 type ShadowFill = { filled: bigint; turnover: bigint; fee: bigint; reason?: string; slot?: number; bookAgeMs?: number };
+export type RecordedSettlement = Pick<ShadowFill, 'filled' | 'turnover' | 'fee'>;
+type ResolveSettlement = (reference: string, intent: DirectionalIntent, at: number) => RecordedSettlement;
 type RunClock = { sourceJson: string; startedAt: number; cutoffAt: number; throughAt: number };
 export type DirectionalShadowLock = RunClock & ({ protocol: typeof legacyProtocol } |
   { protocol: typeof graphProtocol; signalGraph: PhoenixSignalGraph; signalGraphSha256: string });
@@ -49,22 +59,26 @@ export function lockDirectionalShadow(source: Source, startedAt: number, duratio
   return directionalLock(source, startedAt, durationMs, graphProtocol);
 }
 
-export function continuousLock(source: Pick<ThesisTrial, 'id' | 'lockedAt' | 'execution' | 'variants'>) {
+export function continuousLock(source: {initialContext?: CrossVenuePerpContext} & Pick<ThesisTrial, 'id' | 'lockedAt' | 'execution' | 'variants'>) {
   if (!source.execution?.marketRules || source.execution.bookMaxAgeMs !== 1000 || !source.variants.length)
     throw new Error('Continuous paper needs frozen market rules and a one-second book cutoff.');
+  const minuteWindow = source.variants.some(v => v.draft.lookbackMs === 900_000);
+  if (minuteWindow && (source.execution.market !== 'SOL-PERP' || !source.variants.every(v => v.draft.lookbackMs === 900_000)))
+    throw Error('Use SOL-PERP and compare strategies with the same minute decision window.');
   const signalGraph = buildPhoenixStrategyGraph(source.variants.map(v => v.draft))!;
   return { protocol: 'v0cap-continuous-paper-v1' as const, sourceJson: JSON.stringify(source), startedAt: source.lockedAt,
     signalGraph, signalGraphSha256: compilePhoenixSignalGraph(signalGraph).hash };
 }
 
 type ShadowCheckpoint = {
+  minuteBars?: {firstSlot: number | null; snapshotId: string | null; bars: {at:number;high:number}[]; current?: {at:number;high:number}};
   cursor: OrderedCursor;
   books: number; timers: number; fundingGaps: number; endingAt?: number; retryResidualExits: boolean;
   frames: { at: number; book?: BookSnapshot }[]; flowFrames: PhoenixLiveFillFrame[]; basisFrames: PhoenixBasisFrame[];
   context?: CrossVenuePerpContext; variants: ReturnType<ReturnType<typeof startDirectionalLoop>['checkpoint']>[];
 };
 
-export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<typeof continuousLock>, journalFor?: (reference: string) => OrderJournal, saved?: ShadowCheckpoint) {
+export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<typeof continuousLock>, journalFor?: (reference: string) => OrderJournal, saved?: ShadowCheckpoint, resolveSettlement?: ResolveSettlement) {
   const source = JSON.parse(lock.sourceJson) as Source;
   const continuous = lock.protocol === 'v0cap-continuous-paper-v1';
   const cutoffAt = continuous ? Infinity : lock.cutoffAt;
@@ -76,12 +90,15 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   const execution = source.execution!;
   const rules = execution.marketRules!;
   const windowMs = createPerpForwardLock(execution, lock.startedAt).windowMs;
+  const minuteWindow = graphSpec.version === breakoutGraphVersion;
+  const minuteBars: NonNullable<ShadowCheckpoint['minuteBars']> = saved?.minuteBars ?? {firstSlot:null, snapshotId:null, bars:[]};
+  const windows: PairWindow[] = [];
   const firstSignalAt = lock.startedAt + 20_000;
   const scale = 10n ** BigInt(rules.baseLotsDecimals);
   const tick = BigInt(rules.tickSize) * scale;
   const feeRate = BigInt(feeRateToMicro(rules.takerFee));
   const frames: ShadowCheckpoint['frames'] = saved?.frames ?? [];
-  const decisions: { at: number; windowAt: number; reference: string; momentumBps?: number; bidDepthSharePct?: number; action: string }[] = [];
+  const decisions: { at: number; windowAt: number; reference: string; momentumBps?: number; bidDepthSharePct?: number; dispersionBps?: number; alignment?: WindowAlignment; action: string }[] = [];
   const signals: ({ at: number; slot: number } & ReturnType<typeof graph.evaluate>)[] = [];
   const intents: (DirectionalIntent & { reference: string })[] = [];
   const accounts: (Extract<DirectionalEvent, { kind: 'account' }> & { reference: string; at: number; leg: DirectionalLeg;
@@ -92,7 +109,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   let timers = saved?.timers ?? 0;
   const flowFrames: PhoenixLiveFillFrame[] = saved?.flowFrames ?? [];
   const basisFrames: PhoenixBasisFrame[] = saved?.basisFrames ?? [];
-  let context = saved?.context;
+  let context = saved ? saved.context : source.initialContext;
   let fundingGaps = saved?.fundingGaps ?? 0;
   let endingAt = saved?.endingAt;
   let retryResidualExits = saved?.retryResidualExits ?? false;
@@ -118,21 +135,22 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     return { requestedBaseLots: String(quantity), limitPriceQuoteLotsPerUnit: String(cappedPrice(mid, execution.capBps, tick, leg === 'entry' ? 'buy' : 'sell')) };
   }
 
-  function match(intent: DirectionalIntent): ShadowFill {
-    const frame = freshBook(intent.arrivalAt);
+  function match(intent: DirectionalIntent, at = intent.arrivalAt): ShadowFill {
+    const frame = freshBook(at);
+    if (at - intent.arrivalAt > 1000) return { filled:0n, turnover:0n, fee:0n, reason:'arrival-expired' };
     const book = frame?.book;
     if (!book || !intent.terms) return { filled: 0n, turnover: 0n, fee: 0n, reason: !intent.terms ? 'no-price-at-decision' : 'no-fresh-book-at-arrival' };
     const side = intent.leg === 'entry' ? 'buy' : 'sell';
     const levels = side === 'buy' ? book.asks : book.bids;
     const depth = visibleDepth(levels, BigInt(intent.terms.limitPriceQuoteLotsPerUnit), tick, side, rules);
     const result = fillDisplayedDepth(depth, BigInt(intent.terms.requestedBaseLots), scale, feeRate);
-    return { ...result, slot: book.slot, bookAgeMs: intent.arrivalAt - frame.at,
+    return { ...result, slot: book.slot, bookAgeMs: at - frame.at,
       ...(result.remaining > 0n && { reason: result.filled ? 'insufficient-depth' : 'no-liquidity-within-cap' }) };
   }
 
   if (saved && (!continuous || journalFor || saved.variants.length !== source.variants.length)) throw new Error('Invalid paper checkpoint scope.');
   const variants = source.variants.map((variant, index) => ({ reference: labVariantRef(variant.draft),
-    engine: startDirectionalLoop(lock.startedAt, { ...execution, entryCutoffAt: cutoffAt }, price, journalFor?.(labVariantRef(variant.draft)), saved?.variants[index]) }));
+    engine: startDirectionalLoop(lock.startedAt, { ...execution, entryCutoffAt: cutoffAt, bookWindow:minuteWindow, deferredSettlement:minuteWindow }, price, journalFor?.(labVariantRef(variant.draft)), saved?.variants[index]) }));
 
   function dispatch(variant: typeof variants[number], event: DirectionalEvent, at: number) {
     const packet = variant.engine.next(event, at);
@@ -141,22 +159,34 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     return result;
   }
 
+  function settle(variant: typeof variants[number], at: number) {
+    const arrival = dispatch(variant, { kind: 'timer', action: 'arrival' }, at);
+    if (arrival.kind !== 'arrival') throw new Error('Directional timer did not release its order.');
+    const { intent } = arrival;
+    const fill: ShadowFill = resolveSettlement ? resolveSettlement(variant.reference,intent,at) : match(intent,at);
+    if (resolveSettlement) {
+      const limit = BigInt(intent.terms?.limitPriceQuoteLotsPerUnit ?? 0);
+      const value = fill.filled * limit;
+      if (fill.filled < 0n || fill.turnover < 0n || fill.fee < 0n ||
+          (fill.filled === 0n ? fill.turnover !== 0n || fill.fee !== 0n : fill.turnover === 0n) ||
+          (intent.leg === 'entry' ? fill.turnover * scale > value : fill.turnover * scale < value))
+        throw Error('Recorded settlement disagrees with the directional order.');
+    }
+    const event = { kind: 'account' as const, orderId: intent.orderId, filledBaseLots: String(fill.filled) };
+    const account = dispatch(variant, event, at);
+    if (account.kind !== 'account') throw new Error('Directional fill did not reach the paper account.');
+    accounts.push({ reference: variant.reference, at, ...event, leg: intent.leg,
+      positionBaseLots: String(account.after), quoteLots: String(fill.turnover), feeQuoteLots: String(fill.fee),
+      reason: fill.reason, slot: fill.slot, bookAgeMs: fill.bookAgeMs });
+  }
+
   function advance(until: number, inclusive: boolean) {
     for (;;) {
       const at = Math.min(...variants.map(({ engine }) => Math.min(engine.nextArrivalAt, engine.exitDueAt)));
       if (at > until || at === until && !inclusive) break;
       for (const variant of variants) {
         if (variant.engine.nextArrivalAt === at) {
-          const arrival = dispatch(variant, { kind: 'timer', action: 'arrival' }, at);
-          if (arrival.kind !== 'arrival') throw new Error('Directional timer did not release its order.');
-          const { intent } = arrival;
-          const fill = match(intent);
-          const event = { kind: 'account' as const, orderId: intent.orderId, filledBaseLots: String(fill.filled) };
-          const account = dispatch(variant, event, at);
-          if (account.kind !== 'account') throw new Error('Directional fill did not reach the paper account.');
-          accounts.push({ reference: variant.reference, at, ...event, leg: intent.leg,
-            positionBaseLots: String(account.after), quoteLots: String(fill.turnover), feeQuoteLots: String(fill.fee),
-            reason: fill.reason, slot: fill.slot, bookAgeMs: fill.bookAgeMs });
+          settle(variant, at);
         }
         if (variant.engine.exitDueAt === at) dispatch(variant, { kind: 'timer', action: 'exit' }, at);
       }
@@ -170,15 +200,26 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
       retryResidualExits = true;
       return;
     }
-    advance(at, false);
+    if (!minuteWindow) advance(at, false);
     if (event.kind === 'book') {
       const book = parseBookSnapshot(event.book);
       if (!book) throw new Error('Malformed Phoenix directional book.');
+      if (minuteWindow && (!midpoint(book) || book.bids[0][0] >= book.asks[0][0] || at - (event.observedAt ?? at) > 1000 ||
+          (book.transport === 'http' && (book.requestedAt > at || at - book.requestedAt > 1000)))) {
+        for (const v of variants) if (v.engine.pendingIntent) dispatch(v, {kind:'discard-pending'}, at);
+        frames.length = 0;
+        return;
+      }
       frames.push({ at, book });
       books++;
-    } else if (event.kind === 'book-gap') frames.push({ at });
+    } else if (event.kind === 'book-gap') {
+      if (minuteWindow) frames.length = 0;
+      frames.push({at});
+      if (minuteWindow) for (const v of variants) if (v.engine.pendingIntent) dispatch(v, {kind:'discard-pending'}, at);
+    }
     else if (event.kind === 'timer') timers++;
     else if (event.kind === 'perp-flow' || event.kind === 'perp-basis') {
+      if (minuteWindow) return;
       if (!Number.isSafeInteger(event.frame.receivedAt) || event.frame.receivedAt > at) throw new Error('Auxiliary evidence precedes receipt.');
       if (event.kind === 'perp-flow') {
         if (continuous && flowFrames.length > 1) {
@@ -192,6 +233,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     } else if (event.kind === 'cross-venue-context') {
       if (event.market !== execution.market || (!continuous && context) || event.context.receivedAt > at) throw new Error('Unexpected CoinGecko snapshot.');
       context = event.context;
+      if (minuteWindow) minuteBars.snapshotId = sha256(JSON.stringify(context));
     } else if (event.kind === 'funding-gap') fundingGaps++;
     else if (event.kind === 'funding') {
       const { effectiveAt, rateQuoteLotsPerBaseLot } = event;
@@ -203,6 +245,55 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
       }
     } else if (event.kind === 'end') endingAt = at;
     else throw new Error('Unknown directional tape event.');
+    if (minuteWindow) {
+      if (event.kind !== 'book') return;
+      const mid = Number(midpoint(event.book)) / 1e6;
+      const start = Math.floor(at / 60_000) * 60_000;
+      minuteBars.firstSlot ??= event.book.slot;
+      for (const v of variants) if (v.engine.nextArrivalAt <= at) settle(v, at);
+      // Minute graphs consume completed bars and the latest book only.
+      frames.splice(0, frames.length - 1);
+      if (minuteBars.current?.at === start) {
+        minuteBars.current.high = Math.max(mid, minuteBars.current.high);
+        return;
+      }
+      const last = minuteBars.current;
+      minuteBars.bars = last?.at === start - 60_000 ? [...minuteBars.bars.slice(-14), last] : [];
+      minuteBars.current = {at:start, high:mid};
+      const observed = graph.evaluate(event.book, () => undefined, query => phoenixMetric(event.book, query, {
+        at, prior: () => undefined, entryDepth: () => entryDepthPercent(execution, event.book, rules), context,
+        basis: () => basisAt(basisFrames, at), flow: ago => phoenixLiveFlowAt(flowFrames, at, ago),
+      }), undefined, {at,bars:minuteBars.bars});
+      const alignment = {experiment_id:source.id, cohort_start_slot:minuteBars.firstSlot, coingecko_snapshot_id:minuteBars.snapshotId,
+        window_at:start, decision_at:at, slot:event.book.slot};
+      const dispersion = observed.values['metric-cross_venue_price_dispersion_bps'] ??
+        contractPriceDispersion(context,at);
+      const actions: PairWindow['actions'] = [];
+      for (const [index, rule] of observed.outputs.entries()) {
+        const v = variants[index], engine = v.engine;
+        const gate = source.variants[index].draft.conditions?.find(c => c.metric === 'cross_venue_price_dispersion_bps');
+        let action: string, leg: 'enter'|'exit'|'hold' = 'hold';
+        if (engine.pendingIntent) action = 'Order pending';
+        else if (engine.position && (engine.exitDueAt <= at || engine.canRetryExit(at))) {
+          dispatch(v, engine.exitDueAt <= at ? {kind:'timer',action:'exit'} : {kind:'retry-exit'}, at);
+          action = 'Reduce remaining position'; leg = 'exit';
+        } else if (engine.position) action = 'Holding position';
+        else if (rule.base === null) action = 'Warming 15-minute breakout';
+        else if (!rule.base) action = 'Below prior 15-minute high';
+        else if (!rule.passes) action = gate && typeof dispersion !== 'number' ? 'Awaiting eight fresh CoinGecko contract prices' :
+          gate && gate.operator === 'lte' && typeof dispersion === 'number' && dispersion > gate.threshold ? 'Price dispersion above ' + gate.threshold + ' bps' : 'Entry condition did not pass';
+        else {
+          const entry = dispatch(v,{kind:'market',windowAt:start},at);
+          leg = entry.kind === 'intent' && entry.intent.terms ? 'enter' : 'hold';
+          action = leg === 'enter' ? 'Above prior 15-minute high' : 'No executable entry';
+        }
+        actions.push(leg);
+        decisions.push({at,windowAt:start,reference:v.reference,action,alignment,...(gate && typeof dispersion==='number' && {dispersionBps:dispersion})});
+      }
+      windows.push({...alignment,book:event.book, received_at:event.observedAt ?? at, snapshot_age_ms:context?.status==='available'?at-context.receivedAt:null,
+        snapshot_usable:typeof dispersion==='number',actions});
+      return;
+    }
     advance(at, true);
     if (retryResidualExits && event.kind === 'book' && midpoint(event.book)) {
       for (const variant of variants) {
@@ -228,7 +319,12 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     if ((graphSpec.version !== 'v0cap-phoenix-signal-graph-v3' && typeof momentum !== 'number') || (graphSpec.version === 'v0cap-phoenix-signal-graph-v1' && observed.outputs.some(rule => rule.passes === null))) return;
     const windowAt = firstSignalAt + Math.floor((at - firstSignalAt) / windowMs) * windowMs;
     observed.outputs.forEach((rule, index) => {
-      if (rule.passes === null) return;
+      if (rule.passes === null) {
+        if (source.variants[index].draft.conditions?.some(c => c.metric === 'relative_perp_premium_bps')) {
+          decisions.push({at,windowAt,reference:rule.reference,action:'Awaiting fresh premium inputs'});
+        }
+        return;
+      }
       const result = rule.passes ? dispatch(variants[index], { kind: 'market', windowAt }, at) : undefined;
       decisions.push({ at, windowAt, reference: rule.reference, momentumBps: typeof momentum === 'number' ? momentum : undefined, bidDepthSharePct: typeof bidDepth === 'number' ? bidDepth : undefined,
         action: !rule.base ? (source.variants[index].draft.kind === 'momentum' ? 'below-momentum' : 'base-rule-missed') : rule.blocked ? 'rule-skip' : result?.kind === 'skip' ? result.reason : 'submit-entry' });
@@ -252,13 +348,13 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   }
   function takeContinuousChanges() {
     if (!continuous) throw new Error('Only continuous sessions drain incremental evidence.');
-    return { decisions: decisions.splice(0), intents: intents.splice(0), accounts: accounts.splice(0), funding: funding.splice(0) };
+    return { ...(minuteWindow && {windows:windows.splice(0)}), decisions: decisions.splice(0), intents: intents.splice(0), accounts: accounts.splice(0), funding: funding.splice(0) };
   }
   function checkpoint(): ShadowCheckpoint {
     if (!continuous || journalFor || decisions.length || intents.length || accounts.length || funding.length)
       throw new Error('Checkpoint requires a drained continuous paper packet.');
     return { cursor: loop.cursor(), books, timers, fundingGaps, endingAt, retryResidualExits, frames, flowFrames, basisFrames,
-      context, variants: variants.map(v => v.engine.checkpoint()) };
+      context, ...(minuteWindow && {minuteBars}), variants: variants.map(v => v.engine.checkpoint()) };
   }
   return { ...loop, finish, takeContinuousChanges, checkpoint, inspect: () => ({ books, timers, intents: intents.length, ...(lock.protocol === graphProtocol &&
     { signals: signals.length, lastSignal: signals[signals.length - 1] ?? null }), lastBookAt: frames[frames.length - 1]?.at ?? null,
