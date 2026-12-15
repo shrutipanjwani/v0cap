@@ -41,7 +41,11 @@ export function startSolProgram(program: SolProgram, session: string, startedAt:
     return { requestedBaseLots: '1', limitPriceQuoteLotsPerUnit: String(limit) };
   });
   const dispatch = (event: DirectionalEvent, at: number) => engine.ingest(engine.next(event, at));
+  let values:ReturnType<typeof graph.evaluate>['values']|undefined;
+  let reason:string|undefined;
   const stream = createOrderedLoop<SolInput, SolOrder | undefined>(startedAt, ({ event, receivedAt: at }) => {
+    values=undefined;
+    reason=undefined;
     if (event.kind === 'settlement') {
       const pending = engine.pendingIntent;
       if (!outstanding || !pending || event.clientOrderId !== outstanding.clientOrderId ||
@@ -75,6 +79,7 @@ export function startSolProgram(program: SolProgram, session: string, startedAt:
       const previous = history.at(-1);
       if (previous && book.slot < previous.book.slot) throw new Error('SOL-PERP book cursor regressed.');
       if (book.transport === 'http' && (book.requestedAt > at || at - book.requestedAt > 1000)) {
+        reason='Book too old';
         history.length = 0;
         return;
       }
@@ -82,19 +87,30 @@ export function startSolProgram(program: SolProgram, session: string, startedAt:
       history.push({ at, book });
     }
     const book = bookAt(at);
-    if (!book?.bids.length || !book.asks.length || book.bids[0][0] >= book.asks[0][0] || outstanding) return;
+    if (!book?.bids.length || !book.asks.length || book.bids[0][0] >= book.asks[0][0] || outstanding) {
+      reason=outstanding?'Order pending':'No fresh uncrossed book';
+      return;
+    }
     const closing = engine.position > 0n;
     if (closing) {
-      if (at < engine.exitDueAt) return;
+      if (at < engine.exitDueAt) { reason='Holding position';return; }
     } else {
-      if (entryAttempted || event.kind !== 'book' || at - fundingAt >= 3_600_000 ||
-          !graph.evaluate(book, ago => bookAt(at - ago)).outputs[0].passes) return;
+      if(entryAttempted){reason='Entry already attempted';return;}
+      if(event.kind!=='book')return;
+      if(at-fundingAt>=3_600_000){reason='Awaiting fresh funding';return;}
+      const reading=graph.evaluate(book,ago=>bookAt(at-ago));
+      values=reading.values;
+      if(!reading.outputs[0].passes){
+        reason=reading.outputs[0].passes===null?'Awaiting signal history':'Entry rule did not pass';
+        return;
+      }
       entryAttempted = true;
     }
     const decision = dispatch(closing ? { kind: 'timer', action: 'exit' } : { kind: 'market', windowAt: at }, at);
     if (decision.kind !== 'intent') throw new Error('SOL strategy failed to emit its IOC.');
     dispatch({ kind: 'timer', action: 'arrival' }, at);
     if (!decision.intent.terms) {
+      reason="No executable price";
       dispatch({ kind: 'account', orderId: decision.intent.orderId, filledBaseLots: '0' }, at);
       return;
     }
@@ -102,6 +118,6 @@ export function startSolProgram(program: SolProgram, session: string, startedAt:
       clientOrderId: clientOrderId(session, at, book.slot, closing ? 'sell' : 'buy'), ...decision.intent.terms };
     return { ...outstanding };
   });
-  return { ...stream, state: () => ({ positionBaseLots: String(engine.position), pending: outstanding?.clientOrderId ?? null,
+  return { ...stream, trace:()=>({values,reason}), state: () => ({ positionBaseLots: String(engine.position), pending: outstanding?.clientOrderId ?? null,
     entryAttempted, feeQuoteLots: String(fees), cashQuoteLots: String(cash) }) };
 }

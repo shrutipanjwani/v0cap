@@ -15,7 +15,7 @@ const snapshotIntervalMs = 225;
 export type PhoenixAccountObserver = { authority: string; onState: (message: Record<string, unknown>, receivedAt: number) => void };
 
 export function receiveBooks(symbol: string, signal: AbortSignal, onBook: (book: BookSnapshot, receivedAt: number) => TapeGapReason | undefined,
-  fills?: ReturnType<typeof recordLiveFills>, account?: PhoenixAccountObserver) {
+  fills?: Pick<ReturnType<typeof recordLiveFills>, 'frame' | 'disconnected'>, account?: PhoenixAccountObserver) {
   return new Promise<TapeGapReason | 'stopped'>((resolveConnection, reject) => {
     if (signal.aborted) {
       resolveConnection('stopped');

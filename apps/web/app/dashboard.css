@@ -12,28 +12,31 @@
 .rail-brand .brand {margin:0;color:#efeff1;font-size:23px;line-height:1}
 .rail-toggle,.dash-mobile-toggle,.profile-action>button {display:grid;place-items:center;width:32px;height:32px;color:#b7b7bb;background:transparent;border:0;border-radius:7px;cursor:pointer}
 .rail-toggle:hover,.profile-action>button:hover,.dash-mobile-toggle:hover {background:#323234;color:white}
-.dash-nav {display:grid;gap:1px}
-.dash-nav a,.dash-nav summary,.rail-workspaces a {display:flex;align-items:center;gap:10px;min-height:34px;padding:7px 11px;border-radius:9px;color:#dedee0;font-size:13px;font-weight:550;cursor:pointer}
+.dash-nav {display:grid;gap:3px}
+.dash-nav > a svg {display:none}
+.dash-nav summary {justify-content:space-between}
+.dash-nav summary svg {color:var(--muted);width:15px}
+.dash-nav a,.dash-nav summary,.rail-workspaces a {display:flex;align-items:center;gap:10px;min-height:36px;padding:7px 11px;border-radius:7px;color:#dedee0;font-size:14px;font-weight:400;cursor:pointer}
 .dash-nav svg,.rail-workspaces svg,.dash-primary svg,.dash-utilities svg {flex:none}
 .dash-nav a:hover,.dash-nav summary:hover,.rail-workspaces a:hover {background:#303032;color:#fff}
 .dash-nav a[aria-current] {background:#404042;color:white}
 .dashboard summary {cursor:pointer}
 .dash-sidebar summary,.connection-faq summary,.personal-workspaces>summary {list-style:none}
 .dash-sidebar summary::-webkit-details-marker,.connection-faq summary::-webkit-details-marker,.personal-workspaces>summary::-webkit-details-marker {display:none}
-.dash-nav details a {padding-left:38px;font-weight:450}
+.dash-nav details a {padding-left:23px;font-size:13px}
 .dash-nav details[open] summary svg {transform:rotate(180deg)}
 .dash-nav .rail-doc-shortcut,.rail-wallet-shortcut {display:none}
 .rail-workspaces {margin:20px 0 0;min-height:0;overflow-y:auto}
-.rail-workspaces summary {display:flex;justify-content:space-between;align-items:center;padding:8px 11px;color:#a3a3a7;text-transform:uppercase;letter-spacing:.08em;font-size:10px;font-weight:550}
+.rail-workspaces summary {display:flex;justify-content:space-between;align-items:center;padding:8px 11px;color:#a3a3a7;text-transform:uppercase;letter-spacing:.08em;font-size:10px;font-weight:400}
 .rail-workspaces:not([open]) summary svg {transform:rotate(-90deg)}
-.rail-workspaces a {font-weight:450;font-size:12px;color:#c2c2c6}
+.rail-workspaces a {font-size:12px;color:#c2c2c6}
 .rail-workspaces a span,.account-lines strong {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dash-account {margin-top:auto;padding-top:24px}
-.dash-primary {display:flex;align-items:center;justify-content:center;gap:7px;min-height:38px;color:#19191a;background:#eeeef0;border-radius:10px;font-size:13px;font-weight:650}
+.dash-primary {display:flex;align-items:center;justify-content:center;gap:7px;min-height:38px;color:#19191a;background:#eeeef0;border-radius:10px;font-size:13px;font-weight:400}
 .dash-primary:hover {background:white}.dash-primary svg {width:14px}
 .dash-profile {display:flex;align-items:center;gap:9px;padding:0 3px;margin-top:12px;min-height:45px}
-.dash-avatar {display:grid;place-items:center;flex:none;width:31px;height:31px;border-radius:50%;background:#373738;color:#f2f2f3;border:1px solid #515154;font-size:11px;font-weight:650}
-.account-lines {display:grid;min-width:0;gap:2px}.account-lines strong {font-size:12px;font-weight:580}
+.dash-avatar {display:grid;place-items:center;flex:none;width:31px;height:31px;border-radius:50%;background:#373738;color:#f2f2f3;border:1px solid #515154;font-size:11px;font-weight:400}
+.account-lines {display:grid;min-width:0;gap:2px}.account-lines strong {font-size:12px;font-weight:400}
 .dash-balance {justify-self:start;color:#bfbfc3;font-size:11px;line-height:1.4;font-variant-numeric:tabular-nums}.dash-balance:hover {text-decoration:underline}
 .profile-action {margin-left:auto;flex:none}.profile-action>button {width:auto;min-width:26px;font-size:12px}
 .dash-body {min-width:0}
@@ -90,6 +93,9 @@
   [data-compact=true] :is(.rail-brand .brand,.dash-nav a span,.dash-nav details,.rail-workspaces,.dash-primary span,.account-lines,.dash-avatar) {display:none}
   [data-compact=true] :is(.rail-brand,.dash-nav a,.dash-profile) {justify-content:center;padding-inline:0}
   [data-compact=true] .profile-action {margin:0}
+  [data-compact=true] .dash-nav > a svg {display:block;width:18px;height:18px;stroke-width:1.8}
+  [data-compact=true] .rail-wallet-shortcut {color:var(--muted);border-radius:7px}
+  [data-compact=true] .rail-wallet-shortcut:is(:hover,[aria-current]) {color:var(--ink);background:var(--line)}
   [data-compact=true] .rail-toggle svg {transform:scaleX(-1)}
   [data-compact=true] :is(.rail-doc-shortcut,.rail-wallet-shortcut) {display:flex;align-items:center;justify-content:center;min-height:32px}
 }

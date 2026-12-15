@@ -42,6 +42,8 @@ import { captureSolSession } from './sol-paper.ts';
 import { freezeVariants } from './frozen-variants.ts';
 import { breakoutPairPreset } from './sol-cohort-signals.ts';
 import { openContinuousPaper, type MarketFeed } from './continuous-paper.ts';
+import { terminalData } from './terminal-data.ts';
+import { registerTerminalStream } from './terminal-stream.ts';
 import { phoenixContinuousFeed } from './continuous-feed.ts';
 import { registerPublicSimulationFeed } from './public-simulation-feed.ts';
 import { listArenaSimulations, publicSimulationSnapshot } from './simulation-board.ts';
@@ -321,15 +323,18 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
   }
 
   const publicSol=solMarketDisplay();
-  const upstream = feed ?? phoenixContinuousFeed(() => {
+  const reserveContext=()=>{
     const limit = Number(process.env.MARKET_REPS_DAILY_LIVE_CAPTURES || 120);
     return Number.isSafeInteger(limit) && limit > 0 && !evidence.reserveLiveCapture(Date.now(),15_000,limit);
-  });
+  };
+  const upstream=feed??phoenixContinuousFeed(reserveContext);
+  const data=terminalData(app,catalog,(market):import('@market-reps/arena-contract').CrossVenuePerpContext|undefined=>continuous.lastContext(market),reserveContext);
+  const terminal=registerTerminalStream(app,async market=>(await catalog()).markets.some(item=>item.market===market),data);
   const continuous = openContinuousPaper(directory, (market,rules,stop,publish,context,funding,lastContextAt)=>
     upstream(market,rules,stop,(event,at)=>{
       if(market==='SOL-PERP')publicSol.observe(event,at);
       publish(event,at);
-    },context,funding,lastContextAt), message => app.log.warn(message));
+    },context,funding,lastContextAt), message => app.log.warn(message),terminal);
   app.get('/api/arena/sol-market',async(_request,reply)=>reply.header('Cache-Control','no-store').send(publicSol.snapshot()));
 
   const solArena = openSolArena(directory);
@@ -404,12 +409,16 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     }).flat().sort((a,b)=>b.startedAt-a.startedAt);
     return rows;
   });
-  app.get<{Params:Params & {run:string};Querystring:{sequence?:string}}>(root+'/:id/continuous/:run/inspect',async(request,reply)=>{
+  app.get<{Params:Params & {run:string};Querystring:{sequence?:string;selection?:string}}>(root+'/:id/continuous/:run/inspect',async(request,reply)=>{
     if(!authorize(request,reply))return;
     reply.header('Cache-Control','private, no-store');
     const seq=request.query.sequence===undefined?undefined:Number(request.query.sequence);
     if(seq!==undefined && (!Number.isSafeInteger(seq)||seq<1))return reply.code(400).send({error:'Invalid packet sequence.'});
-    return continuous.inspectRun(request.params.id,request.params.run,seq) ?? reply.code(404).send({error:'Recorded packet unavailable.'});
+    const selection=Number(request.query.selection??0);
+    if(!Number.isSafeInteger(selection)||selection<0)return reply.code(400).send({error:'Invalid strategy.'});
+    const {id,run}=request.params;
+    const evidence=continuous.inspectRun(id,run,seq,selection)??(selection===0?await solArena.inspect(id,run,seq):undefined);
+    return evidence??reply.code(404).send({error:'Recorded packet unavailable.'});
   });
   const publicationPath = root + '/:id/publications';
   app.get<{Params:Params}>(publicationPath,async(request,reply) => {
@@ -738,6 +747,20 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
 
   const roundsFor = (thesis: Thesis) => store.completedTrials(thesis)
     .filter(isVerifiedPrivateRound).filter(trial => trial.report.market === (thesis.market ?? 'SOL-PERP')).sort((left, right) => right.lockedAt - left.lockedAt);
+
+  app.get<{Params:Params}>(root+'/:id/inspector',async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const access=authorize(request,reply,true);
+    if(!access)return;
+    const {thesis}=access.record;
+    return [
+      ...continuous.runDirectory(thesis.id),
+      ...solArena.list(thesis.id).map(r=>({id:r.id,status:r.status,market:'SOL-PERP',names:[{name:r.label}]})),
+      ...roundsFor(thesis).map(r=>({id:r.id,market:r.report.market,status:'Recorded',startedAt:r.lockedAt,
+        names:r.variants.map(v=>({name:v.name,reference:labVariantRef(v.draft)})),commitment:r.commitment,
+        windows:r.report.windows.map(w=>w.startAt)}))
+    ];
+  });
 
   app.get<{ Params: Params & { roundId: string }; Querystring: { commitment?: string; reference?: string; windowStartAt?: string } }>(
     root + '/:id/rounds/:roundId/decision-trace', async (request, reply) => {

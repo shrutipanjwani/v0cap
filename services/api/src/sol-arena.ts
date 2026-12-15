@@ -7,7 +7,7 @@ import { document, sha256 } from '@market-reps/execution';
 import type { AgentCredit, ArenaSimulation, ThesisVariant } from '@market-reps/arena-contract';
 import { pilotLimits } from '@market-reps/execution/phoenix';
 import { freezeSolStrategy, loadSolStrategy } from './sol-artifact.ts';
-import { replaySolSession } from './sol-session.ts';
+import { replaySolSession, inspectSolSession } from './sol-session.ts';
 
 export type PromotionTerms = {
   protocol: 'v0cap-sol-promotion-v1';
@@ -104,6 +104,12 @@ export function openSolArena(directory: string) {
     artifacts,
     folder,
     list,
+    async inspect(thesis:string,id:string,seq?:number){
+      const row=find(thesis,id);
+      if(!row)return;
+      const artifact=await loadSolStrategy(artifacts,row.digest);
+      return inspectSolSession(join(folder(id),'session.sqlite'),artifact,row,seq);
+    },
     find,
     releaseBinding,
     async start(thesis: string, variant: ThesisVariant, checkReview: () => boolean) {

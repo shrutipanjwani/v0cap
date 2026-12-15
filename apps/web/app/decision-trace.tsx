@@ -10,8 +10,8 @@ const signalNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }
 const signalValue = (n: number | null) => n === null ? 'Unavailable' : signalNumber.format(n);
 const time = (at: number) => new Date(at).toISOString().slice(11, 23);
 
-export default function DecisionTraceViewer({ path, token, anchor }: { path: string; token: string; anchor?: number }) {
-  const [opened, setOpened] = useState(false);
+export default function DecisionTraceViewer({ path, token, anchor, initialOpen=false }: { initialOpen?:boolean; path: string; token: string; anchor?: number }) {
+  const [opened, setOpened] = useState(initialOpen);
   const [trace, setTrace] = useState<SignalTrace>();
   const [index, setIndex] = useState(0);
   const [error, setError] = useState('');

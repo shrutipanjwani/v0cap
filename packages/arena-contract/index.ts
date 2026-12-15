@@ -102,3 +102,4 @@ export { libraryStrategies, officialStrategies, type OfficialStrategy, type Cata
 export { btcSettings, parseBtcExperiment, type BtcPreset, type BtcExperiment } from './btc-experiment.ts';
 
 export {ageMs,capital,net,negativeEquity,hasFill,paperReturn} from './arena-score.ts';
+export { terminalProtocol, type PacketUpdate, type TerminalFrame, type TerminalSignalValues, type TerminalTicker, type TerminalTrade, type TerminalSnapshot } from './terminal-stream.ts';

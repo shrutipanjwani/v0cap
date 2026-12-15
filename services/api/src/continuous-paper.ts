@@ -1,3 +1,4 @@
+import { marketUpdates, packetTrace, updatesFor } from './packet-trace.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { setImmediate as yieldToFeed } from 'node:timers/promises';
 import { join } from 'node:path';
@@ -28,6 +29,15 @@ export function minuteExecution(execution: NonNullable<Source['execution']>) {
 type DirectionalLock = ReturnType<typeof continuousLock> & { artifacts?: DirectionalArtifacts };
 type BtcLock={protocol:'btc-paper-v1';startedAt:number;sourceJson:string;digests:string[];artifacts?:never};
 type Lock = DirectionalLock | BtcLock | { protocol: typeof solCohortVersion; startedAt: number; sourceJson: string; names: readonly string[] };
+function strategyNames(lock:Lock){
+  const source:Source=JSON.parse(lock.sourceJson);
+  if(lock.protocol==='btc-paper-v1'){
+    const plan=source.btc!;
+    return lock.digests.map((reference,i)=>({reference,name:btcSettings[plan.preset].name+' · '+plan.values[i]+' '+btcSettings[plan.preset].parameter}));
+  }
+  if(lock.protocol===solCohortVersion)return lock.names.map(reference=>({reference,name:reference}));
+  return source.variants.map(v=>({reference:labVariantRef(v.draft),name:v.name}));
+}
 function openAccount(lock: Lock, artifacts: ReturnType<typeof directionalArtifacts>, btc: ReturnType<typeof btcArtifacts>, saved?: { state: AccountCheckpoint } | { state: ReturnType<ReturnType<typeof solCohortAccount>['checkpoint']> }) {
   if(lock.protocol==='btc-paper-v1'){
     const source=JSON.parse(lock.sourceJson) as Source;
@@ -127,6 +137,7 @@ export function directionalPaperAccount(lock: DirectionalLock, saved?: AccountCh
     return mid !== null && lastBookAt !== null && lastAt - lastBookAt <= 1000 ? cashNet + position * mid : null;
   }
   return {
+    trace:()=>engine.trace?.()??[],
     checkpoint(): AccountCheckpoint {
       return { engine: engine.checkpoint(), rows, sampleAt, sampleInterval, lastBookAt, mid, gaps, lastAt, fundingHours: [...fundingHours] };
     },
@@ -258,7 +269,8 @@ function experimentReading(source: Source, summary: {lastBookAt:number|null; mis
     windows:v.windows,tradedWindows:v.tradedWindows,cash};
 }
 
-export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (msg: string) => void) {
+export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (msg: string) => void,
+  terminal?: import('./terminal-stream.ts').TerminalObserver) {
   const db = new DatabaseSync(join(directory, 'continuous.sqlite'));
   const artifacts = directionalArtifacts(db);
   const btc = btcArtifacts(db);
@@ -312,6 +324,7 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
   const readCheckpoint = db.prepare('SELECT sha256,payload FROM paper_checkpoints WHERE run=?');
   const saveCheckpoint = db.prepare('INSERT OR REPLACE INTO paper_checkpoints VALUES(?,?,?)');
   const archive = openPaperArchive(db);
+  const traces=packetTrace(db,archive,warn);
   type Cutover = { policy: typeof residualExitPolicy; afterSeq: number; recordedAt: number };
   const readPolicy = db.prepare('SELECT policy,after_seq AS afterSeq,recorded_at AS recordedAt FROM exit_policy_cutovers WHERE run=?');
   const recordPolicy = db.prepare('INSERT OR IGNORE INTO exit_policy_cutovers(run,policy,after_seq,recorded_at) VALUES(?,?,?,?)');
@@ -374,6 +387,7 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
       )
         throw new Error('Replayed paper account disagrees with its archived decisions.');
     }
+    if(!verifyOnly)traces.save(run.id,seq,delta,run.account.trace?.()??[]);
     run.seq = seq;
   }
   function checkpoint(run: Run) {
@@ -430,6 +444,12 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
         fault(run, error);
       }
     }
+    if (terminal && (event.kind==='book' || event.kind==='book-gap' || event.kind==='perp-flow')) {
+      try {
+        if(event.kind==='perp-flow')terminal.flow(market,event.frame);
+        else terminal.observe(market,event.kind==='book'?event.book:null,at,Number(result.lastInsertRowid)); }
+      catch (error) { warn('Terminal projection failed: '+String(error)); }
+    }
     const due = active.find(run => runs.has(run.id) && run.nextCheckpoint <= Date.now());
     if (due) {
       try { checkpoint(due); } catch (error) {
@@ -441,6 +461,7 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
   function connect(run: Run) {
     const market = run.market;
     if (closing || feeds.has(market)) return;
+    terminal?.worker(market,true);
     const stop = new AbortController();
     const done = (async () => {
       while (!closing && !stop.signal.aborted && marketRuns(market).length) {
@@ -474,6 +495,7 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
       }
     })().finally(() => {
       feeds.delete(market);
+      terminal?.worker(market,false);
       const active = marketRuns(market)[0];
       if (active && !closing) connect(active);
     });
@@ -705,36 +727,35 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
       return true;
     },
     runDirectory(thesis:string) {
-      return db.prepare(`SELECT id,market,status,json_extract(lock,'$.startedAt') AS startedAt,
+      return db.prepare(`SELECT id,market,status,lock,json_extract(lock,'$.startedAt') AS startedAt,
         experiment_key IS NOT NULL AS experiment FROM runs WHERE thesis=? ORDER BY rowid DESC`).all(thesis)
-        .map(r=>({id:String(r.id),market:String(r.market),status:String(r.status),startedAt:Number(r.startedAt),experiment:!!r.experiment}));
+        .map(r=>({id:String(r.id),market:String(r.market),status:String(r.status),startedAt:Number(r.startedAt),experiment:!!r.experiment,names:strategyNames(JSON.parse(String(r.lock)))}));
     },
-    inspectRun(thesis:string,id:string,sequence?:number) {
-      const r=db.prepare('SELECT market,lock FROM runs WHERE thesis=? AND id=?').get(thesis,id);
+    inspectRun(thesis:string,id:string,sequence?:number,selection=0) {
+      const r=db.prepare('SELECT market,lock,start_seq,status FROM runs WHERE thesis=? AND id=?').get(thesis,id);
       if (!r)return;
-      const lock:Lock=JSON.parse(String(r.lock)), source:Source=JSON.parse(lock.sourceJson);
-      const graph='signalGraph' in lock ? lock.signalGraph : null;
-      const event=sequence===undefined ? db.prepare('SELECT max(seq) AS seq FROM decisions WHERE run=?').get(id)?.seq : sequence;
-      const read=db.prepare('SELECT p.seq,p.at,p.payload,d.delta FROM decisions d JOIN packets p ON p.seq=d.seq WHERE d.run=? AND d.seq=?');
-      const row=event==null?undefined:read.get(id,event);
-      if(sequence!==undefined && !row)return;
-      const base={market:r.market,graph,names:source.variants.map(v=>({reference:labVariantRef(v.draft),name:v.name})),
-        decimals:source.execution?.marketRules?.baseLotsDecimals};
-      if (!row)return {...base,packet:null};
+      const lock:Lock=JSON.parse(String(r.lock)),source:Source=JSON.parse(lock.sourceJson);
+      const names=strategyNames(lock),ref=names[selection]?.reference;
+      if(!ref)return;
+      const base={market:r.market,graph:'signalGraph' in lock?lock.signalGraph:null,names,status:r.status,
+        graphHash:'signalGraphSha256' in lock?lock.signalGraphSha256:undefined,decimals:source.execution?.marketRules?.baseLotsDecimals};
+      const start=Number(r.start_seq),market=String(r.market);
+      const last=db.prepare('SELECT max(seq) AS seq FROM decisions WHERE run=?').get(id)?.seq;
+      const observed=db.prepare('SELECT max(seq) AS seq FROM packet_updates WHERE run=?').get(id)?.seq;
+      const latest=Math.max(Number(last??start),Number(observed??start));
+      const end=Number(runs.get(id)?.seq??db.prepare('SELECT seq FROM paper_ends WHERE run=?').get(id)?.seq??latest);
+      const event=sequence??(latest>start?latest:end);
+      const row=event<=start||event>end?undefined:db.prepare('SELECT p.seq,p.at,p.payload,d.delta FROM packets p LEFT JOIN decisions d ON d.seq=p.seq AND d.run=? WHERE p.market=? AND p.seq=?').get(id,market,event);
+      if(!row)return sequence===undefined?{...base,packet:null}:undefined;
       const seq=Number(row.seq),at=Number(row.at);
-      const input:DirectionalShadowInput=JSON.parse(String(row.payload || archive.read('packet',String(r.market),seq)));
+      const input:DirectionalShadowInput=JSON.parse(String(row.payload || archive.read('packet',market,seq)));
       type Delta=ReturnType<ReturnType<typeof startDirectionalShadow>['takeContinuousChanges']>;
-      const changes:Delta=JSON.parse(String(row.delta || archive.read('decision',id,seq)));
-      const accounts=changes.accounts.map(a=>({...a,sequence:seq}));
-      const pending=changes.intents.filter(i=>Number.isFinite(i.arrivalAt) && !accounts.some(a=>a.reference===i.reference && a.orderId===i.orderId));
-      if (pending.length) {
-        const through=Math.max(...pending.map(i=>i.arrivalAt))+2000;
-        for(const next of db.prepare('SELECT d.seq,p.at,d.delta FROM decisions d JOIN packets p ON p.seq=d.seq WHERE d.run=? AND d.seq>? ORDER BY d.seq').iterate(id,seq)){
-          if(Number(next.at)>through)break;
-          const delta:Delta=JSON.parse(String(next.delta || archive.read('decision',id,Number(next.seq))));
-          accounts.push(...delta.accounts.filter(a=>pending.some(i=>i.orderId===a.orderId && i.reference===a.reference)).map(a=>({...a,sequence:Number(next.seq)})));
-        }
-      }
+      const changes:Delta=row.delta==null?{decisions:[],accounts:[],intents:[],funding:[]}:JSON.parse(String(row.delta || archive.read('decision',id,seq)));
+      const native=traces.load(id,seq);
+      const events=updatesFor(changes,at,native);
+      const lifecycle=traces.inspect(id,seq,ref,events);
+      const values=changes.signalReadings?.[0]??native.find(n=>n.action==='signal readings')?.values;
+      const accounts=changes.accounts.map(a=>({...a,at:a.at??at,sequence:seq}));
       const arrivalBooks=new Map<string,NonNullable<Extract<DirectionalShadowInput,{kind:'book'}>['book']>>();
       for (const f of accounts) {
         if (f.slot==null || f.bookAgeMs==null)continue;
@@ -747,10 +768,18 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
           if(candidate.kind==='book' && candidate.book.slot===f.slot){arrivalBooks.set(key,candidate.book);break;}
         }
       }
-      return {...base,packet:{sequence:seq,at,book:changes.windows?.[0]?.book ?? (input.kind==='book'?input.book:null),
-        previous:db.prepare('SELECT max(seq) AS seq FROM decisions WHERE run=? AND seq<?').get(id,seq)?.seq,
-        next:db.prepare('SELECT min(seq) AS seq FROM decisions WHERE run=? AND seq>?').get(id,seq)?.seq,
-        values:changes.signalReadings?.[0],decisions:changes.decisions,intents:changes.intents,accounts:accounts.map(f=>({...f,arrivalBook:arrivalBooks.get((f.at-(f.bookAgeMs??0))+':'+f.slot)}))}};
+      const previous=db.prepare('SELECT seq,delta FROM decisions WHERE run=? AND seq<? ORDER BY seq DESC LIMIT 1').get(id,seq);
+      const prior:Delta|undefined=previous && changes.signalReadings?.length
+        ? JSON.parse(String(previous.delta || archive.read('decision',id,Number(previous.seq)))):undefined;
+      return {...base,packet:{sequence:seq,at,...lifecycle,
+        kind:input.kind,updates:[...marketUpdates(input,at),...events.filter(n=>!n.reference||n.reference===ref)],
+        previousPacket:db.prepare('SELECT max(seq) AS seq FROM packets WHERE market=? AND seq>? AND seq<?').get(market,start,seq)?.seq,
+        nextPacket:db.prepare('SELECT min(seq) AS seq FROM packets WHERE market=? AND seq>? AND seq<=?').get(market,seq,end)?.seq,
+        book:changes.windows?.[0]?.book ?? (input.kind==='book'?input.book:null),
+        previous:Math.max(Number(previous?.seq??0),Number(db.prepare('SELECT max(seq) AS seq FROM packet_updates WHERE run=? AND seq<?').get(id,seq)?.seq??0))||undefined,
+        previousValues:prior?.signalReadings?.[0],
+        next:db.prepare('SELECT min(seq) AS seq FROM (SELECT min(seq) AS seq FROM decisions WHERE run=? AND seq>? UNION ALL SELECT min(seq) FROM packet_updates WHERE run=? AND seq>?)').get(id,seq,id,seq)?.seq,
+        values,funding:changes.funding,decisions:changes.decisions,intents:changes.intents,accounts:accounts.map(f=>({...f,arrivalBook:arrivalBooks.get((f.at-(f.bookAgeMs??0))+':'+f.slot)}))}};
     },
     forkableStrategies(thesis:string) {
       const result = new Map<string,ArenaFork>();
@@ -928,6 +957,7 @@ export function openContinuousPaper(directory: string, feed: MarketFeed, warn: (
     },
     async close() {
       closing = true;
+      traces.close();
       clearTimeout(maintenanceTimer);
       await rebuilding;
       for (const { stop } of feeds.values()) stop.abort();

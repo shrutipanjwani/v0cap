@@ -5,6 +5,7 @@ import {buildPhoenixStrategyGraph,compilePhoenixSignalGraph} from '@market-reps/
 import type { ExecutionFrame } from '@market-reps/execution/phoenix';
 import type { TerminalQuote } from '@market-reps/arena-contract';
 import { isArenaMarket, marketBase } from '@market-reps/arena-contract';
+import { terminalBook } from './terminal-stream.ts';
 import { readPhoenixBook } from './phoenix-book.ts';
 
 function quote(book: NonNullable<ExecutionFrame['book']>, at: number): TerminalQuote {
@@ -43,7 +44,9 @@ async function read(market: string) {
     }
     if (frame.book && bid && ask && bid < ask) {
       if (!current.length) segments.push(current);
-      current.push(quote(frame.book, frame.at));
+      const {quote,signal}=terminalBook(frame.book,frame.at);
+      const sample={...quote,signal};
+      current.push(sample);
     }
   }
   return { market, segments };

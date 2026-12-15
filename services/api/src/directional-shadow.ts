@@ -1,3 +1,4 @@
+import type { PacketUpdate } from '@market-reps/arena-contract';
 import { phoenixLiveFlowAt } from '@market-reps/execution/phoenix/tape';
 import type { PhoenixLiveFillFrame } from '@market-reps/execution/phoenix/tape';
 import { basisAt } from './phoenix-basis.ts';
@@ -99,6 +100,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   const feeRate = BigInt(feeRateToMicro(rules.takerFee));
   const frames: ShadowCheckpoint['frames'] = saved?.frames ?? [];
   const decisions: { at: number; windowAt: number; reference: string; momentumBps?: number; bidDepthSharePct?: number; dispersionBps?: number; alignment?: WindowAlignment; action: string }[] = [];
+  let updates:PacketUpdate[]=[];
   let packetValues: ReturnType<typeof graph.evaluate>['values'] | undefined;
   const signals: ({ at: number; slot: number } & ReturnType<typeof graph.evaluate>)[] = [];
   const intents: (DirectionalIntent & { reference: string })[] = [];
@@ -151,7 +153,8 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
 
   if (saved && (!continuous || journalFor || saved.variants.length !== source.variants.length)) throw new Error('Invalid paper checkpoint scope.');
   const variants = source.variants.map((variant, index) => ({ reference: labVariantRef(variant.draft),
-    engine: startDirectionalLoop(lock.startedAt, { ...execution, direction:variant.draft.direction, entryCutoffAt: cutoffAt, bookWindow:minuteWindow, deferredSettlement:minuteWindow }, price, journalFor?.(labVariantRef(variant.draft)), saved?.variants[index]) }));
+    engine: startDirectionalLoop(lock.startedAt, { ...execution, direction:variant.draft.direction, entryCutoffAt: cutoffAt, bookWindow:minuteWindow, deferredSettlement:minuteWindow }, price, journalFor?.(labVariantRef(variant.draft)), saved?.variants[index],
+      continuous ? e => updates.push({...e,reference:labVariantRef(variant.draft),action:e.kind,at:e.receivedAt}) : undefined) }));
 
   function dispatch(variant: typeof variants[number], event: DirectionalEvent, at: number) {
     const packet = variant.engine.next(event, at);
@@ -164,6 +167,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     const arrival = dispatch(variant, { kind: 'timer', action: 'arrival' }, at);
     if (arrival.kind !== 'arrival') throw new Error('Directional timer did not release its order.');
     const { intent } = arrival;
+    if (continuous) updates.push({at,action:'arrival',reference:variant.reference,orderId:intent.orderId,scheduledAt:intent.arrivalAt});
     const fill: ShadowFill = resolveSettlement ? resolveSettlement(variant.reference,intent,at) : match(intent,at);
     if (resolveSettlement) {
       const limit = BigInt(intent.terms?.limitPriceQuoteLotsPerUnit ?? 0);
@@ -176,6 +180,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     const event = { kind: 'account' as const, orderId: intent.orderId, filledBaseLots: String(fill.filled) };
     const account = dispatch(variant, event, at);
     if (account.kind !== 'account') throw new Error('Directional fill did not reach the paper account.');
+    if(continuous) updates.push({at,action:"settled",reference:variant.reference,orderId:intent.orderId});
     accounts.push({ reference: variant.reference, at, ...event, leg: intent.leg, ...(intent.side && {side:intent.side}),
       positionBaseLots: String(account.after), quoteLots: String(fill.turnover), feeQuoteLots: String(fill.fee),
       reason: fill.reason, slot: fill.slot, bookAgeMs: fill.bookAgeMs });
@@ -195,6 +200,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   }
 
   const loop = createOrderedLoop<DirectionalShadowInput, void>(lock.startedAt, ({ event, receivedAt: at }) => {
+    updates=[];
     if (endingAt !== undefined) throw new Error('Unexpected input after the directional tape ended.');
     if (event.kind === 'exit-policy') {
       if (!continuous || event.policy !== residualExitPolicy || retryResidualExits) throw new Error('Invalid paper exit policy cutover.');
@@ -265,7 +271,11 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
         at, prior: () => undefined, entryDepth: () => entryDepthPercent(execution, event.book, rules), context,
         basis: () => basisAt(basisFrames, at), flow: ago => phoenixLiveFlowAt(flowFrames, at, ago),
       }), undefined, {at,bars:minuteBars.bars});
-      if(continuous)packetValues=observed.values;
+      if(continuous){
+        packetValues=observed.values;
+        updates.push({at,action:'breakout inputs',midpoint:mid,completedMinutes:minuteBars.bars.length,
+          priorHigh:minuteBars.bars.length===15?Math.max(...minuteBars.bars.map(b=>b.high)):null,contextAt:context?.receivedAt??null});
+      }
       const alignment = {experiment_id:source.id, cohort_start_slot:minuteBars.firstSlot, coingecko_snapshot_id:minuteBars.snapshotId,
         window_at:start, decision_at:at, slot:event.book.slot};
       const dispersion = observed.values['metric-cross_venue_price_dispersion_bps'] ??
@@ -315,7 +325,10 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
       basis: () => basisAt(basisFrames, at),
       flow: ago => phoenixLiveFlowAt(flowFrames, at, ago),
     }), ago => priorWindowBooks(frames, at, ago, row => row.at, row => row.book));
-    if (continuous)packetValues=observed.values;
+    if (continuous){
+      packetValues=observed.values;
+      if(updates.length)updates.push({at,action:'graph evaluated'});
+    }
     if (lock.protocol === graphProtocol) signals.push({ at, slot: event.book.slot, ...observed });
     const momentum = observed.values[midpointNodeId(4_000)];
     const bidDepth = observed.values[bidDepthNodeId];
@@ -352,6 +365,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   function takeContinuousChanges() {
     if (!continuous) throw new Error('Only continuous sessions drain incremental evidence.');
     const values=packetValues;packetValues=undefined;
+    if(values&&!decisions.length)updates.push({at:loop.cursor().receivedThrough,action:'signal readings',values});
     return { ...(values && decisions.length && {signalReadings:[values]}), ...(minuteWindow && {windows:windows.splice(0)}), decisions: decisions.splice(0), intents: intents.splice(0), accounts: accounts.splice(0), funding: funding.splice(0) };
   }
   function checkpoint(): ShadowCheckpoint {
@@ -360,7 +374,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
     return { cursor: loop.cursor(), books, timers, fundingGaps, endingAt, retryResidualExits, frames, flowFrames, basisFrames,
       context, ...(minuteWindow && {minuteBars}), variants: variants.map(v => v.engine.checkpoint()) };
   }
-  return { ...loop, finish, takeContinuousChanges, checkpoint, inspect: () => ({ books, timers, intents: intents.length, ...(lock.protocol === graphProtocol &&
+  return { ...loop, trace:()=>updates, finish, takeContinuousChanges, checkpoint, inspect: () => ({ books, timers, intents: intents.length, ...(lock.protocol === graphProtocol &&
     { signals: signals.length, lastSignal: signals[signals.length - 1] ?? null }), lastBookAt: frames[frames.length - 1]?.at ?? null,
     variants: variants.map(({ reference, engine }) => ({ reference, positionBaseLots: String(engine.position),
       nextExitAt: Number.isFinite(engine.exitDueAt) ? engine.exitDueAt : null, openOrder: engine.pendingIntent ?? null })) }) };

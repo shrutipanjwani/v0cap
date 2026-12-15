@@ -1,7 +1,8 @@
+import type { PacketUpdate } from '@market-reps/arena-contract';
 import { createHash } from 'node:crypto';
 import type { BookSnapshot } from '@market-reps/execution/phoenix';
 import { feeRateToMicro, usdToQuoteLots } from '@ellipsis-labs/rise';
-import { cappedPrice, fillDisplayedDepth, makerPublicPrint, midpoint, parseBookSnapshot, roundUp, visibleDepth } from '@market-reps/execution/phoenix';
+import { bidDepthSharePct, cappedPrice, fillDisplayedDepth, makerPublicPrint, midpoint, parseBookSnapshot, roundUp, visibleDepth } from '@market-reps/execution/phoenix';
 import type { CrossVenuePerpContext, ReplayMarketRules } from '@market-reps/arena-contract';
 export type { PairWindow } from './directional-shadow.ts';
 import type { DirectionalShadowInput, PairWindow, WindowAlignment as Alignment } from './directional-shadow.ts';
@@ -35,9 +36,15 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
   function fundingGap() {
     return Math.max(0, Math.floor(state.lastAt/hour)-Math.floor(start/hour)-state.fundingHours.size);
   }
+  let updates:PacketUpdate[]=[];
   function apply(event: DirectionalShadowInput, received: number) {
     const at = Math.max(start, state.lastAt, received);
+    updates=[];
     state.lastAt = at;
+    function cancel(row:Row,reason:string){
+      if(row.order)updates.push({at,reference:row.name,action:'cancelled',orderId:row.order.id,reason,releasedBaseLots:String(row.order.lots)});
+      row.order=undefined;
+    }
     const decisions: {reference:string;action:string; dispersionBps?:number; contextAt?:number; oiGrowthPct?:number; medianFundingPct?:number; alignment?:Alignment}[] = [];
     const windows: PairWindow[] = [];
     const accounts: {reference:string;leg:Leg;side:Side;filledBaseLots:string;quoteLots:string;feeQuoteLots:string; orderId:number}[] = [];
@@ -63,6 +70,7 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
         row.realized = row.cash-row.fees;
         row.exitAt = Infinity;
       }
+      updates.push({at,reference:row.name,action:'fill',orderId:order.id,filledBaseLots:String(qty),positionBaseLots:String(row.position)});
       accounts.push({reference:row.name,leg:order.leg,side:order.side,orderId:order.id,filledBaseLots:String(qty),quoteLots:String(turnover),feeQuoteLots:String(fee)});
     }
     if (event.kind === 'cross-venue-context' && event.market === 'SOL-PERP' && event.context.receivedAt <= at) {
@@ -87,7 +95,7 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
     }
     if (event.kind === 'book-gap') {
       state.lastBookAt = null; state.gaps++;
-      for (const row of state.rows) row.order = undefined;
+      for (const row of state.rows) cancel(row,'Book unavailable');
     }
     if (event.kind === 'perp-flow') {
       const frame = event.frame;
@@ -95,7 +103,7 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
         state.flowFrom = frame.kind === 'ready' || frame.kind === 'pulse' || frame.kind === 'fills' ? at : Infinity;
         state.trades = [];
         const row = state.rows.find(maker)!;
-        if (row) row.order = undefined;
+        if (row) cancel(row,'Trade feed reset');
       }
       state.lastFlow = at;
       if (frame.kind === 'fills' && state.flowFrom <= at) {
@@ -127,7 +135,7 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
     if (!book || !mid || book.bids[0][0]>=book.asks[0][0] || at-received>1000 ||
         (book.transport==='http' && (at-book.requestedAt>1000 || book.requestedAt>at))) {
       state.lastBookAt = null;
-      for (const row of state.rows) row.order = undefined;
+      for (const row of state.rows) cancel(row,'Book unavailable');
       return delta;
     }
     state.lastBookAt = at;
@@ -154,16 +162,22 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
       const o = row.order;
       if (o && !o.posted && at>=o.due) {
         row.order = undefined;
+        const key={at,reference:row.name,orderId:o.id};
+        updates.push({...key,action:'arrival',scheduledAt:o.due,slot:book.slot});
         if (at-o.due<=1000) {
           if (maker(row)) {
             if (state.flowFrom<=at && at-state.lastFlow<=5000 && (o.side==='buy' ? o.price<usdToQuoteLots(book.asks[0][0]) : o.price>usdToQuoteLots(book.bids[0][0])))
               row.order = {...o,posted:at};
+            updates.push({...key,action:row.order?'posted':'rejected',reason:row.order?undefined:
+              state.flowFrom>at||at-state.lastFlow>5000?'Trade feed unavailable':'Post-only price crossed'});
           } else {
             const depth = visibleDepth(o.side==='buy'?book.asks:book.bids,o.price,tick,o.side,rules);
             const f = fillDisplayedDepth(depth,o.lots,scale,BigInt(feeRateToMicro(rules.takerFee)));
+            updates.push({...key,action:'ack',acceptedBaseLots:String(o.lots)});
             fill(row,o,f.filled,f.turnover,f.fee);
+            if(f.remaining)updates.push({...key,action:'cancelled',releasedBaseLots:String(f.remaining),reason:'IOC remainder'});
           }
-        }
+        }else updates.push({...key,action:'rejected',reason:'Late arrival'});
       }
       if (!changed) continue;
       row.windows++;
@@ -172,8 +186,9 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
       row.drawdown = Math.max(row.drawdown,row.peak-value);
       if ((state.windows-1)%state.sampleEvery===0) row.curve.push(value);
       const closing = row.position!==0n && at>=row.exitAt;
-      if (maker(row)) row.order = undefined;
+      if (maker(row)) cancel(row,'Quote refresh');
       if (row.order || (!closing && row.position!==0n && (!maker(row) || row.position >= row.parentLots))) {
+        updates.push({at,reference:row.name,action:row.order?'Order pending':'Holding position',positionBaseLots:String(row.position)});
         if (alignment) decisions.push({reference:row.name,action:row.order?'Order pending':'Holding position',alignment});
         continue;
       }
@@ -183,6 +198,12 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
       const signal = closing ? {side:row.position>0n?'sell' as const:'buy' as const,reason:'Reduce remaining position'} :
         solCohortDecision(row.name,{at,book,mid:state.mid,bars:state.bars,cg,buyShare,
           fundingBps:at-state.settlement<=hour+5*minute ? state.hourlyBps : undefined});
+      updates.push({at,reference:row.name,action:'rule evaluation',reason:signal.reason,side:signal.side,positionBaseLots:String(row.position),
+        mid:state.mid,priorHigh:state.bars.length>=15?Math.max(...state.bars.slice(-15).map(b=>b.high)):null,
+        bars:state.bars.length,bidDepthSharePct:bidDepthSharePct(book),buyShare:buyShare??null,
+        spreadBps:(book.asks[0][0]-book.bids[0][0])/state.mid*10000,
+        fundingBps:at-state.settlement<=hour+5*minute?state.hourlyBps:null,cg:cg??null,
+        ...(row.name==='v2-spread-vol-circuit-breaker' && {closes:state.bars.map(b=>b.close)})});
       row.lastDecision = signal.reason;
       decisions.push({reference:row.name,action:signal.reason,...(alignment && {alignment}),...(row.name.startsWith('v1-') && cg && {
         dispersionBps:cg.dispersionBps,contextAt:cg.receivedAt,oiGrowthPct:cg.oiGrowthPct,medianFundingPct:cg.medianFundingPct})});
@@ -197,6 +218,7 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
       const id = ++state.orderId;
       row.order = {id,leg,side,price,lots,due:at+250};
       intents.push({reference:row.name,orderId:id,leg,side,price:String(price),lots:String(lots)});
+      updates.push({reference:row.name,at,orderId:id,action:'intent',arrivalAt:row.order.due});
     }
     if (alignment) {
       const actions = state.rows.map(row => {
@@ -222,7 +244,7 @@ export function solCohortAccount(start: number, rules: ReplayMarketRules & {make
         netUsd:missingFunding || (r.position!==0n && (state.lastBookAt===null || state.lastAt-state.lastBookAt>1000)) ? null :
           Number(r.cash-r.fees+r.funding)/1e6+Number(r.position)/Number(scale)*state.mid}))};
   }
-  return {apply,summary,checkpoint:()=>state};
+  return {apply,trace:()=>updates,summary,checkpoint:()=>state};
 }
 function restingPrice(mid: bigint, tick: bigint, side: Side) {
   const raw = mid*(side==='buy'?19999n:20001n);

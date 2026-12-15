@@ -1,3 +1,4 @@
+import type { PacketUpdate } from '@market-reps/arena-contract';
 import {btcSettings,type BtcExperiment} from '@market-reps/arena-contract';
 import {cappedPrice,midpoint,paperTwapExecution,runnerPresets,startPhoenixRunner,type MakerEvent,type RunnerSpec,type RunnerMarket,type ExecutionFrame,type PaperParent} from '@market-reps/execution/phoenix';
 import type {DirectionalShadowInput,PairWindow} from './directional-shadow.ts';
@@ -28,6 +29,7 @@ export function btcAccount(plan:BtcExperiment,rules:RunnerMarket,startedAt:numbe
     slices:[] as ReturnType<ReturnType<typeof paperTwapExecution>['execute']>['result'][],
     samples:[] as {at:number;value:number}[],curve:[0],filledLots:0n}));
   type Row=typeof rows[number];
+  let updates:PacketUpdate[]=[];
   let delta=changes(),sampleAt=startedAt,interval=60000;
   function decision(row:Row,at:number,action:string){row.lastDecision=action;delta.decisions.push({reference:row.reference,at,action});}
   function fill(row:Row,at:number,side:Side,qty:bigint,quote:bigint,fee:bigint){
@@ -52,13 +54,14 @@ export function btcAccount(plan:BtcExperiment,rules:RunnerMarket,startedAt:numbe
     }
     for(const row of rows){
       row.runner=startPhoenixRunner(rules,runnerSpec(plan,row.value,quantity),row.reference,entry=>{
+        updates.push({...entry,reference:row.reference});
         if(entry.action==='execution')fill(row,entry.at,entry.side as Side,BigInt(String(entry.lots)),BigInt(String(entry.turnoverAtoms)),BigInt(String(entry.feeAtoms)));
         if(entry.action==='intent'){
           delta.intents.push({reference:row.reference,orderId:entry.orderId!,side:entry.side as Side,lots:String(entry.requestedBaseLots),price:String(entry.limitPriceQuoteLotsPerUnit)});
           decision(row,entry.at,String(entry.side)+' order');
         }
         if(entry.action==='grid-anchored'||(entry.action==='bar-close'&&entry.signal))decision(row,entry.at,entry.signal?String(entry.signal)+' signal':'Grid anchored');
-      });
+      },entry=>updates.push({...entry,reference:row.reference}));
       if(feedReady)row.runner.ingest({sequence:1,receivedAt:event.at,event:{kind:'ready',at:event.at}});
     }
     seq=feedReady?1:0;
@@ -69,7 +72,7 @@ export function btcAccount(plan:BtcExperiment,rules:RunnerMarket,startedAt:numbe
   const marked=(r:Row)=>unsettled()>0||r.position!==0n&&(mid===null||lastBookAt===null||lastAt-lastBookAt>1000)?null:
     Number(r.cash-r.fees+r.funding)/1e6+Number(r.position)/scale*(mid??0);
   function ingest(event:MakerEvent){
-    lastAt=event.at;
+    updates=[];lastAt=event.at;
     if(event.kind==='ready')feedReady=true;
     if(event.kind==='fill-gap')feedReady=false;
     if(event.kind==='book-gap'){lastBookAt=null;mid=null;gaps++;}
@@ -92,6 +95,9 @@ export function btcAccount(plan:BtcExperiment,rules:RunnerMarket,startedAt:numbe
           const index=row.slices.length, arrival=parent.start+Math.floor(30000*index/row.value)+parent.latencyMs;
           if(arrival>=event.at)break;
           const {result:slice,cursor}=row.schedule!.execute(index,row.cursor);
+          const key={reference:row.reference,orderId:'slice-'+(index+1)};
+          updates.push({...key,at:slice.decisionAt,action:'slice scheduled',side:'buy',requestedLots:slice.requestedLots,capQuoteLots:parent.capQuoteLots},
+            {...key,at:slice.arrivalAt,action:'slice result',...slice});
           row.cursor=cursor;row.slices.push(slice);
           if(BigInt(slice.filledLots))fill(row,slice.arrivalAt,'buy',BigInt(slice.filledLots),BigInt(slice.turnoverAtoms),BigInt(slice.feeAtoms));
           decision(row,slice.arrivalAt,'Slice '+(index+1)+' of '+row.value+' · '+slice.reason);
@@ -117,7 +123,7 @@ export function btcAccount(plan:BtcExperiment,rules:RunnerMarket,startedAt:numbe
     }
   }
   function apply(event:DirectionalShadowInput,received:number){
-    delta=changes();const at=Math.max(lastAt,received);lastAt=at;
+    updates=[];delta=changes();const at=Math.max(lastAt,received);lastAt=at;
     if(event.kind==='funding'&&!isTwap&&event.effectiveAt>startedAt&&!settled.has(event.effectiveAt)){
       settled.add(event.effectiveAt);
       for(const row of rows){
@@ -150,5 +156,5 @@ export function btcAccount(plan:BtcExperiment,rules:RunnerMarket,startedAt:numbe
       netUsd:missingFunding?null:marked(r),positionValueUsd:r.position===0n?0:marked(r)===null?null:Number(r.position)/scale*mid!,
       fundingUsd:Number(r.funding)/1e6,feesUsd:Number(r.fees)/1e6,curve:[...r.curve]}))};
   }
-  return {apply,ingest,summary,isComplete:()=>completed,checkpoint:()=>null};
+  return {apply,trace:()=>updates,ingest,summary,isComplete:()=>completed,checkpoint:()=>null};
 }

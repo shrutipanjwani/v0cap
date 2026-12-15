@@ -19,7 +19,7 @@ type GridRung = { side: OrderSide; price: bigint };
 type JournalChange<E = OrderJournalEvent> = E extends OrderJournalEvent ? Omit<E, 'eventId' | 'orderId' | 'receivedAt'> : never;
 type Detail = { at: number; action: string; orderId?: string; reason?: string; [key: string]: unknown };
 
-export function startPhoenixRunner(inputRules: RunnerMarket, inputSpec: RunnerSpec, tapeHash: string, observe?: (detail: Detail)=>void) {
+export function startPhoenixRunner(inputRules: RunnerMarket, inputSpec: RunnerSpec, tapeHash: string, observe?: (detail: Detail)=>void, inspect?: (detail: Detail)=>void) {
   const rules = structuredClone(inputRules), spec = structuredClone(inputSpec);
   validatePhoenixReplayRules(rules);
   if (!isPhoenixSymbol(rules.symbol) || !/^[a-f0-9]{64}$/.test(tapeHash) ||
@@ -70,6 +70,7 @@ export function startPhoenixRunner(inputRules: RunnerMarket, inputSpec: RunnerSp
     log('execution', { orderId:order.id, side:order.side, lots:String(qty), turnoverAtoms:String(turnover), feeAtoms:String(fee) });
   }
   function activate(order: Order) {
+    inspect?.({action:'arrival',orderId:order.id,at:clock,scheduledAt:order.due,slot:frame?.book.slot,bookAt:frame?.at});
     if (!fresh(clock) || !frame || (spec.kind === 'grid' && clock-feedAt > terms.feedMaxAgeMs))
       return finishOrder(order,'market data unavailable at arrival');
     const opposite = order.side === 'buy' ? frame.book.asks[0][0] : frame.book.bids[0][0];
@@ -85,7 +86,11 @@ export function startPhoenixRunner(inputRules: RunnerMarket, inputSpec: RunnerSp
     finishOrder(order, fill.remaining ? 'IOC remainder at price cap' : 'filled');
   }
   function updateGrid(mid: bigint) {
-    if (spec.kind !== 'grid' || clock-feedAt > terms.feedMaxAgeMs || !frame) return;
+    if (spec.kind !== 'grid' || !frame) return;
+    if(clock-feedAt > terms.feedMaxAgeMs) {
+      inspect?.({action:'grid paused',at:clock,reason:'Stale trade feed'});
+      return;
+    }
     const step = BigInt(spec.spacingTicks)*tick;
     if (!rungs.length) {
       const center = mid / tick * tick;
@@ -100,14 +105,18 @@ export function startPhoenixRunner(inputRules: RunnerMarket, inputSpec: RunnerSp
       occupied.add(order.rung!);
       reserved[order.side] += order.lots - BigInt(journal.order(order.id)!.filledBaseLots);
     }
+    const checks:unknown[]=[];
     for (const [i,rung] of rungs.entries()) {
       const {side,price} = rung, qty = BigInt(spec.lots);
       const capacity = BigInt(spec.maxInventoryLots) + (side === 'buy' ? -journal.position : journal.position) - reserved[side];
-      if (occupied.has(i) || qty > capacity || (side === 'buy' ? price >= usdToQuoteLots(frame.book.asks[0][0]) :
-          price <= usdToQuoteLots(frame.book.bids[0][0]))) continue;
+      const reason=occupied.has(i)?'occupied':qty>capacity?'inventory cap':
+        (side === 'buy' ? price >= usdToQuoteLots(frame.book.asks[0][0]) : price <= usdToQuoteLots(frame.book.bids[0][0]))?'would cross':'post';
+      if(inspect) checks.push({side,priceUsd:Number(price)/1e6,capacityLots:String(capacity),reason});
+      if(reason!=='post')continue;
       reserved[side] += qty;
       post(side,price,qty,i);
     }
+    inspect?.({action:'grid checks',at:clock,positionLots:String(journal.position),lots:spec.lots,checks});
   }
   function prints(event: Extract<MakerEvent,{kind:'fills'}>) {
     if (spec.kind !== 'grid') return;
@@ -158,6 +167,9 @@ export function startPhoenixRunner(inputRules: RunnerMarket, inputSpec: RunnerSp
     if (bar && start===bar.start+spec.barMs && bar.completeStart) {
       const {action: side, ...reading} = signal!(bar.close);
       log('bar-close',{barEnd:start,...reading, signal:side});
+      inspect?.({action:'position check',at:clock,positionLots:String(journal.position),openOrders:orders.size,
+        rule:spec.rule,close:bar.close,reason:!side?'No crossing':orders.size?'Order pending':
+          (side==='buy'?journal.position===0n:journal.position>0n)?'Submit '+side:'Position blocks '+side});
       if (side && !orders.size && (side==='buy' ? journal.position===0n : journal.position>0n))
         post(side,cappedPrice(mid,spec.capBps,tick,side),side==='buy'?BigInt(spec.lots):journal.position);
     }

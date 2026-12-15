@@ -11,11 +11,22 @@ const maxIdleMs = 5_000;
 export function recordLiveFills(path: string, onFrame?: (frame: Frame) => void, symbol = 'SOL') {
   const file = openSync(path, 'wx', 0o600);
   appendFileSync(file, JSON.stringify({ kind: 'header', format, ...(symbol === 'SOL' ? {} : { symbol }) }) + '\n');
-  let ready = false;
   const write = (frame: Frame) => {
     appendFileSync(file, JSON.stringify(frame) + '\n');
     onFrame?.(frame);
   };
+  return {
+    ...liveFillObserver(symbol,write),
+    close() {
+      try { write({ kind: 'end', receivedAt: Date.now() }); fsyncSync(file); }
+      finally { closeSync(file); }
+    },
+  };
+}
+
+/** Normalizes Phoenix fill subscriptions for the recorder and read-only viewers. */
+export function liveFillObserver(symbol: string, write: (frame: Frame) => void) {
+  let ready = false;
   return {
     frame(message: Record<string, unknown>, receivedAt: number) {
       const subscription = message.subscription as { channel?: string; marketSymbol?: string } | undefined;
@@ -43,10 +54,6 @@ export function recordLiveFills(path: string, onFrame?: (frame: Frame) => void, 
     disconnected() {
       if (ready) write({ kind: 'gap', receivedAt: Date.now() });
       ready = false;
-    },
-    close() {
-      try { write({ kind: 'end', receivedAt: Date.now() }); fsyncSync(file); }
-      finally { closeSync(file); }
     },
   };
 }

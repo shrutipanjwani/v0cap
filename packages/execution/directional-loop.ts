@@ -22,7 +22,7 @@ type DirectionalCheckpoint = {
 };
 
 export function startDirectionalLoop(startedAt: number, policy: { direction?:'short'; holdMs: number; latencyMs: number; entryCutoffAt?: number; deferredSettlement?: boolean; bookWindow?: boolean },
-  price: (proposal: DirectionalProposal) => DirectionalTerms | undefined, externalJournal?: OrderJournal, saved?: DirectionalCheckpoint) {
+  price: (proposal: DirectionalProposal) => DirectionalTerms | undefined, externalJournal?: OrderJournal, saved?: DirectionalCheckpoint, observe?: (event: OrderJournalEvent)=>void) {
   if (saved && externalJournal) throw new Error('Paper checkpoints require an isolated journal.');
   const journal = externalJournal ?? createOrderJournal(saved?.position);
   let lastEntryWindow = saved?.lastEntryWindow;
@@ -32,8 +32,12 @@ export function startDirectionalLoop(startedAt: number, policy: { direction?:'sh
   let lastExitAttemptAt = saved?.lastExitAttemptAt ?? -Infinity;
   const fundingTimes = new Set<number>(saved?.fundingTimes);
   const inventory: DirectionalCheckpoint['inventory'] = saved?.inventory ?? [];
+  function append(batch:OrderJournalEvent[]) {
+    journal.append(batch);
+    if (observe) batch.forEach(observe);
+  }
   function recordIntent(intent: DirectionalIntent) {
-    if (intent.terms) journal.append([{ kind: 'intent', eventId: intent.orderId + ':intent', orderId: String(intent.orderId),
+    if (intent.terms) append([{ kind: 'intent', eventId: intent.orderId + ':intent', orderId: String(intent.orderId),
       receivedAt: intent.decisionAt, side: intent.side ?? (intent.leg === 'entry' ? 'buy' : 'sell'), ...intent.terms }]);
   }
   if (pending) recordIntent(pending);
@@ -56,7 +60,7 @@ export function startDirectionalLoop(startedAt: number, policy: { direction?:'sh
     switch (event.kind) {
       case 'discard-pending':
         if (!policy.bookWindow || !pending || awaitingAccount) throw Error('Cannot discard this order.');
-        if (pending.terms) journal.append([{kind:'rejected', eventId:pending.orderId+':gap', orderId:String(pending.orderId), receivedAt:at}]);
+        if (pending.terms) append([{kind:'rejected', eventId:pending.orderId+':gap', orderId:String(pending.orderId), receivedAt:at}]);
         pending = undefined;
         return {kind:'skip',reason:'order-pending'};
       case 'retry-exit':
@@ -95,7 +99,7 @@ export function startDirectionalLoop(startedAt: number, policy: { direction?:'sh
           if (filled > 0n) report.push({ ...identity, kind: 'fill', eventId: orderId + ':fill', filledBaseLots: event.filledBaseLots });
           const remainder = BigInt(intent.terms.requestedBaseLots) - filled;
           if (remainder > 0n) report.push({ ...identity, kind: 'cancelled', eventId: orderId + ':ioc-end', releasedBaseLots: String(remainder) });
-          journal.append(report);
+          append(report);
         }
         const after = journal.position;
         if (filled > 0n) {

@@ -24,7 +24,7 @@ function encode(map: Map<bigint, bigint>): Levels {
 }
 function decode(levels: Levels) { return new Map(levels.map(([p, q]) => [BigInt(p), BigInt(q)])); }
 
-// Both the recorded scheduler and the live paper consumer advance this cursor.
+/** Executes TWAP slices using a shared depth cursor for recorded and continuous paper runs. */
 export function paperTwapExecution(terms:PaperParent,frames:readonly ExecutionFrame[]) {
   const {start,deadline,slices,latencyMs,bookMaxAgeMs,side}=terms;
   const quantity=BigInt(terms.quantityLots),cap=BigInt(terms.capQuoteLots),scale=10n**BigInt(terms.baseLotsDecimals);
