@@ -16,7 +16,8 @@ export function btcArtifacts(db:DatabaseSync){
   let current:string|undefined;
   const engines=new Map<string,typeof btcAccount>();
   function freeze(input:BtcExperiment){
-    if(!input.runtimeSha256 && !current){
+    // A landing replay may pin the bundled runtime before this database has seen a replay.
+    if(!current && (!input.runtimeSha256 || !db.prepare('SELECT 1 FROM btc_runtimes WHERE digest=?').get(input.runtimeSha256))){
       const code=import.meta.url.endsWith('.js')?readFileSync(new URL('./btc-runtime.cjs',import.meta.url),'utf8'):
         execFileSync(fileURLToPath(new URL('../../../node_modules/.bin/bun',import.meta.url)),['build','services/api/src/btc-account.ts','--format=cjs','--target=node'],{cwd:fileURLToPath(new URL('../../../',import.meta.url)),encoding:'utf8',maxBuffer:8*1024*1024});
       const digest=sha256(code);

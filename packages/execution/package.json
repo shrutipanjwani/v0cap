@@ -9,6 +9,7 @@
   "exports": {
     ".": "./index.ts",
     "./phoenix": "./phoenix/index.ts",
+    "./phoenix/strategy-graph": "./phoenix/strategy-graph.ts",
     "./phoenix/sol-program": "./phoenix/sol-program.ts",
     "./phoenix/paper-capture": "./phoenix/paper-capture.ts",
     "./phoenix/tape": "./phoenix/tape.ts",

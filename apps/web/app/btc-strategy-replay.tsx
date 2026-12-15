@@ -3,7 +3,7 @@ import Link from 'next/link';
 import {useEffect, useState} from 'react';
 import AgentEntry from './agent-entry';
 import BtcComparison,{type BtcRow} from './btc-comparison';
-import {btcSettings,type BtcExperiment} from '@market-reps/arena-contract';
+import {btcSettings,type BtcExperiment,type ArenaFork} from '@market-reps/arena-contract';
 import {requestArena} from './arena-api';
 import {replayMoney, type BtcReplayPreset} from './btc-replay-presets';
 
@@ -29,23 +29,23 @@ async function replay(preset:BtcReplayPreset['preset'], signal:AbortSignal) {
   };
 }
 
-function SizedReplay({strategy}:{strategy:BtcReplayPreset}) {
+export function SizedReplay({strategy,fork}:{strategy:BtcReplayPreset;fork?:Extract<ArenaFork,{kind:'btc'}>}) {
   const [size,setSize]=useState('1000'),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [receipt,setReceipt]=useState<{plan:BtcExperiment;summary:{variants:BtcRow[]}}>();
   async function run(){
     setBusy(true);setError('');setReceipt(undefined);
     try{
-      const plan={market:'BTC-PERP',preset:strategy.preset,notionalUsd:Number(size),values:btcSettings[strategy.preset].values};
+      const plan={market:'BTC-PERP',preset:strategy.preset,notionalUsd:Number(size),values:fork?[...new Set([btcSettings[strategy.preset].values[0],fork.value])]:btcSettings[strategy.preset].values,...(fork && {runtimeSha256:fork.runtimeSha256})};
       setReceipt(await requestArena('/api/arena/btc-replay',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer wallet-session'},body:JSON.stringify(plan)}));
     }catch(e){setError(e instanceof Error?e.message:'Replay unavailable.');}finally{setBusy(false);}
   }
   return <><form className="race-filters" onSubmit={e=>{e.preventDefault();void run();}}>
     <label>{strategy.preset==='grid'?'Inventory budget per strategy ($)':'Paper size per strategy ($)'} <input type="number" min=".01" step=".01" required disabled={busy} value={size} onChange={e=>{setSize(e.target.value);setReceipt(undefined);}}/></label>
-    <button disabled={busy}>{busy?'Replaying…':'Replay original + five variations'}</button></form>
+    <button disabled={busy}>{busy?'Replaying…':fork?'Replay fork at my size':'Replay original + five variations'}</button></form>
     {error && <p role="alert">{error}</p>}
     {receipt && <><section className="race-card"><header><h2>At your size · ${receipt.plan.notionalUsd.toLocaleString()} each</h2></header>
       <BtcComparison rows={receipt.summary.variants} plan={receipt.plan}/></section>
-      <AgentEntry key={JSON.stringify(receipt.plan)} label="Run these variations with my agent" initialIdea={'Run my '+strategy.name+' replay and its five variations on live Phoenix in my private Arena. Use this exact paper experiment: '+JSON.stringify(receipt.plan)+'. Return the private Arena link.'}/></>}
+      <AgentEntry key={JSON.stringify(receipt.plan)} label="Run these variations with my agent" initialIdea={'Run my '+strategy.name+' replay and its selected settings on live Phoenix in my private Arena. Use this exact paper experiment: '+JSON.stringify(receipt.plan)+'. Return the private Arena link.'}/></>}
   </>;
 }
 

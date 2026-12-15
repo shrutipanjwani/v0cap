@@ -1,4 +1,5 @@
 'use client';
+import ReplayLink from './replay-link';
 
 import type { ArenaSimulation } from '@market-reps/arena-contract';
 import Link from 'next/link';
@@ -36,11 +37,11 @@ export default function ArenaBoard({ simulation, initial, decision }: Props) {
         {run && focus ? <>
           <header className="runs-heading">
             <div>
-              <h1>{run.label}</h1>
+              <h1>{run.label}</h1>{run.fork && <ReplayLink href={'/strategies?fork='+run.id}>Fork strategy</ReplayLink>}
               {pair && <p>{pair.hypothesis_title}</p>}
             </div>
           </header>
-          <section className="arena-comparison" aria-label="Published paper performance">
+          {run.privateScore ? <p>Only the score is shared. <Link href="/arena">View the leaderboard</Link></p> : <section className="arena-comparison" aria-label="Published paper performance">
             <header className="arena-strip">
               <span className="run-status" data-live={status === 'ready' && activeRun(run)}>{run.status}</span>
               <span>{run.market}</span><span>{run.mode} paper</span>
@@ -65,7 +66,7 @@ export default function ArenaBoard({ simulation, initial, decision }: Props) {
                 </Link>)}
               </aside>
             </div>}
-          </section>
+          </section>}
           {status === 'unavailable' && <p role="status">Public feed disconnected. Showing the last received results.</p>}
           <ExperimentComparison selected={simulation} rows={rows.flatMap(row => row.experiment
             ? [{ id: row.id, label: row.label, experiment: row.experiment }] : [])} />

@@ -4,7 +4,6 @@ import { agentHosts, labMetrics } from '@market-reps/arena-contract';
 import type { RecordedRound } from '@market-reps/arena-contract';
 import recordedRound from '../recorded-round.json';
 import { topicGroups } from './topics';
-import ProductNav from '../product-nav';
 import PromptCopy from '../prompt-copy';
 import '../product.css';
 import '../landing-guide.css';
@@ -34,7 +33,7 @@ export default async function Docs({ searchParams }: { searchParams: Promise<{ a
   const host = agentHosts.find(name => name !== 'Other' && name === agent);
   return (
     <div className="product internal-app docs-page">
-      <ProductNav />
+
       <main className="guide-width docs-layout">
         <nav aria-label="Documentation contents">
           <strong>v0cap docs</strong>

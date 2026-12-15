@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { isAddress } from '@solana/kit';
 import { fetchPhoenixMarketRules } from '@market-reps/execution/phoenix/tape';
 import { dispersionDemo, dispersionVariants, type DispersionExperiment, agentHosts, isArenaMarket, crossVenueBasisMetric, describeLabRule, labMetricCatalogVersion, labMetrics, labRulePayload, labSignals, labVariantRef, marketBase, marketResearchStarters } from '@market-reps/arena-contract';
-import type { ArenaMarket, DevnetReleaseReview, DevnetReleaseTerms, DevnetSettlementReceipt, LabDraft, LabMetricQuery, PaperCampaignLock, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import type { ArenaFork, ArenaMarket, DevnetReleaseReview, DevnetReleaseTerms, DevnetSettlementReceipt, LabDraft, LabMetricQuery, PaperCampaignLock, PrivateRounds, SelectedSkip, SkipSelection, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { evaluateCapitalReadiness, hasVerifiedForwardLock, isVerifiedPrivateRound } from './capital-readiness.ts';
 import { devnetReleaseMessage, verifyDevnetReleaseApproval } from './devnet-release.ts';
@@ -387,20 +387,45 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     });
   const runResults = (id:string, phase:'active'|'finished', publicLabels=false) => [...continuous.publicResults(id,phase,publicLabels), ...solArena.results(id,phase)];
   const ownerRuns = (id:string) => listArenaSimulations(store,[id],() => [...runResults(id,'active'), ...runResults(id,'finished')]);
+  app.get('/api/identity/paper-runs',async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const user=identity.account(request);
+    if(!user)return reply.code(401).send({error:'Sign in to open your paper runs.'});
+    const workspaces=new Map(user.keys.flatMap(store.walletTheses).map(w=>[String(w.id),w]));
+    const rows=Array.from(workspaces,([workspace,w])=>{
+      const title=String(w.title),manage='/terminal?'+new URLSearchParams({view:'workspace',market:String(w.market),accountThesis:workspace});
+      const runs=continuous.runDirectory(workspace).map(r=>{
+        const query=new URLSearchParams({workspace,run:r.id});
+        const inspect='/terminal?view=signals&'+query;
+        return {...r,title,workspace,inspect,href:r.experiment?'/arena?'+query:inspect};
+      });
+      const other=listArenaSimulations(store,[workspace],id=>[...solArena.results(id,'active'),...solArena.results(id,'finished')]);
+      return [...runs,...other.map(r=>({id:r.id,market:r.market,status:r.status,startedAt:r.startedAt??0,title:r.label,workspace,href:manage}))];
+    }).flat().sort((a,b)=>b.startedAt-a.startedAt);
+    return rows;
+  });
+  app.get<{Params:Params & {run:string};Querystring:{sequence?:string}}>(root+'/:id/continuous/:run/inspect',async(request,reply)=>{
+    if(!authorize(request,reply))return;
+    reply.header('Cache-Control','private, no-store');
+    const seq=request.query.sequence===undefined?undefined:Number(request.query.sequence);
+    if(seq!==undefined && (!Number.isSafeInteger(seq)||seq<1))return reply.code(400).send({error:'Invalid packet sequence.'});
+    return continuous.inspectRun(request.params.id,request.params.run,seq) ?? reply.code(404).send({error:'Recorded packet unavailable.'});
+  });
   const publicationPath = root + '/:id/publications';
   app.get<{Params:Params}>(publicationPath,async(request,reply) => {
     const access = authorize(request,reply,true);
     if (!access) return;
     const published = new Map(store.publications().filter(row => row.thesis === request.params.id).map(row => [row.run,row]));
     const shared = new Set(store.sharedTemplates().filter(t => t.thesis === request.params.id).map(t => t.id));
+    const forkable = continuous.forkableStrategies(request.params.id);
     const templates = new Map(continuous.replayTemplates(request.params.id).map(t => [t.id,t]));
     return reply.header('Cache-Control','private, no-store').send(ownerRuns(request.params.id).map(({id,label,market,status,mode}) => {
       const template = templates.get(id);
-      return {id,label,market,status,mode,published:published.has(id),receiptsShared:!!published.get(id)?.receipts,
+      return {id,label,market,status,mode,forkable:forkable.has(id),publicFork:!!published.get(id)?.forkJson,scoreOnly:!!published.get(id)?.scoreOnly,published:published.has(id),receiptsShared:!!published.get(id)?.receipts,
         ...(template && {templateShared:shared.has(id),limitBps:template.limitBps})};
     }));
   });
-  app.put<{Params:Params & {run:string};Body:{published?:boolean; templateShared?:boolean;receiptsShared?:boolean}}>(publicationPath+'/:run',async(request,reply) => {
+  app.put<{Params:Params & {run:string};Body:{visibility?:'unlisted'|'public'|'private'; published?:boolean; templateShared?:boolean;receiptsShared?:boolean}}>(publicationPath+'/:run',async(request,reply) => {
     if (!identity.originOf(request)) return reply.code(403).send({error:'Use the workspace to publish.'});
     const access = authorize(request,reply,true);
     if (!access) return;
@@ -408,7 +433,26 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (!user || (access.record.walletOwner && !user.keys.includes(access.record.walletOwner)))
       return reply.code(403).send({error:'Sign in with the owning account to publish a run.'});
     const {id, run} = request.params;
-    const {published,templateShared,receiptsShared} = request.body ?? {};
+    if (Object.keys(request.body ?? {}).length !== 1)
+      return reply.code(400).send({error:'Choose one sharing setting.'});
+    const {visibility,published,templateShared,receiptsShared} = request.body ?? {};
+    if (visibility !== undefined) {
+      if (!['private','public','unlisted'].includes(visibility) || Object.keys(request.body).length !== 1)
+        return reply.code(400).send({error:'Choose one Arena visibility.'});
+      if (!ownerRuns(id).some(row => row.id === run)) return reply.code(404).send({error:'Unknown simulation.'});
+      const template = continuous.replayTemplates(id).find(t => t.id === run);
+      const fork = visibility === 'public' ? continuous.forkableStrategies(id).get(run) : undefined;
+      if (visibility === 'public' && !fork) return reply.code(409).send({error:'This run has no editable template. You can list its private score.'});
+      if (!access.record.walletOwner) {
+        access.record.walletOwner=user.owner;
+        store.update(access.record,'Linked this workspace to its signed-in owner.');
+      }
+      store.setArenaVisibility(id,run,access.record.walletOwner,visibility,fork,template);
+      return {id:run,publicFork:visibility === 'public',published:visibility !== 'unlisted',scoreOnly:visibility === 'private',receiptsShared:false,
+        ...(template && {templateShared:visibility === 'public'})};
+    }
+    if (store.publications().some(p => p.thesis === id && p.run === run && (p.scoreOnly || (p.forkJson && receiptsShared === undefined))))
+      return reply.code(409).send({error:'Choose Arena visibility to change a private strategy listing.'});
     if(typeof receiptsShared==='boolean' && published===undefined && templateShared===undefined){
       return store.setReceiptSharing(id,run,access.record.walletOwner??user.owner,receiptsShared)?{id:run,receiptsShared}:reply.code(409).send({error:'Share results first.'});
     }
@@ -433,6 +477,11 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     const receipts=new Set(store.publications().filter(p=>p.receipts).map(p=>p.run));
     return publishedSnapshot().map(row=>receipts.has(row.id)?row:{...row,events:undefined});
   };
+  app.get<{Params:{id:string}}>('/api/arena/forks/:id', async (request,reply) => {
+    reply.header('Cache-Control','no-store');
+    const entry = store.publications().find(p=>p.run===request.params.id && !p.scoreOnly);
+    return entry?.forkJson ? JSON.parse(entry.forkJson) : reply.code(404).send({error:'This strategy is no longer available to fork.'});
+  });
   app.get('/api/arena/templates', async (_request,reply) => reply.header('Cache-Control','no-store').send(
     store.sharedTemplates().map(({id,label,limitBps}) => ({id,label,limitBps,market:'SOL-PERP'}))));
   app.get<{Querystring:{simulation?:string;sequence?:string}}>('/api/arena/decisions', async (request,reply) => {
@@ -448,7 +497,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if(!Number.isSafeInteger(seq)||seq<1)return reply.code(400).send({error:'Invalid event.'});
     const share=store.publications().find(p=>p.run===id);
     const template=store.sharedTemplates().find(t=>t.id===id);
-    const result=share && (share.receipts || template) && continuous.publicEvent(share.thesis,id,seq,template);
+    const result=share && (share.receipts || template) && continuous.publicEvent(share.thesis,id,seq,template,!!share.receipts);
     if(result && !share?.receipts){result.events=[];if(!result.decision)return reply.code(404).send({error:'Public event unavailable.'});}
     const visible=result && snapshot().find(r=>r.id===id);
     return visible ? {...result,label:visible.label} : reply.code(404).send({error:'Public event unavailable.'});
@@ -542,7 +591,8 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     if (current.role==='agent' && !current.record.agent?.paper) return reply.code(403).send({error:'Paper permission required.'});
     if (showcase && !pair && !Number.isFinite((marketRules as typeof marketRules & {makerFee?:number}).makerFee))
       return reply.code(503).send({error:'Phoenix maker fee is unavailable.'});
-    const started = continuous.start(thesis.id,{...defaults,...(basis && {holdMs:solBasisHoldMs}),market,marketRules,notionalUsd:thesis.notionalUsd,bookMaxAgeMs:1000},variants,pair ? breakoutPairPreset : showcase,current.record.connection);
+    const fork = current.record.forkSettings;
+    const started = continuous.start(thesis.id,{...defaults,...fork?.execution,...(basis && {holdMs:solBasisHoldMs}),market,marketRules,notionalUsd:thesis.notionalUsd,bookMaxAgeMs:1000},variants,pair ? breakoutPairPreset : showcase,current.record.connection,undefined,undefined,fork?.runtimeSha256);
     return reply.code(202).send({run:continuous.latest(thesis.id,started)});
   });
   app.post<{Params:Params & {run:string};Body:{strategyDigest?:string;useCurrentDrafts?:boolean}}>(root+'/:id/continuous/:run/replay',async(request,reply)=>{
@@ -579,7 +629,7 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
     await Promise.allSettled([...captures.values()].map(capture => capture.done));
   });
 
-  app.post<{ Body: { title?: unknown; notionalUsd?: unknown; starterId?: unknown; catalogId?:unknown; threshold?:unknown; market?: unknown; visibility?: unknown } }>(root, async (request, reply) => {
+  app.post<{ Body: { title?: unknown; notionalUsd?: unknown; starterId?: unknown; catalogId?:unknown; forkId?:unknown; threshold?:unknown; market?: unknown; visibility?: unknown } }>(root, async (request, reply) => {
     const title = typeof request.body?.title === 'string' ? request.body.title.trim() : '';
     const size = request.body?.notionalUsd;
     if (!title || title.length > 120 || typeof size !== 'number' || !Number.isFinite(size) || size < 0.01 || size > maxReplayNotionalUsd) {
@@ -613,7 +663,17 @@ export async function registerTheses(app: FastifyInstance, evidence: ReturnType<
       variants=[{name:strategy.name,draft:{...strategy.draft,threshold}}];
       if (strategy.control) variants.push({name:'Control',draft:{...strategy.control,variantId:'library-control'}});
     }
-    const created=store.create(title,size,variants,market,'private',wallet);
+    let forkSettings:StoredThesis['forkSettings'];
+    if (request.body.forkId !== undefined) {
+      if (!wallet || !identity.originOf(request)) return reply.code(401).send({error:'Sign in to fork a strategy.'});
+      const listing = store.publications().find(p=>p.run===request.body.forkId && !p.scoreOnly);
+      const fork:ArenaFork|undefined = listing?.forkJson ? JSON.parse(listing.forkJson) : undefined;
+      if (!fork || fork.kind !== 'rule' || fork.market !== market || variants)
+        return reply.code(409).send({error:'This strategy is no longer available to fork.'});
+      variants = [{name:fork.label,draft:fork.draft}];
+      forkSettings = {execution:fork.execution,runtimeSha256:fork.runtimeSha256};
+    }
+    const created=store.create(title,size,variants,market,'private',wallet,forkSettings);
     return reply.code(201).send(wallet?{thesis:created.thesis,token:'wallet-session'}:created);
   });
 

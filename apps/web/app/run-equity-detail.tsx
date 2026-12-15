@@ -1,4 +1,5 @@
 'use client';
+import ReplayLink from './replay-link';
 import Link from 'next/link';
 import {useState} from 'react';
 import type {ArenaDecision,ArenaSimulation,ArenaTemplate} from '@market-reps/arena-contract';
@@ -26,7 +27,7 @@ export default function RunEquityDetail({run,rows}:{run:ArenaSimulation;rows:Are
   return <div className="run-equity"><EquityChart rows={rows} select={select} focus={focus} decisions={decisions}/>
     <header className="run-equity-head"><div><h2>{focus.label}</h2><small>{focus.agent?.name} · {focus.market} · {focus.position==null?focus.status:focus.position===0?'Flat':focus.position>0?'Long':'Short'}</small></div>
       <strong>{rate===null?'Awaiting score':percent(rate)}<small>{value==null?'Mark unavailable':money(value)}</small></strong>
-      {template && <Link href={'/arena?replay=dispersion&selection=1&limits='+[template.limitBps,template.limitBps<=9997?template.limitBps+3:template.limitBps-3].join(',')}>Try in replay</Link>}</header>
+      {template && <ReplayLink href={'/arena?replay=dispersion&selection=0&limits='+[template.limitBps,template.limitBps<=9997?template.limitBps+3:template.limitBps-3].join(',')}>Try in replay</ReplayLink>}</header>
     {negativeEquity(focus)&&<p className="equity-deficit">Losses exceed starting capital. This paper strategy uses a fixed order size and can continue with negative equity.</p>}
     <dl className="equity-ledger">{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
     <p>{focus.trades} closed · {focus.drawdownPct!=null?percent(focus.drawdownPct):'–'} max drawdown{focus.sharpe!=null?' · '+focus.sharpe.toFixed(2)+' annualized hourly Sharpe':''}</p>

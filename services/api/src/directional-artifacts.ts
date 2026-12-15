@@ -47,14 +47,14 @@ export function directionalArtifacts(db: DatabaseSync) {
       graph:engine.continuousLock({...source, variants:[variant]}).signalGraph,
       execution:{...(variant.draft.direction && {direction:variant.draft.direction}),market,capBps,holdMs,latencyMs,notionalUsd,bookMaxAgeMs,symbol,baseLotsDecimals,tickSize,takerFee}});
   }
-  function freeze(source: Source): DirectionalArtifacts {
+  function freeze(source: Source, pinnedRuntime?:string): DirectionalArtifacts {
     const insert = db.prepare('INSERT OR IGNORE INTO directional_artifacts(digest,content) VALUES(?,?)');
     function store(content: string) {
       const digest = sha256(content);
       insert.run(digest, content);
       return digest;
     }
-    const runtimeSha256 = store(installedRuntime());
+    const runtimeSha256 = pinnedRuntime ?? store(installedRuntime());
     const engine = runtime(runtimeSha256);
     return {runtimeSha256, strategyDigests:source.variants.map(v=>store(manifest(engine,source,v,runtimeSha256)))};
   }

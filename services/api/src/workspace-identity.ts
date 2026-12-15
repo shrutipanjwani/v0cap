@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { isAddress } from '@solana/kit';
+import { address, createSolanaRpc, isAddress } from '@solana/kit';
 import { verifyWalletMessage } from './devnet-wallet.ts';
 import type { openTheses } from './thesis-store.ts';
 
@@ -141,6 +141,35 @@ export function workspaceIdentity(app: FastifyInstance, folder: string, store: R
       .header('Cache-Control', 'no-store')
       .header('Set-Cookie', sessionCookie(identity.owner, origin, expires, identity))
       .send({ signedIn: true });
+  });
+  app.get('/api/identity/balances', async (request,reply) => {
+    reply.header('Cache-Control','private, no-store');
+    const user=account(request);
+    if (!user) return reply.code(401).send({error:'Sign in to see wallet balances.'});
+    if (!user.wallet || !isAddress(user.wallet)) return reply.code(409).send({error:'Link a Solana wallet to see balances.'});
+    const rpc=createSolanaRpc(process.env.V0CAP_MAINNET_RPC_URL || 'https://api.mainnet-beta.solana.com');
+    const wallet=user.wallet, options={abortSignal:AbortSignal.timeout(8000)};
+    try {
+      const [native,...groups]=await Promise.all([
+        rpc.getBalance(wallet,{commitment:'confirmed'}).send(options),
+        ...['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'].map(id=>
+          rpc.getTokenAccountsByOwner(wallet,{programId:address(id)},{commitment:'confirmed',encoding:'jsonParsed'}).send(options))
+      ] as const);
+      const tokens=new Map<string,{raw:bigint;decimals:number}>();
+      for (const group of groups) for (const row of group.value) {
+        const data=row.account.data;
+        if (!('parsed' in data)) continue;
+        const {mint,tokenAmount}=data.parsed.info;
+        const raw=BigInt(tokenAmount.amount);
+        if(raw>0n)tokens.set(mint,{raw:(tokens.get(mint)?.raw??0n)+raw,decimals:tokenAmount.decimals});
+      }
+      const units=(n:bigint,d:number)=>{
+        const text=String(n).padStart(d+1,'0');
+        return d ? (text.slice(0,-d)+'.'+text.slice(-d)).replace(/0+$/,'').replace(/\.$/,'') : text;
+      };
+      return {wallet,asOf:Date.now(),assets:[{mint:'native',symbol:'SOL',amount:units(native.value,9)},
+        ...Array.from(tokens,([mint,t])=>({mint,symbol:mint==='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'?'USDC':mint.slice(0,5)+'…'+mint.slice(-4),amount:units(t.raw,t.decimals)}))]};
+    } catch {return reply.code(503).send({error:'Wallet balances are temporarily unavailable.'});}
   });
   app.get('/api/identity', async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store');

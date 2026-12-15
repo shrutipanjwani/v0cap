@@ -1,0 +1,24 @@
+.approval-surface {
+  position:relative; isolation:isolate; overflow:clip; display:grid; place-items:center;
+  min-height:calc(100dvh - 54px); box-sizing:border-box; padding:clamp(22px,5vw,64px) 16px;
+  background:var(--panel); color:var(--ink);
+}
+.approval-art { position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none;
+  background:var(--panel); }
+/* White is the scene's empty field. Only its darker marks should affect the panel. */
+.approval-art iframe {display:block;width:100%;height:100%;border:0;background:white;opacity:.25;filter:grayscale(1) invert(1);mix-blend-mode:screen}
+html[data-theme=light] .approval-art iframe {filter:grayscale(1);mix-blend-mode:multiply;opacity:.25}
+.approval-card {box-sizing:border-box;width:min(100%,440px);padding:clamp(22px,3vw,34px);background:var(--panel);
+  border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 44px #0002;}
+.approval-card h1 {margin:5px 0 18px;font-size:clamp(25px,3vw,34px);font-weight:560;line-height:1.08;letter-spacing:-.045em;overflow-wrap:anywhere}
+.approval-card p {margin:12px 0;color:var(--muted);font-size:13px;line-height:1.55}
+.approval-card .approval-caption {margin:0 0 8px;font-size:12px;font-weight:550}
+.approval-card label {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0;font-size:13px}
+.approval-card :is(input,select) {max-width:52%;border:1px solid var(--line);border-radius:5px;padding:7px;background:var(--inset);color:var(--ink);font:inherit}
+.approval-card :is(form>button,div>button),.approval-card>a {display:inline-block;padding:9px 15px;border-radius:5px;border:0;font:inherit;font-weight:600;background:var(--ink);color:var(--surface);cursor:pointer}
+.approval-card form>button {width:100%}
+.approval-card button:disabled {opacity:.5}
+.approval-card .approval-plan {margin:16px 0;padding:14px;background:var(--inset);border:1px solid var(--line);border-radius:6px}
+.approval-plan h2 {margin:0;font-size:16px;font-weight:550;letter-spacing:-.02em}
+.approval-plan ol {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:12px 0 0;padding:0}
+.approval-plan li {padding:6px;list-style:none;font-size:12px;border-radius:3px;background:var(--panel)}

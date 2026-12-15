@@ -25,9 +25,14 @@ export type ArenaSolMarket = {
   lastAttemptAt:number|null; contextAvailable:boolean; history:{at:number;mid:number}[];
 };
 export type ArenaFillMark={at:number;sequence:number;kind:'Entry fill'|'Exit fill'|'Funding';netUsd:number|null;feeUsd?:number;turnoverUsd?:number;paymentUsd?:number};
-export type ArenaEventReceipt={at:number;sequence:number;label:string;market:string;events:ArenaFillMark[];
+export type ArenaEventReceipt={book?:{slot:number;bids:[number,number][];asks:[number,number][]};at:number;sequence:number;label:string;market:string;events:ArenaFillMark[];
   decision?:{action:string;observedBps?:number;limitBps:number;slot?:number;snapshotAgeMs?:number|null;fresh?:boolean}};
-export type ArenaSimulation = { startingCapitalUsd?:number;tradeCashUsd?:number;positionValueUsd?:number|null;markedNetUsd?:number|null;markAt?:number;endedAt?:number;fundingUsd?:number;
+export type ArenaFork = {label:string;market:import('./strategy-lab.ts').ArenaMarket} & (
+  {kind:'rule';draft:import('./strategy-lab.ts').LabDraft;execution:{capBps:number;holdMs:number;latencyMs:number};runtimeSha256?:string} |
+  {kind:'btc';preset:import('./btc-experiment.ts').BtcPreset;value:number;runtimeSha256:string}
+);
+export type ArenaVisibility = 'unlisted' | 'private' | 'public';
+export type ArenaSimulation = { privateScore?: {returnPct:number|null; hasFill:boolean; ageMs:number|null}; fork?:ArenaFork; startingCapitalUsd?:number;tradeCashUsd?:number;positionValueUsd?:number|null;markedNetUsd?:number|null;markAt?:number;endedAt?:number;fundingUsd?:number;
   drawdownPct?:number|null;sharpe?:number|null;events?:ArenaFillMark[]; equityHistory?:{at:number;netUsd:number|null}[]; equity?:{at:number;netUsd:number|null}[]; fills?:number; feesUsd?:number; position?:number; paperSizeUsd?:number; startedAt?:number; pair?:{experiment_id:string;hypothesis_title:string}; experiment?: ArenaExperiment; agent?: AgentCredit; observedAt?: number; id: string; label: string; market: string; mode: 'Replay' | 'Forward' | 'Continuous'; cohort: string;
   status: string; curve: number[]; pnl: number | null; trades: number; drawdown: number | null; funding: boolean; eligible: boolean };
 export type MarketBar = { time: number; close: number };
@@ -95,3 +100,5 @@ export type { ArenaInstrument, ArenaMarket } from './strategy-lab.ts';
 export * from './dispersion-experiment.ts';
 export { libraryStrategies, officialStrategies, type OfficialStrategy, type CatalogScore } from './official-strategies.ts';
 export { btcSettings, parseBtcExperiment, type BtcPreset, type BtcExperiment } from './btc-experiment.ts';
+
+export {ageMs,capital,net,negativeEquity,hasFill,paperReturn} from './arena-score.ts';

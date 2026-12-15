@@ -99,6 +99,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   const feeRate = BigInt(feeRateToMicro(rules.takerFee));
   const frames: ShadowCheckpoint['frames'] = saved?.frames ?? [];
   const decisions: { at: number; windowAt: number; reference: string; momentumBps?: number; bidDepthSharePct?: number; dispersionBps?: number; alignment?: WindowAlignment; action: string }[] = [];
+  let packetValues: ReturnType<typeof graph.evaluate>['values'] | undefined;
   const signals: ({ at: number; slot: number } & ReturnType<typeof graph.evaluate>)[] = [];
   const intents: (DirectionalIntent & { reference: string })[] = [];
   const accounts: (Extract<DirectionalEvent, { kind: 'account' }> & { reference: string; at: number; leg: DirectionalLeg; side?:'buy'|'sell';
@@ -264,6 +265,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
         at, prior: () => undefined, entryDepth: () => entryDepthPercent(execution, event.book, rules), context,
         basis: () => basisAt(basisFrames, at), flow: ago => phoenixLiveFlowAt(flowFrames, at, ago),
       }), undefined, {at,bars:minuteBars.bars});
+      if(continuous)packetValues=observed.values;
       const alignment = {experiment_id:source.id, cohort_start_slot:minuteBars.firstSlot, coingecko_snapshot_id:minuteBars.snapshotId,
         window_at:start, decision_at:at, slot:event.book.slot};
       const dispersion = observed.values['metric-cross_venue_price_dispersion_bps'] ??
@@ -313,6 +315,7 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
       basis: () => basisAt(basisFrames, at),
       flow: ago => phoenixLiveFlowAt(flowFrames, at, ago),
     }), ago => priorWindowBooks(frames, at, ago, row => row.at, row => row.book));
+    if (continuous)packetValues=observed.values;
     if (lock.protocol === graphProtocol) signals.push({ at, slot: event.book.slot, ...observed });
     const momentum = observed.values[midpointNodeId(4_000)];
     const bidDepth = observed.values[bidDepthNodeId];
@@ -348,7 +351,8 @@ export function startDirectionalShadow(lock: DirectionalShadowLock | ReturnType<
   }
   function takeContinuousChanges() {
     if (!continuous) throw new Error('Only continuous sessions drain incremental evidence.');
-    return { ...(minuteWindow && {windows:windows.splice(0)}), decisions: decisions.splice(0), intents: intents.splice(0), accounts: accounts.splice(0), funding: funding.splice(0) };
+    const values=packetValues;packetValues=undefined;
+    return { ...(values && decisions.length && {signalReadings:[values]}), ...(minuteWindow && {windows:windows.splice(0)}), decisions: decisions.splice(0), intents: intents.splice(0), accounts: accounts.splice(0), funding: funding.splice(0) };
   }
   function checkpoint(): ShadowCheckpoint {
     if (!continuous || journalFor || decisions.length || intents.length || accounts.length || funding.length)

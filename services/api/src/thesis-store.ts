@@ -3,11 +3,12 @@ import { closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, un
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { btcSettings, dispersionVariants, type BtcExperiment, type DispersionExperiment } from '@market-reps/arena-contract';
-import type { AgentCredit, ArenaMarket, DevnetReleaseTerms, FundedRound, PaperRunLedger, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
+import type { ArenaFork, ArenaVisibility, AgentCredit, ArenaMarket, DevnetReleaseTerms, FundedRound, PaperRunLedger, SelectedSkip, Thesis, ThesisTrial } from '@market-reps/arena-contract';
 import { matchesFundedRound } from './funded-round.ts';
 import { matchesPaperRun, matchesRunFunding } from './paper-run-ledger.ts';
 import type { DevnetWalletChallenge } from './devnet-wallet.ts';
-type Record = { connection?: AgentCredit; walletOwner?: string; owner: string; agent?: { paper?: boolean; hash: string; expiresAt: number; selection?: { id: string; origin: string } }; thesis: Thesis; reviewedRoundId?: string;
+type ForkSettings = Pick<Extract<ArenaFork,{kind:'rule'}>,'execution'|'runtimeSha256'>;
+type Record = { forkSettings?:ForkSettings; connection?: AgentCredit; walletOwner?: string; owner: string; agent?: { paper?: boolean; hash: string; expiresAt: number; selection?: { id: string; origin: string } }; thesis: Thesis; reviewedRoundId?: string;
   devnetWallet?: string; walletChallenge?: DevnetWalletChallenge;
   devnetReleaseApproval?: { terms: DevnetReleaseTerms; approvedAt: number; signature: string } };
 const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
@@ -49,6 +50,10 @@ export function openTheses(directory: string) {
   db.exec('CREATE TABLE IF NOT EXISTS published_runs(thesis TEXT NOT NULL, run TEXT NOT NULL, owner TEXT NOT NULL, PRIMARY KEY(thesis,run)) STRICT');
   if(!db.prepare('PRAGMA table_info(published_runs)').all().some(c=>c.name==='receipts'))
     db.exec('ALTER TABLE published_runs ADD COLUMN receipts INTEGER NOT NULL DEFAULT 0');
+  if (!db.prepare('PRAGMA table_info(published_runs)').all().some(c => c.name === 'score_only'))
+    db.exec('ALTER TABLE published_runs ADD COLUMN score_only INTEGER NOT NULL DEFAULT 0');
+  if (!db.prepare('PRAGMA table_info(published_runs)').all().some(c => c.name === 'fork_json'))
+    db.exec('ALTER TABLE published_runs ADD COLUMN fork_json TEXT');
   db.exec('CREATE TABLE IF NOT EXISTS strategy_templates(thesis TEXT NOT NULL, variant TEXT NOT NULL, owner TEXT NOT NULL, run TEXT NOT NULL, reference TEXT NOT NULL, label TEXT NOT NULL, bps REAL NOT NULL, PRIMARY KEY(thesis,variant)) STRICT');
   const read = db.prepare('SELECT revision, payload FROM theses WHERE id = ?');
   const insert = db.prepare('INSERT INTO theses VALUES (?, 0, ?) ON CONFLICT(id) DO NOTHING');
@@ -289,22 +294,35 @@ export function openTheses(directory: string) {
         .run(thesis,template.id,owner,template.run,template.reference,template.label,template.limitBps);
       else db.prepare('DELETE FROM strategy_templates WHERE thesis=? AND variant=? AND owner=?').run(thesis,template.id,owner);
     },
-    publications: () => db.prepare(`SELECT p.thesis,p.run,t.revision,p.receipts FROM published_runs p JOIN theses t ON t.id=p.thesis
-      WHERE p.owner=json_extract(t.payload,'$.walletOwner') ORDER BY p.thesis,p.run`).all() as {thesis:string;run:string;revision:number;receipts:number}[],
+    publications: () => db.prepare(`SELECT p.thesis,p.run,t.revision,p.receipts,p.score_only AS scoreOnly,p.fork_json AS forkJson FROM published_runs p JOIN theses t ON t.id=p.thesis
+      WHERE p.owner=json_extract(t.payload,'$.walletOwner') ORDER BY p.thesis,p.run`).all() as {thesis:string;run:string;revision:number;receipts:number;scoreOnly:number;forkJson:string|null}[],
     setReceiptSharing(thesis:string,run:string,owner:string,share:boolean){
-      return db.prepare('UPDATE published_runs SET receipts=? WHERE thesis=? AND run=? AND owner=?').run(Number(share),thesis,run,owner).changes===1;
+      return db.prepare('UPDATE published_runs SET receipts=? WHERE score_only=0 AND thesis=? AND run=? AND owner=?').run(Number(share),thesis,run,owner).changes===1;
     },
     setPublication(thesis:string, run:string, owner:string, published:boolean) {
       if (published) db.prepare('INSERT INTO published_runs(thesis,run,owner) VALUES(?,?,?) ON CONFLICT(thesis,run) DO UPDATE SET owner=excluded.owner').run(thesis,run,owner);
       else db.prepare('DELETE FROM published_runs WHERE thesis=? AND run=? AND owner=?').run(thesis,run,owner);
     },
+    setArenaVisibility(thesis:string, run:string, owner:string, visibility:ArenaVisibility, fork?:ArenaFork, template?:{id:string;run:string;reference:string;label:string;limitBps:number}) {
+      if (visibility === 'public' && !fork) throw Error('An editable strategy is required.');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        this.setPublication(thesis,run,owner,visibility !== 'unlisted');
+        if (visibility !== 'unlisted')
+          db.prepare('UPDATE published_runs SET score_only=?, fork_json=?, receipts=0 WHERE thesis=? AND run=? AND owner=?')
+            .run(Number(visibility === 'private'),visibility === 'public' ? JSON.stringify(fork) : null,thesis,run,owner);
+        if (visibility === 'public' && template) this.setTemplate(thesis,owner,template,true);
+        else db.prepare('DELETE FROM strategy_templates WHERE thesis=? AND variant=? AND owner=?').run(thesis,run,owner);
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+    },
     walletTheses: (wallet: string) => db.prepare("SELECT id,json_extract(payload,'$.connection.name') AS agentName,json_extract(payload,'$.connection.host') AS host,json_extract(payload,'$.agent.expiresAt') AS grantExpires,json_extract(payload,'$.thesis.title') AS title,json_extract(payload,'$.thesis.market') AS market FROM theses WHERE json_extract(payload,'$.walletOwner')=? ORDER BY rowid DESC").all(wallet),
-    create(title: string, notionalUsd: number, variants: Thesis['variants'] = [], market: ArenaMarket = 'SOL-PERP', visibility: 'private' | 'public' = 'private', walletOwner?: string) {
+    create(title: string, notionalUsd: number, variants: Thesis['variants'] = [], market: ArenaMarket = 'SOL-PERP', visibility: 'private' | 'public' = 'private', walletOwner?: string, forkSettings?:ForkSettings) {
       const id = randomUUID();
       const token = credential();
       const thesis = { id, title, market, visibility, notionalUsd, version: 1, variants,
         updates: [{ version: 1, at: Date.now(), message: 'Thesis saved.' }] };
-      if (insert.run(id, JSON.stringify({ owner: digest(token), walletOwner, thesis })).changes !== 1) throw new ThesisWriteConflict();
+      if (insert.run(id, JSON.stringify({ owner: digest(token), walletOwner, forkSettings, thesis })).changes !== 1) throw new ThesisWriteConflict();
       return { thesis, token };
     },
     authenticate(id: string, authorization: string | undefined) {

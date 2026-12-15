@@ -1,202 +1,183 @@
 'use client';
-import { useEffect, useMemo, useState, type PointerEvent } from 'react';
-import { width, height, project, useRidgeMotion, type Inspection } from './ridge-motion';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import type { ArenaSimulation } from '@market-reps/arena-contract';
+import { heroField, type Field } from './hero-field';
+import { autoFocus, createScene, cycle, duration, fadeOut, labelFade, spotlightOpacity, type Scene } from './hero-scene';
+import { money, percent } from './arena-equity';
 
 export const activeRun = (r: ArenaSimulation) => ['Running', 'running', 'Recording', 'Awaiting book'].includes(r.status);
-export const paperUsd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const amount = (value: number | null) => (value === null ? 'Awaiting score' : paperUsd.format(value));
+export const paperUsd = new Intl.NumberFormat('en-US', { style:'currency', currency:'USD' });
 
-export default function SimulationLandscape({
-  rows,
-  feedStatus,
-}: {
-  rows: ArenaSimulation[];
-  feedStatus: 'loading' | 'ready' | 'unavailable' | 'recorded';
+export default function SimulationLandscape({rows,feedStatus}:{
+  rows:ArenaSimulation[];feedStatus:'ready'|'loading'|'unavailable'|'recorded';
 }) {
-  const connected = feedStatus === 'ready';
-  const layers = useMemo(() => project(rows), [rows]);
-  const [selected, select] = useState('');
-  const [inspection, inspect] = useState<Inspection | null>(null);
-  const [featured, setFeatured] = useState(0);
-  useEffect(() => {
-    if (selected || rows.length < 2 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = window.setInterval(() => setFeatured((i) => (i + 1) % rows.length), 7000);
-    return () => window.clearInterval(timer);
-  }, [selected, rows.length]);
-  const layer =
-    layers.find((item) => item.run.id === inspection?.id) ??
-    layers.find((item) => item.run.id === selected) ??
-    layers[featured % layers.length];
-  const motion = useRidgeMotion(layers, layer?.run.id, inspection);
-  if (!layer) return <section className="landscape"><header><h2>Live strategy arena</h2></header>
-    <p className="run-plot-empty" role="status">{feedStatus === 'loading' ? 'Connecting to the Arena…' : feedStatus === 'unavailable'
-      ? 'Public feed unavailable.' : 'No public runs yet. Published strategies will appear here.'}</p></section>;
-  const active = layer.run;
-  const showDetail = active.id === inspection?.id;
-  const index =
-    inspection?.sample == null ? layer.points.length - 1 : Math.min(inspection.sample, layer.points.length - 1);
-  function inspectPlot(event: PointerEvent<SVGSVGElement>) {
-    const target = motion.hit(event.clientX, event.clientY);
-    if (target?.id === inspection?.id && target?.sample === inspection?.sample) return;
-    if (target) select(target.id);
-    inspect(target);
-  }
-  function inspectRun(id: string) {
-    select(id);
-    inspect({ id, sample: null });
-  }
-  const live = rows.some(activeRun);
-  return (
-    <section
-      className="landscape"
-      aria-labelledby="strategy-arena-title"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') inspect(null);
-      }}
-    >
-      <header>
-        <h2 id="strategy-arena-title">Live strategy arena</h2>
-        <span className={'stream-state ' + (connected && live ? 'on' : '')}>
-          {feedStatus === 'recorded' ? 'Recorded round' : feedStatus === 'unavailable'
-            ? 'Feed disconnected'
-            : !connected
-              ? 'Connecting to feed'
-              : live
-                  ? 'Live'
-                  : 'Public archive'}
-        </span>
-      </header>
-      <div ref={motion.stage} className={layers.length <= 4 ? 'ridge-stage ridge-spaced' : 'ridge-stage'}>
-        <div className="ridge-plot">
-          <svg
-            viewBox={`0 0 ${width} ${height}`}
-            preserveAspectRatio="none"
-            role="img"
-            aria-label="Layered realized paper profit and loss. Choose a strategy to inspect its results."
-            onPointerMove={(e) => {
-              if (e.pointerType !== 'touch') inspectPlot(e);
-            }}
-            onPointerDown={inspectPlot}
-            onPointerLeave={(e) => {
-              if (e.pointerType === 'mouse') inspect(null);
-            }}
-          >
-            <defs>
-              <linearGradient id="ridge-edge">
-                <stop stopColor="#fff" stopOpacity=".08" />
-                <stop offset=".14" stopColor="#fff" />
-              </linearGradient>
-              <mask id="ridge-fade" maskUnits="userSpaceOnUse" x="0" y="0" width={width} height={height}>
-                <rect width={width} height={height} fill="url(#ridge-edge)" />
-              </mask>
-              <linearGradient id="ridge-silver" x2="0" y2="1">
-                <stop stopColor="#e2e2e2" stopOpacity=".45" />
-                <stop offset=".38" stopColor="#818181" stopOpacity=".20" />
-                <stop offset="1" stopColor="#242424" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            <g mask="url(#ridge-fade)">
-              {layers.map(({ run, points, path, start, end, floor, base, last, labelY }) => (
-                <g key={run.id} data-run={run.id} className={'ridge-layer' + (run.id === active.id ? ' current' : '')}>
-                  <path
-                    className="ridge-area"
-                    fill="url(#ridge-silver)"
-                    d={points.length > 1 ? `${path} L${end},${floor} L${start},${floor - 8} Z` : ''}
-                  />
-                  <path
-                    className={'ridge-line' + (points.length ? '' : ' pending')}
-                    d={points.length ? path : `M${start},${base} H${end}`}
-                  />
-                  <path className="ridge-drop" d={`M${last.x},${last.y} V${floor}`} />
-                  <circle cx={last.x} cy={last.y} r={run.id === active.id ? 3.8 : 2.6} />
-                  {layers.length <= 4 && (
-                    <path className="ridge-leader" d={`M${last.x},${last.y} H${last.x + 12} L982,${labelY} H1050`} />
-                  )}
-                </g>
-              ))}
-            </g>
-            {layer.scale > 0 && (
-              <g className="ridge-axis" aria-hidden="true">
-                {[-1, 0, 1].map((tick) => {
-                  const y = layer.base - tick * 68;
-                  return (
-                    <g key={tick}>
-                      <path d={`M${layer.end},${y} l26,15 h5`} />
-                      <text x={layer.end + 35} y={y + 19}>
-                        {paperUsd.format(layer.scale * tick)}
-                      </text>
-                    </g>
-                  );
-                })}
-                <path d={`M${layer.end + 26},${layer.base - 53} v136`} />
-              </g>
-            )}
-            {showDetail && <circle className="ridge-marker" r="5" />}
-          </svg>
-          {showDetail && (
-            <div id="ridge-detail" className="ridge-tooltip" role="tooltip">
-              <strong>{active.label}</strong>
-              <span>
-                {active.market} · {connected || feedStatus === 'recorded' ? active.status : 'Last received'} · {active.trades} closed
-              </span>
-              {active.agent && (
-                <span>
-                  {active.agent.name} · {active.agent.host}
-                </span>
-              )}
-              <div className="ridge-values">
-                {inspection?.sample != null && index >= 0 && (
-                  <span>
-                    At sample {index + 1}
-                    <b>{amount(active.curve[index])}</b>
-                  </span>
-                )}
-                <span>
-                  Latest P&amp;L<b>{amount(active.pnl)}</b>
-                </span>
-              </div>
-            </div>
-          )}
-        </div>
-        <div
-          className="ridge-runs"
-          role="group"
-          aria-label="Inspect a strategy"
-          onPointerLeave={(e) => {
-            if (e.pointerType === 'mouse') inspect(null);
-          }}
-        >
-          {layers.map(({ run, labelY }) => (
-            <button
-              type="button"
-              key={run.id}
-              style={layers.length <= 4 ? { top: `${(labelY / height) * 100}%` } : undefined}
-              aria-pressed={run.id === active.id}
-              aria-describedby={showDetail && run.id === active.id ? 'ridge-detail' : undefined}
-              onPointerMove={(e) => {
-                if (e.pointerType === 'mouse' && (inspection?.id !== run.id || inspection.sample !== null))
-                  inspectRun(run.id);
-              }}
-              onFocus={() => inspectRun(run.id)}
-              onBlur={() => inspect(null)}
-              onClick={() => inspectRun(run.id)}
-            >
-              <span className="ridge-label">
-                <strong>{run.label}</strong>
-                <small>
-                  {run.market} · {run.status}
-                </small>
-              </span>
-              <b>{amount(run.pnl)}</b>
-            </button>
-          ))}
-        </div>
-      </div>
-      <footer>
-        <span>{feedStatus === 'recorded' ? 'Recorded paper P&L · After modeled fees, before funding' : 'Realized paper P&L · USD · First to latest sample'}</span>
+  const recorded = feedStatus === 'recorded';
+  const latest = useMemo(() => heroField(rows, recorded), [rows, recorded]);
+  if (!latest.lanes.length) return <p className="run-plot-empty">Awaiting a scored paper simulation.</p>;
+  return <Race latest={latest} recorded={recorded} offline={feedStatus === 'unavailable'} />;
+}
 
-      </footer>
-    </section>
-  );
+function Race({ latest, recorded, offline }: { latest: Field; recorded: boolean; offline: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const badge = useRef<HTMLDivElement>(null);
+  const metric = useRef<HTMLElement>(null);
+  const scene = useRef<Scene | null>(null);
+  const time = useRef(0);
+  const lap = useRef(0);
+  const pending = useRef(latest);
+  const manual = useRef<number | null>(null);
+  const [field, setField] = useState(latest);
+  const [focus, setFocus] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const redraw = useRef<() => void>(() => {});
+  const { lanes, returns } = field;
+  const { run } = lanes[focus] ?? lanes[0];
+  // A display preview, scoped to public research runs. Keep the same identities
+  // when the leaderboard changes. Real score-only publications have no curve.
+  const [previewIds] = useState(() => new Set(latest.lanes
+    .filter(lane => lane.run.agent?.name === 'v0cap Research' && !lane.run.fork)
+    .filter((_, index) => index === 1 || index === 3)
+    .map(lane => lane.run.id)));
+  const masked = previewIds.has(run.id);
+  const format = returns ? percent : money;
+  const metricName = returns ? 'Paper return' : 'Realized paper P&L';
+  const href = recorded ? '/arena?replay=recorded-sol' : '/arena?simulation=' + encodeURIComponent(run.id);
+
+  // Keep each lap immutable while the live feed delivers new standings.
+  useEffect(() => { pending.current = latest; }, [latest]);
+  useEffect(() => {
+    const preference = matchMedia('(prefers-reduced-motion: reduce)');
+    function reduce() {
+      if (preference.matches) {
+        time.current = duration;
+        setPaused(true);
+      }
+    }
+    reduce();
+    preference.addEventListener('change', reduce);
+    return () => preference.removeEventListener('change', reduce);
+  }, []);
+
+  useEffect(() => {
+    const element = canvas.current!;
+    const label = badge.current!;
+    let raf = 0, previous = 0, visible = false, selected = -1;
+    function draw() {
+      const index = manual.current ?? autoFocus(time.current, lanes.length, lap.current);
+      if (index !== selected) {
+        selected = index;
+        setFocus(index);
+      }
+      const tip = scene.current?.draw(time.current, index, !paused);
+      const rotating = !paused && manual.current == null && lanes.length > 1;
+      label.style.opacity = String((tip?.alpha ?? 0) * (rotating ? spotlightOpacity(time.current) : 1));
+      label.dataset.leader = String(index === 0 && time.current >= duration && lanes.length > 1 && lanes[0].score > lanes[1].score);
+      if (!tip) return;
+      const text = format(tip.value);
+      if (metric.current!.textContent !== text) metric.current!.textContent = text;
+      metric.current!.dataset.positive = String(tip.value > 0);
+      // Place the tag on the open side of the moving point, within the canvas.
+      label.style.setProperty('--head-x', tip.x + 'px');
+      label.style.setProperty('--head-y', tip.y + 'px');
+    }
+    function tick(timestamp: number) {
+      raf = 0;
+      const before = time.current;
+      if (previous) time.current += Math.min(100, timestamp - previous);
+      previous = timestamp;
+      if (time.current >= cycle) {
+        time.current = 0;
+        lap.current++;
+        manual.current = null;
+        if (field !== pending.current) {
+          setField(pending.current);
+          setFocus(0);
+          return;
+        }
+      }
+      // Let the leader fade in fully before skipping idle frames.
+      if (before < duration + labelFade || time.current < duration || time.current >= cycle - fadeOut ||
+          selected !== (manual.current ?? 0)) draw();
+      raf = requestAnimationFrame(tick);
+    }
+    function sync() {
+      if (raf) cancelAnimationFrame(raf);
+      previous = 0;
+      if (visible && !document.hidden && !paused) raf = requestAnimationFrame(tick);
+    }
+    const visibility = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      sync();
+    });
+    visibility.observe(element);
+    document.addEventListener('visibilitychange', sync);
+    redraw.current = draw;
+    const resize = new ResizeObserver(() => {
+      scene.current = createScene(element, field);
+      label.style.setProperty('--plot-width', scene.current.plotWidth + 'px');
+      draw();
+    });
+    resize.observe(element);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', sync);
+      visibility.disconnect();
+      resize.disconnect();
+    };
+  }, [field, lanes, format, paused]);
+
+  function choose(index: number | null) {
+    if (manual.current === index) return;
+    manual.current = index;
+    if (paused) redraw.current();
+  }
+  function toggle() {
+    if (paused) {
+      manual.current = null;
+      if (time.current >= duration) time.current = 0;
+    } else {
+      time.current = Math.min(time.current, duration);
+    }
+    setPaused(!paused);
+  }
+  return <section className="landscape hero-race" aria-label="Strategy replay">
+    <header>
+      <h2>Strategy arena</h2>
+      <span className="race-description" title="Paper performance by observed sample. Periods without a price are skipped.">{offline ? 'Feed disconnected' : recorded ? 'Recorded round' : 'Paper replay'}</span>
+      <button className="race-motion" aria-pressed={paused} type="button" onClick={toggle}>{paused ? 'Resume motion' : 'Pause motion'}</button>
+    </header>
+    <div className="race-stage" onPointerLeave={() => choose(null)}>
+      <canvas ref={canvas} tabIndex={0} role="group" aria-label={metricName + ' by strategy. Showing ' + lanes.length + ' of ' + field.count + '. Use arrow keys to explore, space to pause or resume.'}
+        onKeyDown={event => {
+          if (event.key === ' ') {
+            event.preventDefault();
+            toggle();
+          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            choose((focus + lanes.length + (event.key === 'ArrowRight' ? 1 : -1)) % lanes.length);
+          }
+        }}
+        onPointerDown={event => {
+          const index = scene.current?.nearest(event.nativeEvent.offsetX, event.nativeEvent.offsetY) ?? -1;
+          if (index >= 0) choose(index);
+        }}
+        onPointerMove={e => {
+          if (e.pointerType !== 'mouse') return;
+          const index = scene.current?.nearest(e.nativeEvent.offsetX, e.nativeEvent.offsetY) ?? -1;
+          choose(index < 0 ? null : index);
+        }} />
+      <div ref={badge} className="race-tag" title={masked ? 'Privacy preview using a public v0cap Research simulation' : undefined}>
+        <small>Leader</small>
+        {masked ? <span className="race-private" key={run.id} aria-label="Private display preview">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
+            <rect x="2.7" y="7" width="10.6" height="7.5" rx="1.5"/><path d="M5 7V4.75a3 3 0 0 1 6 0V7"/>
+          </svg>Private
+        </span> : <Link href={href} onFocus={() => choose(focus)} onBlur={() => choose(null)}>
+          <span key={run.id}>{run.label}</span>
+        </Link>}
+        <strong ref={metric} />
+      </div>
+    </div>
+  </section>;
 }

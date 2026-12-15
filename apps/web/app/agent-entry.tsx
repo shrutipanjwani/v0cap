@@ -12,21 +12,23 @@ const logos = [
   ['Grok', 'grok'],
 ];
 
-export default function AgentEntry({ label, initialIdea = '' }: { label: string; initialIdea?: string }) {
+export default function AgentEntry({ label, initialIdea = '', experiment }: { label: string; initialIdea?: string; experiment?: object }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const promptText = useRef<HTMLParagraphElement>(null);
   const [origin, setOrigin] = useState('');
   const [host, setHost] = useState('');
   const [idea, setIdea] = useState(initialIdea);
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
-  const prompt = agentPrompt(origin, idea, host);
+  const settings = experiment && idea === initialIdea ? JSON.stringify(experiment) : '';
+  const message = agentPrompt(origin, idea, host);
+  const prompt = settings ? message+'\nUse this exact paper experiment.\n'+settings : message;
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(prompt);
       setStatus('copied');
     } catch {
-      if (promptText.current) {
+      if (promptText.current && !settings) {
         const range = document.createRange();
         range.selectNodeContents(promptText.current);
         const selection = window.getSelection();
@@ -55,7 +57,11 @@ export default function AgentEntry({ label, initialIdea = '' }: { label: string;
               {logos.map(([name, file]) => <span key={file} title={name}><img src={'/agents/' + file + '.svg'} alt="" width="17" height="17" /></span>)}
             </div>
           </div>
-          <p ref={promptText} className="agent-prompt-text">{prompt}</p>
+          <p ref={promptText} className="agent-prompt-text">{message}</p>
+          {settings && <details className="agent-prompt-custom">
+            <summary>Experiment settings included in copy</summary>
+            <pre>{JSON.stringify(experiment, null, 2)}</pre>
+          </details>}
           <details className="agent-prompt-custom">
             <summary>Customize prompt</summary>
             <label>Agent
@@ -64,13 +70,16 @@ export default function AgentEntry({ label, initialIdea = '' }: { label: string;
                 {agentHosts.map((name) => <option key={name}>{name}</option>)}
               </select>
             </label>
+            {experiment && <p>Editing the idea removes the preset settings from the copied prompt.</p>}
             <label>Strategy idea
               <textarea rows={2} value={idea} placeholder="What would you like to test on Phoenix?"
                 onChange={(event) => { setIdea(event.target.value); setStatus('idle'); }} />
             </label>
           </details>
           <button type="button" onClick={copy}><span aria-live="polite">{status === 'copied' ? 'Copied' : 'Copy prompt'}</span></button>
-          {status === 'manual' && <small role="status">Select and copy the prompt above.</small>}
+          {status === 'manual' && (settings
+            ? <textarea aria-label="Copy this prompt manually" readOnly value={prompt} onFocus={event=>event.target.select()} />
+            : <small role="status">Select and copy the prompt above.</small>)}
         </div>
         <ol className="agent-prompt-steps">
           <li>Copy the prompt</li>

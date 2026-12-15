@@ -63,14 +63,15 @@ export default function Approval({ id }: { id: string }) {
     }
   }
   return (
-    <main className="connect-review">
-      <p className="eyeline">Agent connection</p>
+    <main className="approval-card">
+      <p className="approval-caption">Agent connection</p>
       <h1>{grant?.name ?? 'Connect an agent'}</h1>
       {grant &&
         (workspace || (grant.approved && !plan) ? (
           <>
             <p>This paper connection has been approved.</p>
             {!user?.signedIn && <WalletAccess/>}
+            {user?.signedIn && !workspace && <a href="/your-strategies">Your strategies</a>}
             {workspace && <a href={'/terminal?view=workspace&accountThesis=' + workspace + '&market=' + market}>Open workspace</a>}
           </>
         ) : (

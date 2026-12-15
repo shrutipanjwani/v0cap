@@ -1,13 +1,8 @@
-import ProductNav from '../../product-nav';
 import Approval from '../approval';
-import '../../product.css';
-import '../../simulation-home.css';
+import AccessScene from '../access-scene';
+import '../approval.css';
+
 export default async function Connect({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return (
-    <div className="product internal-app connect-surface">
-      <ProductNav />
-      <Approval id={id} />
-    </div>
-  );
+  return <div className="approval-surface"><AccessScene/><Approval id={id}/></div>;
 }

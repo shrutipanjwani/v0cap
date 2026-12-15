@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { ArenaSimulation, ThesisTrial } from '@market-reps/arena-contract';
-import { labVariantRef, remainingLabExposure } from '@market-reps/arena-contract';
+import type { ArenaFork, ArenaSimulation, ThesisTrial } from '@market-reps/arena-contract';
+import { ageMs, hasFill, paperReturn, labVariantRef, remainingLabExposure } from '@market-reps/arena-contract';
 import type { openTheses } from './thesis-store.ts';
 
 const digest = (...fields: unknown[]) => createHash('sha256').update(JSON.stringify(fields)).digest('hex').slice(0, 24);
@@ -105,8 +105,24 @@ export function publicSimulationSnapshot(
       refreshAt = Date.now() + 15000;
     }
     const rows=[...active,...history];
-    const publicIds=new Set(rows.map(row=>row.id));
-    return rows.map(row=>row.experiment?.controlId && !publicIds.has(row.experiment.controlId)
-      ? {...row,experiment:{...row.experiment,controlId:null}} : row);
+    const forks = new Map<string,ArenaFork>(publications.filter(p=>p.forkJson).map(p=>[p.run,JSON.parse(p.forkJson!)]));
+    const privateIds = new Set(publications.filter(p => p.scoreOnly).map(p => p.run));
+    const namedIds = new Set(rows.filter(row => !privateIds.has(row.id)).map(row => row.id));
+    const templates = new Map(store.sharedTemplates().map(t => [t.id,t]));
+    return rows.map((row):ArenaSimulation => {
+      if (privateIds.has(row.id)) {
+        const id = digest('private-score',row.id);
+        const elapsed = ageMs(row,Date.now());
+        return {id, cohort:id, label:'Private strategy', market:'', mode:row.mode, status:row.status,
+          trades:row.trades, drawdownPct:row.drawdownPct, sharpe:row.sharpe,
+          privateScore:{returnPct:paperReturn(row),hasFill:hasFill(row),ageMs:elapsed===null?null:Math.floor(elapsed/60000)*60000},
+          curve:[], pnl:null, drawdown:null, funding:false, eligible:false};
+      }
+      const template = templates.get(row.id);
+      const fork = forks.get(row.id);
+      return {...row,...(template && {label:template.label}),
+        ...(fork && {fork,label:fork.label}),
+        ...(row.experiment?.controlId && !namedIds.has(row.experiment.controlId) && {experiment:{...row.experiment,controlId:null}})};
+    });
   };
 }

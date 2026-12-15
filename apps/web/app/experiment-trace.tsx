@@ -7,7 +7,7 @@ const usd=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
 const clock=(at:number)=>new Date(at).toISOString().slice(11,19);
 const palette=['#c6c6cb','#e18291','#a9b4da','#d6ad85','#d87083','#bba4cb'];
 export const strategyColor = (index:number) => palette[index % palette.length];
-type Props = {timeline:Timeline; start:number; end:number; selected:number; labels:string[]; references:string[]};
+type Props = {decisionHref?:(sequence:number)=>string;timeline:Timeline; start:number; end:number; selected:number; labels:string[]; references:string[]};
 type Layer = {y:number; height:number; opacity:number};
 type Scene = Props & {width:number;height:number};
 const left=10, right=12, pad=8, lane=46;
@@ -93,6 +93,7 @@ export default function ExperimentTrace(props:Props) {
   const canvas=useRef<HTMLCanvasElement>(null);
   const update=useRef<((p:Props)=>void)|null>(null);
   const [cursor,setCursor]=useState<number|null>(null);
+  const [pinned,pin]=useState<null|{at:number;sequence:number}>(null);
   const [width,setWidth]=useState(0);
   useLayoutEffect(()=>{
     const node=canvas.current!;
@@ -143,6 +144,7 @@ export default function ExperimentTrace(props:Props) {
     while(lo<hi) {const mid=(lo+hi)>>1;if(events[mid].at<at) lo=mid+1;else hi=mid;}
     if(lo>0 && at-events[lo-1].at<events[lo].at-at) lo--;
     setCursor(lo);
+    if(e.type==='pointerdown')pin(events[lo]);
   }
   const event=cursor===null?undefined:events[cursor];
   const x=event?left+fraction(event.at,start,end)*(width-left-right):0;
@@ -160,6 +162,7 @@ export default function ExperimentTrace(props:Props) {
     onPointerMove={point} onPointerDown={point} onPointerLeave={e=>{if(e.pointerType!=='touch') setCursor(null);}}
     onFocus={()=>setCursor(events.length?events.length-1:null)} onBlur={()=>setCursor(null)}
     onKeyDown={e=>{
+      if(e.key==='Enter' && event){pin(event);return;}
       if(e.key==='Escape'){setCursor(null);return;}
       if(!events.length || !['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
       e.preventDefault();setCursor(i=>e.key==='Home'?0:e.key==='End'?events.length-1:
@@ -172,5 +175,5 @@ export default function ExperimentTrace(props:Props) {
       {Array.from(groups,([key,{action,reason,members}])=><div key={key}><b>{action && action+' · '}{members.length===labels.length?'All '+members.length+' variants':members.join(' / ')}</b><span>{reason}</span></div>)}
       {readings?.[0]?.dispersion!==undefined && <small>{readings[0].dispersion.toFixed(2)} bps observed</small>}
     </div></>}
-    </div><figcaption><span>{clock(start)} UTC</span><span>{clock(end)} UTC</span></figcaption></figure>;
+    </div><figcaption><span>{clock(start)} UTC</span>{props.decisionHref && pinned && <a href={props.decisionHref(pinned.sequence)}>Inspect {clock(pinned.at)} decision</a>}<span>{clock(end)} UTC</span></figcaption></figure>;
 }

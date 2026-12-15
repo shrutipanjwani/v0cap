@@ -21,7 +21,7 @@ const delta = (n:number|null) => (n !== null && n > 0 ? '+' : '') + usd(n);
 function ShareVariant({workspace,variantId}:{workspace:string;variantId:string}) {
   const visibility=useRunPublications('/api/theses/'+encodeURIComponent(workspace)+'/publications','wallet-session',variantId);
   const row=visibility.rows.find(r=>r.id===variantId);
-  return <section className="share-variant">{row ? <><strong>{row.label}</strong><p>Results share paper performance and trader credit. A template shares the entry rule and its dispersion limit. Sharing both also shows this variant’s decisions.</p>
+  return <section className="share-variant">{row ? <><strong>{row.label}</strong><p>Private lists your paper score under “Private strategy”. Public shares a forkable strategy with its name and results.</p>
     {visibility.button(row)}</> : !visibility.error && <p>Loading sharing settings…</p>}
     {visibility.error && <p role="alert">{visibility.error} <button onClick={visibility.retry}>Retry</button></p>}</section>;
 }
@@ -37,8 +37,12 @@ export default function DispersionArena({workspace, run:runId, sequence, selecti
   const endpoint = workspace && runId ? '/api/theses/' + encodeURIComponent(workspace) + '/continuous/' + encodeURIComponent(runId) : '';
   const {data, needsLogin, error, reload} = useExperimentSimulation(workspace, endpoint, edited, terminal ? sequence : undefined, market);
   const retry = error && <p role="alert">{error} <button onClick={reload}>Retry</button></p>;
-  if (!data) return <section className="experiment-shell"><h1>{needsLogin ? (workspace?'Open your private Arena':'Sign in to try this replay') : (workspace?'Private Arena':'SOL breakout')}</h1>
-    {needsLogin ? <><p>{workspace?'Sign in with the account that approved this workspace.':'Your selected strategy will open after sign-in.'}</p><WalletAccess/></> : retry || <p role="status">Loading simulations…</p>}</section>;
+  if (!data && needsLogin && replay) return <WalletAccess prompt={{
+    title:'Sign in to try this replay', target:location.pathname + location.search,
+    dismiss:() => location.replace('/strategies'),
+  }}/>;
+  if (!data) return <section className="experiment-shell"><h1>{needsLogin ? 'Open your private Arena' : (workspace?'Private Arena':'SOL breakout')}</h1>
+    {needsLogin ? <><p>Sign in with the account that approved this workspace.</p><WalletAccess/></> : retry || <p role="status">Loading simulations…</p>}</section>;
   const {run, timeline, packet} = data;
   const summary = run.summary;
   if (!summary?.variants.length) return <section className="experiment-shell"><h1>SOL breakout</h1><p>Waiting for the first market update.</p>{retry}</section>;
@@ -55,6 +59,9 @@ export default function DispersionArena({workspace, run:runId, sequence, selecti
     const query = new URLSearchParams(workspace ? {workspace, run:runId!} : {replay:'dispersion', limits:edited});
     if (i >= 0) query.set('selection', String(i));
     return query;
+  };
+  const decisionHref=(seq:number)=>{
+    const q=search(idx);q.set('sequence',String(seq));return '/terminal?'+q;
   };
   function choose(i:number) {
     select(i); setSharing(false); setNewLimit(''); setFormError('');
@@ -101,9 +108,13 @@ export default function DispersionArena({workspace, run:runId, sequence, selecti
     {series.some(s=>s.length>0) && <section className="exp-card"><div className="exp-inset"><div className="exp-controls"><span>{run.btc.preset==='twap'?'Execution cost since entry':'Marked paper P&L'}</span>
       <div className="exp-tabs" role="group" aria-label="Chart strategies"><button aria-pressed={idx<0} onClick={()=>choose(-1)}>All variants</button>
       {run.btc.values.map((v,i)=><button key={v} aria-pressed={idx===i} onClick={()=>choose(i)}>{v}</button>)}</div></div>
-      <ExperimentTrace timeline={{series,decisions:(summary.readings??[]).filter(d=>d.at>=chartStart)}} start={chartStart} end={summary.lastAt} selected={idx} labels={labels} references={references}/>
+      <ExperimentTrace decisionHref={decisionHref} timeline={{series,decisions:(summary.readings??[]).filter(d=>d.at>=chartStart)}} start={chartStart} end={summary.lastAt} selected={idx} labels={labels} references={references}/>
     </div></section>}
     <section className="race-card"><BtcComparison plan={run.btc} rows={rows as (PaperVariant & BtcRow)[]}/></section>
+    {workspace && <div className="exp-tools"><label>Share a simulation <select value={idx} onChange={e=>{choose(Number(e.target.value));setSharing(true);}}>
+      <option value={-1}>Choose variant</option>{rows.map((v,i)=><option key={v.reference} value={i}>{v.name}</option>)}</select></label>
+      {idx>=0 && <button onClick={()=>setSharing(!sharing)}>Sharing settings</button>}</div>}
+    {sharing && workspace && idx>=0 && rows[idx].id && <ShareVariant key={rows[idx].id} workspace={workspace} variantId={rows[idx].id!}/>}
     {run.status==='running' && <div className="exp-tools"><button disabled={stopping} onClick={()=>void stop()}>{stopping?'Stopping…':'Stop paper run'}</button></div>}
     {formError && <p role="alert">{formError}</p>}{retry}</article>;}
   const prompt = 'Buy SOL above its prior 15-minute high. Compare eight-venue dispersion limits of ' + thresholds?.join(', ') +
@@ -122,7 +133,7 @@ export default function DispersionArena({workspace, run:runId, sequence, selecti
         <div className="exp-tabs" role="group" aria-label="Chart strategies">
           <button aria-pressed={idx < 0} onClick={() => choose(-1)}>All variants</button>
           {labels.map((label,i) => <button key={references[i]} aria-pressed={idx === i} onClick={() => choose(i)}>{label}</button>)}</div></div>
-        {timeline ? <ExperimentTrace timeline={timeline} start={run.lockedAt} end={Math.max(run.lockedAt,summary.lastAt,timeline.decisions.at(-1)?.at ?? 0)}
+        {timeline ? <ExperimentTrace decisionHref={decisionHref} timeline={timeline} start={run.lockedAt} end={Math.max(run.lockedAt,summary.lastAt,timeline.decisions.at(-1)?.at ?? 0)}
           selected={idx} labels={labels} references={references}/> : <p className="exp-empty-chart" role="status">Loading chart history…</p>}
       </div>
     </section>

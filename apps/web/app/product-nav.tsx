@@ -20,13 +20,13 @@ export default function ProductNav() {
       </Link>
       <nav aria-label="Main">
         <div className="product-nav-links">
-          <Link href="/terminal">Terminal</Link>
           <Link href="/arena">Arena</Link>
+          <Link href="/terminal">Terminal</Link>
           <Link href="/strategies">Strategies</Link>
           <Link href="/docs">Docs</Link>
         </div>
         <div className="product-nav-actions">
-          <WalletAccess resumeOAuth />
+          <WalletAccess resumeOAuth arenaAfterSignIn />
           <AgentEntry label="Get started" />
         </div>
       </nav>

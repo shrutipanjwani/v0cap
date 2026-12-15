@@ -22,7 +22,7 @@ export default function RecordedComparison({decision}:{decision?:string}) {
     <Link className="back-link" href="/arena">‹ Arena</Link>
     <header className="discovery-title"><div><small>Recorded replay · {recorded.instrument.symbol}</small><h1>Momentum vs. basis filter</h1></div></header>
     {pair ? <><div className="recorded-controls"><Link href={comparisonPath}>Full run</Link>
-      <span>Window {index+1} of {recorded.comparisons.length}</span>
+      <Link href={'/terminal?view=signals&decision='+pair.at}>Inspect in Terminal</Link><span>Window {index+1} of {recorded.comparisons.length}</span>
       {index>0 && <Link href={recordedPath(recorded.comparisons[index-1].at!)}>Previous</Link>}
       {index+1<recorded.comparisons.length && <Link href={recordedPath(recorded.comparisons[index+1].at!)}>Next</Link>}
     </div>

@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { ArenaSimulation, RecordedRound } from '@market-reps/arena-contract';
 import SimulationLandscape from './simulation-landscape';
 
@@ -20,7 +21,7 @@ export default function RecordedRoundHero({ round }: { round: RecordedRound }) {
     <SimulationLandscape rows={rows} feedStatus="recorded" />
     <div className="activity-stats">
       {stats.map(([label, value]) => <div key={label}><strong>{value}</strong><span>{label}</span></div>)}
-      <a href="#public-runs" className="runs-jump">All simulations</a>
+      <Link href="/arena" className="runs-jump">All simulations</Link>
     </div>
   </>;
 }

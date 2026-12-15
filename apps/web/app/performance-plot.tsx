@@ -49,7 +49,7 @@ export default function PerformancePlot({ runs, highlighted, colors }: {
           {[...traces.filter(trace => trace !== focus), focus].map(trace => (
             <g key={trace.run.id} className={trace === focus ? 'run-primary-trace' : undefined}
                style={{ color: trace === focus ? '#e4e4e4' : colors.get(trace.run.id) }}>
-              <path className="run-trace" d={trace.path}><title>{trace.run.label} · {trace.run.market}</title></path>
+              <path className="run-trace" d={trace.path}><title>{`${trace.run.label} · ${trace.run.market}`}</title></path>
               <circle cx={trace.endX} cy={trace.endY} r={trace === focus ? 3.5 : 2} />
             </g>
           ))}

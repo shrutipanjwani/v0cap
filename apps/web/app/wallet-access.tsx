@@ -27,22 +27,57 @@ const post = <T,>(path: string, body: unknown) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: boolean } = {}) {
+type ReplayPrompt = { title: string; target: string; dismiss: () => void };
+const replayKey = 'v0cap:auth:replay';
+function replayDestination(value: string | null) {
+  if (!value) return;
+  const url = new URL(value, location.origin);
+  if (url.origin === location.origin && ['/arena','/strategies','/terminal'].includes(url.pathname)
+    && (url.searchParams.has('replay') || url.searchParams.has('fork'))) return url.pathname + url.search;
+}
+export default function WalletAccess({ prompt, resumeOAuth = false, compact = false, arenaAfterSignIn = false }: { prompt?: ReplayPrompt; resumeOAuth?: boolean; compact?: boolean; arenaAfterSignIn?: boolean } = {}) {
   const [config, setConfig] = useState<LoginConfig>();
   const [action, setAction] = useState<'login' | 'manage' | 'logout'>('login');
-  async function prepareLogin(next: typeof action = 'login') {
+  const resumeInArena = useRef(false);
+  const resumeReplay = useRef<string | undefined>(undefined);
+  function isGeneralSignIn() {
+    return arenaAfterSignIn && !location.pathname.startsWith('/connect/') && (location.pathname==='/' || !location.search);
+  }
+  function finishSignIn(openArena: boolean) {
+    window.dispatchEvent(new Event('v0cap-identity'));
+    const target = prompt?.target ?? resumeReplay.current;
+    if (target) {
+      if (location.pathname + location.search !== target) location.assign(target);
+      return;
+    }
+    if (openArena && location.pathname + location.search !== '/arena') location.assign('/arena');
+  }
+  async function prepareLogin(next: typeof action = 'login', resuming = false) {
     setBusy(true);
     setError('');
     try {
       const methods = await requestArena<LoginConfig>('/api/identity/privy/config', {});
       if (!methods.solana && !methods.twitter) throw Error('Wallet and X sign-in are unavailable.');
+      if (next === 'login') {
+        resumeInArena.current=isGeneralSignIn();
+        try {
+          const key='v0cap:auth:arena';
+          if (resuming) resumeReplay.current = replayDestination(sessionStorage.getItem(replayKey));
+          else if (prompt) sessionStorage.setItem(replayKey,prompt.target);
+          else sessionStorage.removeItem(replayKey);
+          if (resuming) resumeInArena.current=sessionStorage.getItem(key)===location.pathname;
+          else if (resumeInArena.current) sessionStorage.setItem(key,location.pathname);
+          else sessionStorage.removeItem(key);
+        } catch {}
+      }
       setAction(next);
+      if (next === 'login') dialog.current?.close();
       setConfig(methods);
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to open sign-in.'); }
     finally { setBusy(false); }
   }
   useEffect(() => {
-    if (resumeOAuth && new URLSearchParams(location.search).has('privy_oauth_state')) void prepareLogin();
+    if (resumeOAuth && new URLSearchParams(location.search).has('privy_oauth_state')) void prepareLogin('login',true);
   }, [resumeOAuth]);
   const [local, setLocal] = useState<Identity['workspaces']>([]);
   const titleId=useId();
@@ -51,6 +86,14 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
     [wallets, setWallets] = useState<readonly Wallet[]>([]),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const prompted = !!prompt;
+  useEffect(() => {
+    if (prompted && !config) dialog.current?.showModal();
+  }, [prompted, config]);
+  function dismiss() {
+    dialog.current?.close();
+    prompt?.dismiss();
+  }
   const read = () => requestArena<Identity>('/api/identity', {}).then(setState);
   useEffect(() => {
     const sync = () => {
@@ -88,8 +131,8 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
       ).signMessage({ account, message: new TextEncoder().encode(message) });
       await post('verify', { signature: btoa(String.fromCharCode(...signed.signature)) });
       await read();
-      window.dispatchEvent(new Event('v0cap-identity'));
       dialog.current?.close();
+      finishSignIn(!state?.signedIn && isGeneralSignIn());
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to sign in.');
     } finally {
@@ -99,7 +142,7 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
   async function xLogin() {
     setBusy(true);
     try {
-      const { url } = await post<{ url: string }>('x/start', { back: location.pathname + location.search });
+      const { url } = await post<{ url: string }>('x/start', { back: prompt?.target ?? (!state?.signedIn && isGeneralSignIn() ? '/arena' : location.pathname + location.search) });
       location.assign(url);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'X sign-in unavailable.');
@@ -114,6 +157,7 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
         headers: { authorization: 'Bearer wallet-session' },
       });
       await read();
+      window.dispatchEvent(new Event('v0cap-identity'));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not revoke access.');
     } finally {
@@ -122,8 +166,13 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
   }
   return (
     <>
-      {config && action === 'login' ? <LandingPrivySignIn {...config} /> : <button
+      {config && action === 'login' ? <LandingPrivySignIn {...config} onCancel={prompt ? () => { setConfig(undefined); try {sessionStorage.removeItem(replayKey);} catch {} } : undefined} onSignedIn={()=>{
+        try { sessionStorage.removeItem('v0cap:auth:arena'); sessionStorage.removeItem(replayKey); } catch {}
+        finishSignIn(resumeInArena.current);
+      }}/> : !prompt && <button
         type="button"
+        title={compact ? (state?.signedIn ? 'Account settings' : 'Sign in') : undefined}
+        aria-label={compact ? (state?.signedIn ? 'Account settings' : 'Sign in') : undefined}
         disabled={busy}
         onClick={async () => {
           setError('');
@@ -141,21 +190,26 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
           dialog.current?.showModal();
         }}
       >
-        {state?.signedIn ? 'Account' : 'Sign in'}
+        {compact ? <svg width="14" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m5 6 3-3 3 3m-6 4 3 3 3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></svg> : state?.signedIn ? 'Account' : 'Sign in'}
       </button>}
       {error && !dialog.current?.open && <span role="alert">{error}</span>}
-      <dialog ref={dialog} className="wallet-dialog" aria-labelledby={titleId}>
-        <button className="dialog-close" onClick={() => dialog.current?.close()} aria-label="Close">
+      <dialog ref={dialog} className="wallet-dialog" aria-labelledby={titleId} onCancel={() => prompt?.dismiss()} onClick={event => {
+        if (event.target === dialog.current) {
+          const box=dialog.current.getBoundingClientRect();
+          if (event.clientX<box.left || event.clientX>box.right || event.clientY<box.top || event.clientY>box.bottom) dismiss();
+        }
+      }}>
+        <button className="dialog-close" onClick={dismiss} aria-label="Close">
           ×
         </button>
-        <h2 id={titleId}>{state?.signedIn ? 'Your agents & workspaces' : 'Sign in to v0cap'}</h2>
+        <h2 id={titleId}>{state?.signedIn ? 'Your agents & workspaces' : prompt?.title ?? 'Sign in to v0cap'}</h2>
         {state?.signedIn ? (
           <>
             <p>
               {state.handle && '@' + state.handle + ' '}{' '}
               {state.wallet && state.wallet.slice(0, 5) + '…' + state.wallet.slice(-5)}
             </p>
-            <p><a href="/terminal?view=workspace">Workspace</a></p>
+            <p><a href="/your-strategies">Your strategies</a></p>
             {state.privyAppId && <button type="button" disabled={busy} onClick={() => void prepareLogin('manage')}>Manage sign-in methods</button>}
             {config && action !== 'login' && <PrivyAccount {...config} signingOut={action === 'logout'}
               closeDialog={() => dialog.current?.close()} reportError={message => { setConfig(undefined); setError(message); }} />}
@@ -204,10 +258,10 @@ export default function WalletAccess({ resumeOAuth = false }: { resumeOAuth?: bo
             </button>
           </>
         ) : state?.privyAppId ? (
-          <button onClick={() => { dialog.current?.close(); void prepareLogin(); }}>Continue with wallet or X</button>
+          <button onClick={async () => { await prepareLogin(); }}>Continue with wallet or X</button>
         ) : (
           <>
-            <p>Choose how to sign in to your paper workspace.</p>
+            {(wallets.length > 0 || state?.xEnabled) && <p>Choose how to sign in to your paper workspace.</p>}
             {state?.xEnabled && <button className="wallet-method" disabled={busy} onClick={() => void xLogin()}>
               Continue with X
             </button>}

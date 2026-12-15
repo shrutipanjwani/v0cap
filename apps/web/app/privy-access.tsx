@@ -50,7 +50,7 @@ function Provider({ appId, children }: { appId: string; children: ReactNode }) {
       appId={appId}
       config={{
         loginMethods: ['wallet', 'twitter'],
-        appearance: { theme: 'dark', accentColor: '#B9B9BF', walletChainType: 'solana-only' },
+        appearance: { theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark', accentColor: document.documentElement.dataset.theme === 'light' ? '#302e30' : '#B9B9BF', walletChainType: 'solana-only' },
         externalWallets: { solana: { connectors } },
         embeddedWallets: { solana: { createOnLogin: 'off' }, ethereum: { createOnLogin: 'off' } },
       }}
@@ -66,8 +66,13 @@ async function establishSession(getAccessToken: () => Promise<string | null>) {
   await requestArena('/api/identity/privy', { method: 'POST', headers: { authorization: 'Bearer ' + token } });
 }
 
-function LandingLogin({ solana, twitter }: Methods) {
-  const { ready, authenticated, login, getAccessToken } = usePrivy();
+function LandingLogin({ solana, twitter, onSignedIn, onCancel }: Methods & { onCancel?: () => void; onSignedIn: () => void }) {
+  const { ready, authenticated, isModalOpen, login, getAccessToken } = usePrivy();
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !isModalOpen && !authenticated) onCancel?.();
+    wasOpen.current = isModalOpen;
+  }, [authenticated, isModalOpen, onCancel]);
   const opened = useRef(false);
   const exchanging = useRef(false);
   const [error, setError] = useState('');
@@ -83,7 +88,7 @@ function LandingLogin({ solana, twitter }: Methods) {
     setError('');
     try {
       await establishSession(getAccessToken);
-      window.dispatchEvent(new Event('v0cap-identity'));
+      onSignedIn();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to verify your identity.');
       exchanging.current = false;
@@ -102,7 +107,7 @@ function LandingLogin({ solana, twitter }: Methods) {
   </>;
 }
 
-export function LandingPrivySignIn({ appId, ...methods }: Methods & { appId: string }) {
+export function LandingPrivySignIn({ appId, ...methods }: Methods & { appId: string; onCancel?: () => void; onSignedIn: () => void }) {
   return <Provider appId={appId}><LandingLogin {...methods} /></Provider>;
 }
 

@@ -72,7 +72,7 @@ export default function SimulationDirectory({ published, status, runningOnly, se
         {status === 'unavailable' && <p className="runs-notice" role="status">Public feed disconnected.{published.length > 0 && ' Showing the last received results.'}</p>}
         {rows.length > 0 ? (
           <>
-            <ExperimentComparison selected={selected} rows={rows.flatMap(r=>r.experiment?[{id:r.id,label:r.label,experiment:r.experiment}]:[])} />
+            {discover && <ExperimentComparison selected={selected} rows={rows.flatMap(r=>r.experiment?[{id:r.id,label:r.label,experiment:r.experiment}]:[])} />}
             <div className="run-preview">
               <div className="run-preview-head">
                 <div><span>Realized paper P&amp;L</span><strong>{run ? (run.pnl === null ? 'Unscored' : paperUsd.format(run.pnl)) : `${rows.length} ${rows.length === 1 ? 'simulation' : 'simulations'}`}</strong></div>

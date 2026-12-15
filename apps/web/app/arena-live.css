@@ -139,3 +139,12 @@
 .equity-ledger {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}.equity-ledger dd{margin:4px 0;font-variant-numeric:tabular-nums}.run-equity summary{cursor:pointer}
 
 .run-equity p.equity-deficit,.race-scroll small.equity-deficit {color:#d9b998}
+
+.score-lock {
+  display:inline-block; position:relative; width:10px; height:8px; margin-right:7px;
+  border:1px solid currentColor; border-radius:2px; color:var(--muted);
+}
+.score-lock::before {
+  content:''; position:absolute; width:6px; height:5px; bottom:6px; left:1px;
+  box-sizing:border-box; border:1px solid currentColor; border-bottom:0; border-radius:4px 4px 0 0;
+}

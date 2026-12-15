@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
+import {buildPhoenixStrategyGraph,compilePhoenixSignalGraph} from '@market-reps/execution/phoenix';
 import type { ExecutionFrame } from '@market-reps/execution/phoenix';
 import type { TerminalQuote } from '@market-reps/arena-contract';
 import { isArenaMarket, marketBase } from '@market-reps/arena-contract';
@@ -48,6 +49,8 @@ async function read(market: string) {
   return { market, segments };
 }
 export function registerTerminalGraph(app: FastifyInstance) {
+  const graph=buildPhoenixStrategyGraph([{kind:'imbalance',threshold:60,variantId:'bid-support'}])!;
+  const evaluator=compilePhoenixSignalGraph(graph);
   const pending = new Map<string, Promise<TerminalQuote>>();
   app.get<{ Params: { market: string } }>('/api/terminal/markets/:market/book', async ({ params }, reply) => {
     if (!isArenaMarket(params.market)) return reply.code(400).send({ error: 'Choose a Phoenix market.' });
@@ -56,7 +59,7 @@ export function registerTerminalGraph(app: FastifyInstance) {
     let request = pending.get(market);
     if (!request) {
       request = readPhoenixBook(marketBase(market))
-        .then(({ book, receivedAt }) => quote(book, receivedAt))
+        .then(({book,receivedAt})=>({...quote(book,receivedAt),signal:{graph,values:evaluator.evaluate(book,()=>undefined).values}}))
         .finally(() => pending.delete(market));
       pending.set(market, request);
     }

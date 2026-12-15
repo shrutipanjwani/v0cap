@@ -79,7 +79,7 @@ export function useExperimentSimulation(workspace: string | undefined, endpoint:
       } catch (e) {
         if (controller.signal.aborted) return;
         const status = (e as {status?:number}).status;
-        const denied = status === 401 || status === 403;
+        const denied = status === 401 || (!!workspace && status === 403);
         setState(previous => ({data:denied ? undefined : previous.data, needsLogin:denied,
           error:e instanceof Error ? e.message : 'Unable to load experiment.'}));
         if (!denied && workspace) timer = setTimeout(read, 5000);

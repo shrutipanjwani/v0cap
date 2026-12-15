@@ -64,7 +64,7 @@ const questions = [
   ],
 ] as const;
 
-export function HowItWorks() {
+function HowItWorks() {
   return (
     <section className="how-intro guide-width" id="how" aria-labelledby="how-heading">
       <h2 id="how-heading">How it works</h2>
@@ -80,6 +80,7 @@ export function HowItWorks() {
 export function LandingGuide() {
   return (
     <div className="landing-guide">
+      <HowItWorks />
       <section className="guide-width guide-faq" id="faq">
         <h2>FAQs</h2>
         {questions.map(([q, a]) => (
@@ -132,7 +133,7 @@ export function LandingFooter() {
               <a className="footer-source" href="https://www.helius.dev/privacy">
                 <img src="/solana-mark.svg" alt="" width="16" height="16" />Solana
               </a>{' '}
-              <span>Your rules stay private when you publish. Privacy Rings keep shielded collateral <strong>confidential</strong> on devnet.</span>
+              <span>Privacy Rings keep shielded collateral <strong>confidential</strong> on devnet.</span>
             </p>
           </div>
         </div>

@@ -1,0 +1,128 @@
+.lab-intro {
+  position: relative;
+  width: min(1500px, 91%);
+  margin-inline: auto;
+  padding-block: clamp(20px, 3.6svh, 48px) clamp(16px, 3svh, 38px);
+  isolation: isolate;
+}
+.lab-copy h1 {
+  color: #f0f0f0;
+  font: 450 clamp(36px, min(5.1vw, 8.2svh), 84px)/.99 var(--font-sans);
+  letter-spacing: -.073em;
+}
+.lab-copy h1 em {
+  display: block;
+  font-weight: 400;
+  letter-spacing: -.06em;
+  color: #bdbdc0;
+}
+.lab-copy p {
+  max-width: min(48%, 680px);
+  margin: clamp(14px, 2.3svh, 24px) 0 0;
+  font-size: clamp(14px, 1.06vw, 16px);
+  line-height: 1.5;
+  color: #ababaf;
+  text-wrap: pretty;
+}
+
+/* The book fades out inside the intro, before the first strategy line. */
+.lab-books {
+  position: absolute;
+  z-index: -1;
+  inset: clamp(30px, 5svh, 60px) -3% 0 auto;
+  width: 55%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  padding-top: 20px;
+  overflow: hidden;
+  mask-image: linear-gradient(transparent, black 15%, black 62%, transparent),
+              linear-gradient(to right, transparent, black 19%, black 92%, #0006);
+  mask-composite: intersect;
+}
+.lab-book {
+  font-size: clamp(10px, .83vw, 12px);
+  font-variant-numeric: tabular-nums;
+  border-block: 1px solid #ffffff30;
+  border-left: 1px solid #ffffff30;
+  color: #c7c7cb;
+  opacity: .53;
+  padding-inline: 1.2em;
+}
+.lab-market, .lab-feed {
+  display: flex;
+  align-items: center;
+  gap: .6em;
+}
+.lab-market { padding-block: 1em; }
+.lab-market img { filter: grayscale(1) brightness(1.6); }
+.lab-market strong { font-size: 1.1em; font-weight: 550; color: white; }
+.lab-market time { margin-left: auto; }
+.lab-feed { gap: .4em; }
+.lab-feed::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.lab-feed[data-live=true]::before { background: #9bdabf; }
+.lab-quote {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: .25em 0 1.1em;
+}
+.lab-quote strong {
+  display: block;
+  color: #fff;
+  font-size: 2.25em;
+  font-weight: 450;
+  line-height: 1.1;
+  letter-spacing: -.045em;
+  margin-top: 3px;
+}
+.lab-quote div:nth-child(2) { text-align: center; }
+.lab-quote div:nth-child(2) strong { font-size: 1.15em; letter-spacing: -.02em; }
+.lab-quote div:last-child { text-align: right; }
+.lab-book table { width: 100%; table-layout: fixed; border-spacing: 0 2px; border-collapse: separate; }
+.lab-book :is(th,td) { padding: .25em .55em; text-align: right; line-height: 1.2; }
+.lab-book th { font-weight: 450; font-size: .95em; background: #ffffff1f; padding-block: .55em; }
+.lab-book :is(th,td):is(:first-child,:nth-child(3)) { text-align: left; }
+.lab-book td:is(:nth-child(2),:nth-child(3)) { color: #eee; position: relative; isolation: isolate; }
+.lab-book td i {
+  position: absolute;
+  z-index: -1;
+  inset: 0 1px;
+  background: #ffffff2b;
+  transform-origin: right;
+}
+.lab-book td:nth-child(3) i { transform-origin: left; }
+@media (prefers-reduced-motion: no-preference) {
+  .lab-book td i { transition: transform .42s ease-out; }
+}
+
+@media (max-width: 1080px) {
+  .lab-books { grid-template-columns: 1fr; width: 51%; }
+  .lab-book { font-size: 11px; }
+  .lab-book[data-asset="BTC"] { display: none; }
+}
+@media (max-width: 700px) {
+  .lab-intro {
+    display: grid;
+    grid-template-columns: 54% 46%;
+    align-items: center;
+  }
+  .lab-copy { display: contents; }
+  .lab-copy h1 { font-size: clamp(27px, 8.2vw, 48px); max-width: 6em; }
+  .lab-copy p { grid-column: 1 / -1; max-width: 100%; font-size: 13px; }
+  .lab-books {
+    grid-area: 1 / 2 / 2 / 3;
+    align-content: center;
+    inset: 0 0 -12px;
+    width: auto;
+    padding-top: 0;
+    mask-image: linear-gradient(transparent, black 23%, black 68%, transparent);
+  }
+  .lab-book { padding-inline: 5px; font-size: 10px; opacity: .47; }
+  .lab-market { padding-block: .5em; }
+  .lab-market time, .lab-market strong + span, .lab-quote div:nth-child(2) { display: none; }
+  .lab-feed { margin-left: auto; }
+  .lab-quote { padding-bottom: .35em; }
+  .lab-quote strong { font-size: 1.8em; }
+  .lab-book table { display: none; }
+}

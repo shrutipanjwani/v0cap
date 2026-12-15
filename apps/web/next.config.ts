@@ -12,6 +12,7 @@ const config: NextConfig = {
   async redirects() {
     return [
       { source: '/', has: [{ type: 'query', key: 'skip' }], destination: '/terminal?view=workspace#saved-thesis', permanent: false },
+      { source: '/landing2', destination: '/', permanent: true },
       { source: '/workspace', destination: '/terminal?view=workspace', permanent: false },
     ];
   },

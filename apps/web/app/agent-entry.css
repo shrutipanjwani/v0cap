@@ -50,6 +50,8 @@
 .agent-prompt-text { margin: 14px 0; font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; user-select: text; }
 .agent-prompt-custom { margin-bottom: 14px; font-size: 12px; }
 .agent-prompt-custom summary { width: fit-content; cursor: pointer; }
+.agent-prompt-custom pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; }
+.agent-prompt-sheet > textarea { width:100%; margin-top:12px; min-height:88px; color:#111; background:white; }
 .agent-prompt-custom label { display: grid; gap: 4px; margin-top: 10px; }
 .agent-prompt-custom :is(textarea, select) {
   width: 100%; padding: 8px; border: 1px solid #aaa; border-radius: var(--radius-control); background: white; color: #171717; font: inherit;
