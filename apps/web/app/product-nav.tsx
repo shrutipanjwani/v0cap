@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import AgentEntry from './agent-entry';
 import WalletAccess from './wallet-access';
 
 export default function ProductNav() {
@@ -27,7 +26,7 @@ export default function ProductNav() {
         </div>
         <div className="product-nav-actions">
           <WalletAccess resumeOAuth arenaAfterSignIn />
-          <AgentEntry label="Get started" />
+          <Link href="/arena" className="nav-start">Get started</Link>
         </div>
       </nav>
     </header>

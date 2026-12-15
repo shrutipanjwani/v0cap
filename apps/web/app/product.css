@@ -63,7 +63,7 @@
   color: inherit;
   cursor: pointer;
 }
-.product-nav-actions > button {
+.product-nav-actions > :is(button, .nav-start) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -76,21 +76,21 @@
   white-space: nowrap;
 }
 .product-nav-actions > button:hover { text-decoration: underline; text-underline-offset: 4px; }
-.product-nav-actions > .agent-entry {
+.product-nav-actions > .nav-start {
   padding-inline: 14px;
   border: 1px solid #ddd;
   border-radius: var(--radius-control);
   background: linear-gradient(#e0e0e0, #c8c8c8);
   color: #1a1a1a;
 }
-.product-nav-actions > .agent-entry:hover { background: linear-gradient(#eee, #d8d8d8); text-decoration: none; }
+.product-nav-actions > .nav-start:hover { background: linear-gradient(#eee, #d8d8d8); text-decoration: none; }
 @media (max-width: 620px) {
   :where(.product, .replay-home):has(> .product-nav) [id] { scroll-margin-top: 92px; }
   .product-nav { min-height: 80px; padding-bottom: 32px; }
   .product-nav-links { position: absolute; bottom: 6px; left: 16px; gap: 20px; }
   .product-nav-links a { padding-block: 3px; }
   .product-nav-actions { gap: 4px; }
-  .product-nav-actions > .agent-entry { padding-inline: 10px; }
+  .product-nav-actions > .nav-start { padding-inline: 10px; }
 }
 .product-home,
 .public-arena {
