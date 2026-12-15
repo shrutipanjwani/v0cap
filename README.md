@@ -1,10 +1,11 @@
-# v0cap
+# A private strategy lab *for perps.*
 
-**A private strategy lab for perps.**
+An algorithmic trading framework for Solana perps.
+Your strategies trade virtual money against Phoenix’s live order book 24/7, with real prices, fees and funding.
+Rank the simulations and choose which strategies your agent trades with real funds.
 
-v0cap is a TypeScript framework for algorithmic trading on Solana perps, starting with Phoenix.
-In [Arena](https://v0cap.trade/arena), your strategy and its variations paper trade side by side against the same live order book.
-Compare returns after fees and funding, then open a decision to see why one version took a trade and another skipped it.
+Phoenix is the first venue.
+Arena is the experience on top of it.
 
 [Open Arena](https://v0cap.trade/arena) · [Strategy library](https://v0cap.trade/strategies) · [Signal graph](https://v0cap.trade/terminal?view=signals&decision=1796891864349) · [Quick start](#quick-start) · [Documentation](https://v0cap.trade/docs)
 
@@ -35,8 +36,9 @@ The 5 bps version closed two for **+$3.59**.
 The stricter rule trailed by $3.45.
 Two trades are too few to declare a winner.
 
-The public Arena, Markets and the recorded decision are open to everyone.
-The hosted app currently limits new private workspaces and agent approvals to invited accounts.
+On [v0cap.trade](https://v0cap.trade), anyone can browse Arena, explore Markets and inspect the recorded decision.
+Private workspaces and agent approvals are invite-only.
+The hosted Arena currently supports paper trading.
 
 ## From replay to live markets
 
